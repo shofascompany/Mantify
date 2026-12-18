@@ -1,0 +1,71 @@
+<script setup>
+import { ui, dismissToast } from '../store/ui.js';
+import { currentTrack } from '../store/player.js';
+
+function runAction(t) {
+  dismissToast(t.id);
+  t.action.run();
+}
+</script>
+
+<template>
+  <div class="toasts" :class="{ raised: !!currentTrack }">
+    <TransitionGroup name="toast">
+      <div v-for="t in ui.toasts" :key="t.id" class="toast" role="status">
+        <span>{{ t.message }}</span>
+        <button v-if="t.action" class="t-action" @click="runAction(t)">{{ t.action.label }}</button>
+      </div>
+    </TransitionGroup>
+  </div>
+</template>
+
+<style scoped>
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--player-h) + 16px);
+  transform: translateX(-50%);
+  z-index: 110;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #fff;
+  color: #000;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+.t-action {
+  font-weight: 800;
+  color: #7a3df0;
+}
+.toast-enter-active,
+.toast-leave-active {
+  transition: all 0.2s;
+}
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translateY(10px);
+}
+@media (max-width: 899px) {
+  .toasts {
+    bottom: calc(var(--nav-h) + var(--safe-b) + 12px);
+  }
+  .toasts.raised {
+    bottom: calc(var(--nav-h) + var(--mini-h) + var(--safe-b) + 16px);
+  }
+}
+</style>

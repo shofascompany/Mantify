@@ -33,7 +33,7 @@ const nameFromEmail = (email) => {
   const base = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\d+$/, '').trim() || email.split('@')[0];
   return base.replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 60);
 };
-const emptyLibrary = () => ({ tracks: {}, playlists: {}, tombstones: {} });
+const emptyLibrary = () => ({ tracks: {}, playlists: {}, artists: {}, tombstones: {} });
 const fileBase = (key) => key.replace(/:/g, '_');
 
 // ---------- Google ID token check (signature, audience, issuer, expiry) ----------
@@ -309,7 +309,8 @@ export function createAccounts(root, { googleClientId = '' } = {}) {
     const current = readLibrary(req.user.id);
     if (Number(req.body.baseRev) !== current.rev) return res.status(409).json(current);
     const rev = current.rev + 1;
-    q.upsertLibrary.run(req.user.id, rev, JSON.stringify({ tracks: lib.tracks, playlists: lib.playlists, tombstones: lib.tombstones || {} }), Date.now());
+    const artists = lib.artists && typeof lib.artists === 'object' && !Array.isArray(lib.artists) ? lib.artists : {};
+    q.upsertLibrary.run(req.user.id, rev, JSON.stringify({ tracks: lib.tracks, playlists: lib.playlists, artists, tombstones: lib.tombstones || {} }), Date.now());
     res.json({ rev });
   });
 

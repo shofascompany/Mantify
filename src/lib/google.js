@@ -1,6 +1,8 @@
 // "Sign in with Google" button (Google Identity Services). Only used when GOOGLE_CLIENT_ID is set
 // in mantify/.env. Google only allows it on localhost or a real web address, never on a home
 // network address like 192.168.1.20, so the email box is always there as well.
+import { isNative } from './native.js';
+
 let loading = null;
 
 function loadScript() {
@@ -21,6 +23,7 @@ function loadScript() {
 
 /** True when Google allows its button on this address. */
 export function googleAllowedHere() {
+  if (isNative) return false; // the Android app's page is not a web address Google accepts
   const h = location.hostname;
   if (h === 'localhost' || h === '127.0.0.1' || h.endsWith('.localhost')) return true;
   if (/^[\d.]+$/.test(h) || h.includes(':')) return false; // IP address

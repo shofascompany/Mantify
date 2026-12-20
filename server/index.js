@@ -9,7 +9,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT, resolveTools, runYtDlp, runYtDlpFast, friendlyError, isBotCheck } from './tools.js';
-import { searchSongs, searchVideos, searchPlaylists, suggest, oembed, warmUp } from './youtube.js';
+import {
+  searchSongs,
+  searchVideos,
+  searchPlaylists,
+  searchAll,
+  searchAlbums,
+  searchArtists,
+  getArtist,
+  getAlbum,
+  getPlaylistSongs,
+  getRadio,
+  suggest,
+  oembed,
+  warmUp,
+} from './youtube.js';
 import { convertToMp3 } from './convert.js';
 import { ensureCerts, lanAddresses } from './certs.js';
 import { phonePage } from './phone-page.js';
@@ -120,13 +134,24 @@ app.use('/api', (req, res, next) => {
 // ---------- API ----------
 app.get('/api/health', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ ok: true, ffmpeg: Boolean(tools.ffmpeg), urls: urls(), secure: req.secure });
+  res.json({ ok: true, app: 'mantify', ffmpeg: Boolean(tools.ffmpeg), urls: urls(), secure: req.secure });
 });
 
 app.use('/api/account', accounts.router);
 
+// Small time-limited caches for catalog pages (the same artist or album is often opened again).
+function cached(map, key, ttl, max, fn) {
+  const hit = map.get(key);
+  if (hit && Date.now() - hit.t < ttl) return hit.p;
+  const p = fn();
+  map.set(key, { t: Date.now(), p });
+  p.catch(() => map.delete(key));
+  if (map.size > max) map.delete(map.keys().next().value);
+  return p;
+}
+
 const searchCache = new Map();
-const SEARCHERS = { songs: searchSongs, videos: searchVideos, playlists: searchPlaylists };
+const SEARCHERS = { all: searchAll, songs: searchSongs, videos: searchVideos, albums: searchAlbums, artists: searchArtists, playlists: searchPlaylists };
 app.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 200);
   const type = SEARCHERS[req.query.type] ? req.query.type : 'songs';
@@ -135,15 +160,16 @@ app.get('/api/search', async (req, res) => {
   const hit = searchCache.get(key);
   if (hit && Date.now() - hit.t < 30 * 60 * 1000) return res.json(hit.data);
   try {
-    let results = await SEARCHERS[type](q);
+    const found = await SEARCHERS[type](q);
+    let results = Array.isArray(found) ? found : found.results;
     if (!results.length && type === 'videos') results = await searchWithYtDlp(q);
-    const data = { query: q, type, results };
+    const data = { query: q, type, results, top: Array.isArray(found) ? null : found.top };
     searchCache.set(key, { t: Date.now(), data });
     if (searchCache.size > 400) searchCache.delete(searchCache.keys().next().value);
     res.json(data);
   } catch (err) {
     console.error('[search]', type, err.message);
-    if (type === 'playlists') return res.status(502).json({ error: friendlyError(err.message) });
+    if (type !== 'songs' && type !== 'videos') return res.status(502).json({ error: friendlyError(err.message) });
     // Backup: yt-dlp's search is slower but very robust.
     try {
       const results = await searchWithYtDlp(q);
@@ -200,6 +226,61 @@ app.get('/api/info', async (req, res) => {
   }
 });
 
+// ---------- artists, albums, similar songs, new releases ----------
+const ARTIST_RE = /^UC[\w-]{22}$/;
+const ALBUM_RE = /^MPREb_[\w-]{5,40}$/;
+const artistCache = new Map();
+const albumCache = new Map();
+const radioCache = new Map();
+const artistPage = (id) => cached(artistCache, id, 30 * 60e3, 300, () => getArtist(id));
+
+app.get('/api/artist/:id', async (req, res) => {
+  if (!ARTIST_RE.test(req.params.id)) return res.status(400).json({ error: 'Artist not found.' });
+  try {
+    res.json(await artistPage(req.params.id));
+  } catch (err) {
+    res.status(502).json({ error: friendlyError(err.message) });
+  }
+});
+
+app.get('/api/album/:id', async (req, res) => {
+  if (!ALBUM_RE.test(req.params.id)) return res.status(400).json({ error: 'Album not found.' });
+  try {
+    res.json(await cached(albumCache, req.params.id, 6 * 3600e3, 300, () => getAlbum(req.params.id)));
+  } catch (err) {
+    res.status(502).json({ error: friendlyError(err.message) });
+  }
+});
+
+// Songs like this one (for "similar songs" queues, Autoplay and Smart Shuffle).
+app.get('/api/radio/:id', async (req, res) => {
+  if (!ID_RE.test(req.params.id)) return res.status(400).json({ error: 'Song not found.' });
+  try {
+    res.json({ items: await cached(radioCache, req.params.id, 30 * 60e3, 500, () => getRadio(req.params.id)) });
+  } catch (err) {
+    res.status(502).json({ error: friendlyError(err.message) });
+  }
+});
+
+// The latest albums and singles of the artists you follow (the app spots the new ones).
+app.get('/api/releases', async (req, res) => {
+  const ids = [...new Set(String(req.query.ids || '').split(','))].filter((id) => ARTIST_RE.test(id)).slice(0, 60);
+  const out = {};
+  let next = 0;
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      try {
+        const a = await artistPage(id);
+        out[id] = { name: a.name, picture: a.picture, releases: [...a.singles, ...a.albums].map(({ id: rid, label, title, artist, year, thumbnail, cover }) => ({ id: rid, kind: 'album', label, title, artist, year, thumbnail, cover })) };
+      } catch {}
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ artists: out });
+});
+
 // All the songs of a playlist (for "add playlist" without downloading anything).
 const playlistCache = new Map();
 app.get('/api/playlist', async (req, res) => {
@@ -207,6 +288,15 @@ app.get('/api/playlist', async (req, res) => {
   if (!list) return res.status(400).json({ error: 'Playlist not found.' });
   const hit = playlistCache.get(list);
   if (hit && Date.now() - hit.t < 30 * 60 * 1000) return res.json(hit.data);
+  // Quick way first: the music catalog's own playlist page (real song names, under a second).
+  try {
+    const data = await getPlaylistSongs(list);
+    if (data.items.length) {
+      playlistCache.set(list, { t: Date.now(), data });
+      if (playlistCache.size > 100) playlistCache.delete(playlistCache.keys().next().value);
+      return res.json(data);
+    }
+  } catch {}
   try {
     const out = await runYtDlpFast(tools, ['--flat-playlist', '-J', '--playlist-end', '300', '--', `https://www.youtube.com/playlist?list=${list}`], { timeout: 120000 });
     const j = JSON.parse(out);

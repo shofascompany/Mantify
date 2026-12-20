@@ -67,8 +67,8 @@ export async function removeDownload(x) {
 export async function saveTrackToDevice(track) {
   const blob = await getAudio(track.id);
   if (!blob) return toast('Download the song first.');
-  saveToDevice(blob, `${safeFilename(`${track.artist} - ${track.title}`)}.mp3`);
   toast('Saving to your device…');
+  saveToDevice(blob, `${safeFilename(`${track.artist} - ${track.title}`)}.mp3`);
 }
 
 export async function shareTrack(track) {

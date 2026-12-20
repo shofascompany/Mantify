@@ -13,8 +13,9 @@ const HISTORY_KEY = 'mantify.history';
 
 // Fields shared with your other devices. The rest (downloaded file, cover picture, play counts)
 // belong to this device only.
-export const SYNC_TRACK_FIELDS = ['id', 'youtubeId', 'kind', 'title', 'artist', 'album', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source', 'liked', 'likedAt', 'inDownloads', 'downloadedAt', 'addedAt', 'updatedAt', 'bitrate'];
+export const SYNC_TRACK_FIELDS = ['id', 'youtubeId', 'kind', 'title', 'artist', 'artists', 'album', 'albumId', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source', 'liked', 'likedAt', 'inDownloads', 'downloadedAt', 'addedAt', 'updatedAt', 'bitrate'];
 export const SYNC_PLAYLIST_FIELDS = ['id', 'name', 'description', 'trackIds', 'cover', 'owner', 'origin', 'pinned', 'createdAt', 'updatedAt'];
+export const SYNC_ARTIST_FIELDS = ['id', 'name', 'picture', 'followedAt', 'updatedAt'];
 // Changing one of these counts as an edit your other devices should get.
 const EDIT_FIELDS = ['title', 'artist', 'album', 'liked', 'likedAt', 'inDownloads', 'thumb'];
 
@@ -22,6 +23,7 @@ export const library = reactive({
   ready: false,
   tracks: [], // saved songs, newest first
   playlists: [],
+  artists: [], // artists you follow, newest first: { id, name, picture, followedAt, updatedAt }
   tombstones: {}, // id -> time it was deleted, so deletions reach your other devices
 });
 
@@ -72,7 +74,9 @@ export function trackFromItem(v) {
     kind: isSong ? 'song' : 'video',
     title: v.title || 'Untitled',
     artist: (isSong ? v.artist : v.channel || v.artist) || 'Unknown artist',
+    artists: Array.isArray(v.artists) && v.artists.length ? v.artists.map(({ id, name }) => ({ id, name })) : null,
     album: v.album || '',
+    albumId: v.albumId || null,
     duration: v.duration || null,
     explicit: Boolean(v.explicit),
     artUrl: v.cover || v.thumbnail || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
@@ -372,6 +376,38 @@ export async function movePlaylistTrack(id, from, to) {
 
 export const findPlaylistByOrigin = (listId) => library.playlists.find((p) => p.origin?.id === listId) || null;
 
+// ---------- artists you follow ----------
+const persistArtists = () => db.setMeta('artists', library.artists.map((a) => ({ ...toRaw(a) })));
+export const isFollowing = (id) => library.artists.some((a) => a.id === id);
+
+export async function followArtist({ id, name, picture = null }) {
+  if (!id || isFollowing(id)) return;
+  const now = Date.now();
+  library.artists.unshift({ id, name: name || 'Artist', picture: picture || null, followedAt: now, updatedAt: now });
+  delete library.tombstones[id];
+  await persistArtists();
+  await persistTombstones();
+  changed();
+}
+
+export async function unfollowArtist(id) {
+  const i = library.artists.findIndex((a) => a.id === id);
+  if (i < 0) return;
+  library.artists.splice(i, 1);
+  library.tombstones[id] = Date.now();
+  await persistArtists();
+  await persistTombstones();
+  changed();
+}
+
+/** Keeps a followed artist's name and picture up to date (not a change worth syncing). */
+export async function refreshArtist(id, { name, picture }) {
+  const a = library.artists.find((x) => x.id === id);
+  if (!a || (a.name === name && a.picture === picture)) return;
+  Object.assign(a, { name: name || a.name, picture: picture || a.picture });
+  await persistArtists();
+}
+
 // ---------- recently played (this device) ----------
 function loadHistory() {
   try {
@@ -384,7 +420,7 @@ function loadHistory() {
 export const history = reactive({ items: loadHistory() });
 export function recordPlay(track) {
   if (!track) return;
-  const entry = pick(track, ['id', 'youtubeId', 'kind', 'title', 'artist', 'album', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source']);
+  const entry = pick(track, ['id', 'youtubeId', 'kind', 'title', 'artist', 'artists', 'album', 'albumId', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source']);
   history.items = [entry, ...history.items.filter((h) => h.id !== entry.id)].slice(0, 40);
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history.items));
@@ -404,12 +440,14 @@ export function snapshot() {
   for (const t of library.tracks) tracks[t.id] = pick(t, SYNC_TRACK_FIELDS);
   const playlists = {};
   for (const p of library.playlists) playlists[p.id] = pick(p, SYNC_PLAYLIST_FIELDS);
-  return { tracks, playlists, tombstones: { ...toRaw(library.tombstones) } };
+  const artists = {};
+  for (const a of library.artists) artists[a.id] = pick(a, SYNC_ARTIST_FIELDS);
+  return { tracks, playlists, artists, tombstones: { ...toRaw(library.tombstones) } };
 }
 
 /** True when the two libraries are not the same (so one side needs an update). */
 export function libraryDiffers(a, b) {
-  for (const kind of ['tracks', 'playlists']) {
+  for (const kind of ['tracks', 'playlists', 'artists']) {
     const x = a[kind] || {};
     const y = b[kind] || {};
     const xs = Object.keys(x);
@@ -485,9 +523,23 @@ export async function mergeRemote(remote) {
     keepTracks.push(rec);
   }
 
+  // artists you follow: newest change wins, an unfollow wins over an older follow
+  const keepArtists = [];
+  const localAr = new Map(library.artists.map((a) => [a.id, a]));
+  for (const id of new Set([...localAr.keys(), ...Object.keys(remote.artists || {})])) {
+    const l = localAr.get(id);
+    const r = remote.artists?.[id];
+    const newest = Math.max(l?.updatedAt || 0, r?.updatedAt || 0);
+    if ((tomb[id] || 0) >= newest) continue;
+    keepArtists.push(l && (!r || l.updatedAt >= r.updatedAt) ? l : { ...pick(r, SYNC_ARTIST_FIELDS) });
+    delete tomb[id];
+  }
+
   library.playlists = keepPlaylists.sort((a, b) => b.createdAt - a.createdAt);
   library.tracks = keepTracks.sort((a, b) => b.addedAt - a.addedAt);
+  library.artists = keepArtists.sort((a, b) => (b.followedAt || 0) - (a.followedAt || 0));
   library.tombstones = tomb;
+  await persistArtists();
   for (const id of delTracks) {
     forgetCover(id);
     await db.del('tracks', id);
@@ -572,11 +624,12 @@ async function migrate() {
 
 export async function initLibrary() {
   await migrate();
-  const [tracks, playlists, tombstones, audioKeys] = await Promise.all([
+  const [tracks, playlists, tombstones, audioKeys, artists] = await Promise.all([
     db.getAll('tracks'),
     db.getAll('playlists'),
     db.getMeta('tombstones'),
     db.getAllKeys('audio'),
+    db.getMeta('artists'),
   ]);
   // Keep the "on this device" flag honest (files can be cleared by the browser).
   const files = new Set(audioKeys);
@@ -591,6 +644,7 @@ export async function initLibrary() {
   if (fix.length) await db.putMany('tracks', fix);
   library.tracks = tracks.sort((a, b) => b.addedAt - a.addedAt);
   library.playlists = playlists.sort((a, b) => b.createdAt - a.createdAt);
+  library.artists = Array.isArray(artists) ? artists : [];
   library.tombstones = tombstones || {};
   library.ready = true;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -600,9 +654,11 @@ export async function initLibrary() {
 export async function clearLibrary() {
   await Promise.all(['tracks', 'audio', 'playlists'].map((s) => db.clear(s)));
   await db.setMeta('tombstones', {});
+  await db.setMeta('artists', []);
   for (const id of [...coverUrls.keys()]) forgetCover(id);
   library.tracks = [];
   library.playlists = [];
+  library.artists = [];
   library.tombstones = {};
   history.items = [];
   localStorage.removeItem(HISTORY_KEY);

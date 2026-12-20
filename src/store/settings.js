@@ -12,6 +12,8 @@ export const settings = reactive({
   recentSearches: saved.recentSearches ?? [],
   libraryFilter: saved.libraryFilter ?? 'all', // all | playlists | downloaded
   librarySort: saved.librarySort ?? 'recents', // recents | added | alpha
+  autoplay: saved.autoplay ?? true, // when the queue runs out, keep playing similar songs
+  serverPrompted: saved.serverPrompted ?? false, // the Android app asked for the server address once
 });
 
 watch(settings, () => localStorage.setItem(KEY, JSON.stringify(settings)), { deep: true });

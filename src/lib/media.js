@@ -1,4 +1,6 @@
 // Image + audio helpers used when adding songs to the library.
+import { MantifyDevice } from './native.js';
+import { toast } from '../store/ui.js';
 
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
@@ -101,8 +103,48 @@ export function audioDuration(blob) {
   });
 }
 
-/** Saves a blob to the device (Downloads folder on Android/PC, Files app on iPhone). */
+function blobBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1));
+    r.onerror = () => reject(r.error || new Error('Could not read the file'));
+    r.readAsDataURL(blob);
+  });
+}
+
+// The Android app writes the file into Music/Mantify in pieces (the bridge carries text, not files).
+const saving = []; // one save at a time keeps memory low on phones
+async function saveNative(blob, filename) {
+  const { id } = await MantifyDevice.saveStart({ name: filename, mime: blob.type || 'audio/mpeg' });
+  try {
+    const CHUNK = 1024 * 1024;
+    for (let at = 0; at < blob.size; at += CHUNK) {
+      await MantifyDevice.saveChunk({ id, data: await blobBase64(blob.slice(at, at + CHUNK)) });
+    }
+    return await MantifyDevice.saveEnd({ id });
+  } catch (e) {
+    MantifyDevice.saveAbort({ id }).catch(() => {});
+    throw e;
+  }
+}
+
+/**
+ * Saves a blob to the device: the Music/Mantify folder in the Android app, otherwise the browser's
+ * Downloads (Files app on iPhone).
+ */
 export function saveToDevice(blob, filename) {
+  if (MantifyDevice) {
+    const job = (saving.at(-1) || Promise.resolve())
+      .catch(() => {})
+      .then(() => saveNative(blob, filename))
+      .then(
+        (r) => toast(`Saved to ${r?.folder || 'Music/Mantify'}`),
+        (e) => toast(`Could not save "${filename}" to your phone${e?.message ? `: ${e.message}` : ''}`),
+      )
+      .finally(() => saving.splice(saving.indexOf(job), 1));
+    saving.push(job);
+    return job;
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

@@ -7,7 +7,8 @@ import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, tr
 import { inCloud, cloudAudioUrl } from './account.js';
 import { toast } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
-import { processCover } from '../lib/media.js';
+import { processCover, imageDataUrl } from '../lib/media.js';
+import { MantifyMedia } from '../lib/native.js';
 
 const STORAGE_KEY = 'mantify.player';
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -99,6 +100,8 @@ export const player = reactive({
   volume: saved.volume ?? 0.8,
   muted: saved.muted ?? false,
   shuffle: saved.shuffle ?? false,
+  smart: saved.smart ?? false, // Smart Shuffle: shuffle with recommended songs mixed in
+  recommended: saved.recommended ?? [], // ids Smart Shuffle added (shown with a sparkle)
   repeat: saved.repeat ?? 'off', // off | all | one
   speed: saved.speed ?? 1,
   video: false, // showing the video of the current song
@@ -142,6 +145,8 @@ function persist() {
           volume: player.volume,
           muted: player.muted,
           shuffle: player.shuffle,
+          smart: player.smart,
+          recommended: player.recommended.filter((id) => player.queue.includes(id)),
           repeat: player.repeat,
           speed: player.speed,
           eq: player.eq,
@@ -151,7 +156,7 @@ function persist() {
     } catch {}
   }, 400);
 }
-watch(() => [player.queue.length, player.index, player.volume, player.muted, player.shuffle, player.repeat, player.speed, player.video, player.eq.enabled, player.eq.preset, player.context], persist, { deep: true });
+watch(() => [player.queue.length, player.index, player.volume, player.muted, player.shuffle, player.smart, player.recommended.length, player.repeat, player.speed, player.video, player.eq.enabled, player.eq.preset, player.context], persist, { deep: true });
 
 /** Restores the last queue (paused) once the library is loaded. */
 export function initPlayer() {
@@ -175,8 +180,9 @@ export function resetPlayer() {
     m.removeAttribute('src');
     m.load();
   }
-  Object.assign(player, { queue: [], original: null, index: -1, context: null, playing: false, loading: false, currentTime: 0, duration: 0, video: false, source: '' });
+  Object.assign(player, { queue: [], original: null, recommended: [], index: -1, context: null, playing: false, loading: false, currentTime: 0, duration: 0, video: false, source: '' });
   localStorage.removeItem(STORAGE_KEY);
+  nativeSync();
 }
 
 // ---------- loading & playback ----------
@@ -509,12 +515,14 @@ export const toggle = () => (el.paused ? play() : pause());
 export function playList(ids, startIndex = 0, context = null, { video = false } = {}) {
   if (!ids.length) return;
   player.context = context;
+  player.recommended = [];
   if (player.shuffle) {
     const first = ids[startIndex] ?? ids[0];
     const rest = ids.filter((_, i) => i !== startIndex);
     player.original = [...ids];
     player.queue = [first, ...shuffled(rest)];
     load(0, { video });
+    if (player.smart) smartHooks?.add();
   } else {
     player.original = null;
     player.queue = [...ids];
@@ -612,23 +620,77 @@ function shuffled(arr) {
   return a;
 }
 
-export function toggleShuffle() {
+function setShuffle(on) {
   const current = player.queue[player.index];
-  if (!player.shuffle) {
+  if (on) {
     player.shuffle = true;
     if (!player.queue.length) return;
     player.original = [...player.queue];
     const rest = player.queue.filter((_, i) => i !== player.index);
     player.queue = [current, ...shuffled(rest)];
     player.index = 0;
-  } else {
-    player.shuffle = false;
-    if (player.original) {
-      player.queue = player.original;
-      player.index = Math.max(0, player.queue.indexOf(current));
-    }
-    player.original = null;
+    return;
   }
+  player.shuffle = false;
+  if (player.original) {
+    const original = [...player.original];
+    if (current && !original.includes(current)) {
+      // Playing a song that was not in the list (a Smart Shuffle pick): keep it where it played.
+      const before = player.queue.slice(0, player.index).reverse().find((id) => original.includes(id));
+      original.splice(before ? original.indexOf(before) + 1 : 0, 0, current);
+    }
+    player.queue = original;
+    player.index = Math.max(0, player.queue.indexOf(current));
+  }
+  player.original = null;
+}
+
+// Smart Shuffle lives in radio.js (it asks the server for recommendations); it registers here.
+let smartHooks = null;
+export function setSmartHooks(hooks) {
+  smartHooks = hooks;
+}
+
+/** The shuffle button: off -> shuffle -> Smart Shuffle -> off (Smart Shuffle needs the server). */
+export function toggleShuffle() {
+  if (!player.shuffle) {
+    setShuffle(true);
+    return;
+  }
+  if (!player.smart && smartHooks && canReachServer.value && player.queue.length) {
+    player.smart = true;
+    smartHooks.add();
+    return;
+  }
+  if (player.smart) {
+    player.smart = false;
+    smartHooks?.remove();
+  }
+  setShuffle(false);
+}
+
+/** Adds Smart Shuffle picks to the queue (only in the shuffled order; turning it off removes them). */
+export function insertRecommended(picks) {
+  // picks: [{ id, at }] where `at` is a queue position after the current song
+  const sorted = [...picks].sort((a, b) => b.at - a.at);
+  for (const p of sorted) {
+    if (player.queue.includes(p.id)) continue;
+    const at = Math.min(Math.max(player.index + 1, p.at), player.queue.length);
+    player.queue.splice(at, 0, p.id);
+    player.recommended.push(p.id);
+  }
+}
+
+/** Takes the Smart Shuffle picks out of the queue (except the one playing now). */
+export function removeRecommended() {
+  const current = player.queue[player.index];
+  const picks = new Set(player.recommended.filter((id) => id !== current));
+  if (picks.size) {
+    const before = player.queue.slice(0, player.index).filter((id) => picks.has(id)).length;
+    player.queue = player.queue.filter((id) => !picks.has(id));
+    player.index -= before;
+  }
+  player.recommended = player.recommended.filter((id) => id === current);
 }
 
 // ---------- queue editing ----------
@@ -763,7 +825,7 @@ for (const m of allMedia) {
     if (Date.now() - lastPersist > 3000) {
       lastPersist = Date.now();
       persist();
-      updatePosition();
+      if (ms) updatePosition(); // the native notification works the position out by itself
     }
   });
   m.addEventListener('durationchange', (e) => {
@@ -824,8 +886,67 @@ function unlock() {
 window.addEventListener('pointerdown', unlock, true);
 
 // ---------- lock screen / notification controls ----------
-const ms = 'mediaSession' in navigator ? navigator.mediaSession : null;
+// In the Android app the notification is native (MantifyMedia): it keeps the music going with the
+// screen off and shows the buttons on the lock screen, headphones and Bluetooth devices.
+const ms = !MantifyMedia && 'mediaSession' in navigator ? navigator.mediaSession : null;
+
+let nativeArtFor = null; // the song whose picture the notification shows
+async function nativeArtwork(t) {
+  try {
+    let blob = t.cover instanceof Blob ? t.cover : null;
+    if (!blob && t.thumb?.startsWith('data:')) blob = await (await fetch(t.thumb)).blob();
+    if (!blob && t.youtubeId && canReachServer.value) {
+      const url = t.artUrl && !/i\.ytimg\.com/.test(t.artUrl) ? apiUrl(`/api/art?u=${encodeURIComponent(t.artUrl)}`) : apiUrl(`/api/thumb/${t.youtubeId}`);
+      const res = await fetch(url);
+      if (res.ok) blob = await res.blob();
+    }
+    return blob ? await imageDataUrl(blob, 320, 0.82) : null;
+  } catch {
+    return null;
+  }
+}
+async function nativeSync() {
+  if (!MantifyMedia) return;
+  const t = currentTrack.value;
+  if (!t) {
+    nativeArtFor = null;
+    MantifyMedia.stop().catch(() => {});
+    return;
+  }
+  let artwork;
+  if (nativeArtFor !== t.id) {
+    nativeArtFor = t.id;
+    artwork = await nativeArtwork(t);
+    if (currentTrack.value?.id !== t.id) return;
+  }
+  const duration = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : player.duration || 0;
+  const data = {
+    title: t.title || 'Mantify',
+    artist: t.artist || '',
+    album: t.album || '',
+    playing: player.playing,
+    position: el.currentTime || player.currentTime || 0,
+    duration,
+    speed: player.speed,
+    canPrev: true,
+    canNext: player.index < player.queue.length - 1 || player.repeat === 'all',
+  };
+  if (artwork !== undefined) data.artwork = artwork;
+  MantifyMedia.update(data).catch(() => {});
+}
+if (MantifyMedia) {
+  MantifyMedia.addListener('action', ({ action, position }) => {
+    if (action === 'play') play();
+    else if (action === 'pause') pause();
+    else if (action === 'next') next();
+    else if (action === 'prev') prev();
+    else if (action === 'seekto' && Number.isFinite(position)) seek(position);
+  });
+  watch(() => [player.queue.length, player.index, player.repeat], () => nativeSync());
+}
+
 function updateMediaSession() {
+  nativeSync();
   const t = currentTrack.value;
   if (!ms || !t || typeof MediaMetadata === 'undefined') return;
   const art = coverUrl(t);
@@ -837,9 +958,11 @@ function updateMediaSession() {
   });
 }
 function setPlaybackState(s) {
+  nativeSync();
   if (ms) ms.playbackState = s;
 }
 function updatePosition() {
+  nativeSync();
   if (!ms || !ms.setPositionState || !Number.isFinite(el.duration) || !el.duration) return;
   try {
     ms.setPositionState({ duration: el.duration, playbackRate: el.playbackRate || 1, position: Math.min(el.currentTime, el.duration) });

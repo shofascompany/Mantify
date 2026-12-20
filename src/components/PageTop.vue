@@ -9,6 +9,7 @@ import UserAvatar from './UserAvatar.vue';
 import PlayButton from './PlayButton.vue';
 import { ui } from '../store/ui.js';
 import { isLoggedIn } from '../store/account.js';
+import { unreadCount } from '../store/artists.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -39,6 +40,10 @@ const greeting = computed(() => {
     <template v-if="isTab">
       <router-link to="/account" class="mobile-only me" :aria-label="isLoggedIn ? 'Account' : 'Sign in'"><UserAvatar :size="32" /></router-link>
       <h1 class="mobile-only tab-title">{{ route.name === 'home' ? greeting : TAB_TITLES[route.name] }}</h1>
+      <router-link v-if="route.name === 'home'" to="/whats-new" class="mobile-only icon-btn right bell" :aria-label="unreadCount ? `What's New: ${unreadCount} new` : `What's New`">
+        <Icon name="bell" :size="22" />
+        <span v-if="unreadCount" class="badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
+      </router-link>
       <router-link v-if="route.name === 'home'" to="/settings" class="mobile-only icon-btn right" aria-label="Settings"><Icon name="settings" :size="22" /></router-link>
     </template>
 
@@ -130,6 +135,24 @@ const greeting = computed(() => {
   }
   .right {
     color: #fff;
+  }
+  .bell {
+    position: relative;
+  }
+  .badge {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #000;
+    font-size: 10px;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
   }
   .back {
     width: 32px;

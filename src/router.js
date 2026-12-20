@@ -7,6 +7,9 @@ import RemotePlaylistView from './views/RemotePlaylistView.vue';
 import VideoView from './views/VideoView.vue';
 import SettingsView from './views/SettingsView.vue';
 import AccountView from './views/AccountView.vue';
+import ArtistView from './views/ArtistView.vue';
+import AlbumView from './views/AlbumView.vue';
+import WhatsNewView from './views/WhatsNewView.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -18,6 +21,9 @@ export const router = createRouter({
     { path: '/downloads', name: 'downloads', component: PlaylistView, props: { special: 'downloads' } },
     { path: '/playlist/:id', name: 'playlist', component: PlaylistView, props: true },
     { path: '/list/:listId', name: 'list', component: RemotePlaylistView, props: true },
+    { path: '/artist/:id', name: 'artist', component: ArtistView, props: true },
+    { path: '/album/:id', name: 'album', component: AlbumView, props: true },
+    { path: '/whats-new', name: 'whats-new', component: WhatsNewView, meta: { title: "What's New" } },
     { path: '/video/:id', name: 'video', component: VideoView, props: true, meta: { keepAlive: true, fullBleed: true } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },
     { path: '/account', name: 'account', component: AccountView, meta: { title: 'Account' } },

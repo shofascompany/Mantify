@@ -13,7 +13,8 @@ import { searchCatalog, getRemotePlaylist } from '../store/catalog.js';
 import { canReachServer } from '../store/net.js';
 import { isLoggedIn, account } from '../store/account.js';
 import { toast } from '../store/ui.js';
-import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, importFromDevice } from '../store/actions.js';
+import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, importFromDevice, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
+import { releaseFeed } from '../store/artists.js';
 import { plural } from '../lib/format.js';
 
 const router = useRouter();
@@ -46,6 +47,7 @@ function playTile(tile) {
 const recent = computed(() => recentlyPlayed.value.slice(0, 12));
 const onRepeat = computed(() => mostPlayed.value.slice(0, 12));
 const yourPlaylists = computed(() => library.playlists.slice(0, 12));
+const newReleases = computed(() => releaseFeed.value.slice(0, 12).map((r) => ({ ...r, kind: 'album' })));
 const isTrackPlaying = (t) => player.playing && currentTrack.value?.id === t.id;
 function playFromList(list, i, ctx) {
   if (currentTrack.value?.id === list[i].id) return toggle();
@@ -166,6 +168,46 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
           @open="router.push(`/playlist/${pl.id}`)"
           @play="isPlayingCtx({ type: 'playlist', id: pl.id }) ? toggle() : playList(pl.trackIds, 0, { type: 'playlist', id: pl.id, name: pl.name })"
           @menu="openPlaylistMenu($event, pl)"
+        />
+      </div>
+    </section>
+
+    <section v-if="newReleases.length && filter !== 'videos'" class="section">
+      <div class="section-head">
+        <h2 class="section-title"><router-link to="/whats-new">New releases from artists you follow</router-link></h2>
+        <router-link to="/whats-new" class="section-link">Show all</router-link>
+      </div>
+      <div class="shelf">
+        <MediaCard
+          v-for="r in newReleases"
+          :key="r.id"
+          :title="r.title"
+          :subtitle="[r.label, r.artistName || r.artist].filter(Boolean).join(' • ')"
+          :src="r.thumbnail || r.cover"
+          :playing="isItemPlaying(r)"
+          @open="openItem(r)"
+          @play="playItem(r)"
+          @menu="openItemMenu($event, r)"
+        />
+      </div>
+    </section>
+
+    <section v-if="library.artists.length && filter !== 'videos'" class="section">
+      <div class="section-head">
+        <h2 class="section-title">Artists you follow</h2>
+      </div>
+      <div class="shelf">
+        <MediaCard
+          v-for="a in library.artists.slice(0, 16)"
+          :key="a.id"
+          :title="a.name"
+          subtitle="Artist"
+          :src="a.picture"
+          round
+          :playing="isItemPlaying({ kind: 'artist', id: a.id })"
+          @open="router.push(`/artist/${a.id}`)"
+          @play="playItem({ kind: 'artist', id: a.id })"
+          @menu="openItemMenu($event, { kind: 'artist', id: a.id, name: a.name, thumbnail: a.picture })"
         />
       </div>
     </section>

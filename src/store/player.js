@@ -475,9 +475,12 @@ function clearAhead() {
 }
 
 // When the queue changes (songs added, moved, shuffled, repeat) the plan follows, while playing.
+// Not while the playing song is still starting: a song radio fills the queue right after the
+// first song begins loading, and a look-ahead lookup then would slow that first song's start.
+// The 'playing' event starts the look-ahead once the song is under way.
 watch(
   () => [player.queue.slice(player.index, player.index + 4).join(), player.video, player.repeat, player.shuffle],
-  () => player.playing && fillAheadSoon(800),
+  () => player.playing && !player.loading && fillAheadSoon(800),
 );
 
 // Songs that have never been downloaded have no colour yet: take it from their picture.

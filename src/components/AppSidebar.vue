@@ -4,12 +4,12 @@ import { ref, computed, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
-import { library, likedTracks, downloadedTracks, tracksFor } from '../store/library.js';
+import { library } from '../store/library.js';
 import { player } from '../store/player.js';
 import { settings } from '../store/settings.js';
 import { openMenu } from '../store/ui.js';
-import { newPlaylist, importFromDevice, openPlaylistMenu } from '../store/actions.js';
-import { plural } from '../lib/format.js';
+import { newPlaylist, importFromDevice, openPlaylistMenu, openItemMenu } from '../store/actions.js';
+import { libraryItems, filterItems, fullyDownloaded, artistItem, LIBRARY_FILTERS } from '../store/libraryItems.js';
 
 const route = useRoute();
 const query = ref('');
@@ -18,44 +18,11 @@ const searchInput = ref(null);
 
 const SORTS = { recents: 'Recents', added: 'Recently added', alpha: 'Alphabetical' };
 
-const fullyDownloaded = (pl) => pl.trackIds.length > 0 && tracksFor(pl.trackIds).every((t) => t.downloaded);
-
-const items = computed(() => {
-  const q = query.value.trim().toLowerCase();
-  const filter = settings.libraryFilter;
-  const list = [];
-  if (filter !== 'downloaded' || likedTracks.value.some((t) => t.downloaded))
-    list.push({ key: 'liked', to: '/liked', name: 'Liked Songs', sub: `Playlist · ${plural(likedTracks.value.length, 'song')}`, liked: true, pinned: true, type: 'liked' });
-  if (filter !== 'playlists' || downloadedTracks.value.length)
-    list.push({ key: 'downloads', to: '/downloads', name: 'Downloads', sub: `Playlist · ${plural(downloadedTracks.value.length, 'song')}`, downloads: true, pinned: true, type: 'downloads' });
-  for (const pl of library.playlists) {
-    if (filter === 'downloaded' && !fullyDownloaded(pl)) continue;
-    list.push({
-      key: pl.id,
-      to: `/playlist/${pl.id}`,
-      name: pl.name,
-      sub: `Playlist · ${pl.owner || 'You'}`,
-      playlist: pl,
-      pinned: pl.pinned,
-      type: 'playlist',
-      id: pl.id,
-      t: settings.librarySort === 'added' ? pl.createdAt : pl.updatedAt,
-    });
-  }
-  // Liked Songs and Downloads stay on top, then pinned playlists, then the rest in the chosen order.
-  const special = list.filter((x) => x.type !== 'playlist');
-  const playlists = list
-    .filter((x) => x.type === 'playlist')
-    .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return settings.librarySort === 'alpha' ? a.name.localeCompare(b.name) : (b.t || 0) - (a.t || 0);
-    });
-  const all = [...special, ...playlists];
-  return q ? all.filter((x) => x.name.toLowerCase().includes(q)) : all;
-});
+const items = computed(() => filterItems(libraryItems.value, query.value));
+const setFilter = (f) => (settings.libraryFilter = settings.libraryFilter === f ? 'all' : f);
 
 const isOn = (x) => route.path === x.to;
-const playingFrom = (x) => player.context && player.context.type === x.type && (x.type !== 'playlist' || player.context.id === x.id);
+const playingFrom = (x) => player.context && player.context.type === x.type && (x.id == null || player.context.id === x.id);
 
 function createMenu(e) {
   openMenu(e, [
@@ -79,6 +46,7 @@ function closeSearch() {
 }
 function menuFor(e, x) {
   if (x.playlist) openPlaylistMenu(e, x.playlist);
+  else if (x.type === 'artist') openItemMenu(e, artistItem(x));
 }
 </script>
 
@@ -95,8 +63,9 @@ function menuFor(e, x) {
 
     <div class="chips wide">
       <button v-if="settings.libraryFilter !== 'all'" class="chip x" aria-label="Clear filter" @click="settings.libraryFilter = 'all'"><Icon name="close" :size="14" /></button>
-      <button class="chip" :class="{ on: settings.libraryFilter === 'playlists' }" @click="settings.libraryFilter = settings.libraryFilter === 'playlists' ? 'all' : 'playlists'">Playlists</button>
-      <button class="chip" :class="{ on: settings.libraryFilter === 'downloaded' }" @click="settings.libraryFilter = settings.libraryFilter === 'downloaded' ? 'all' : 'downloaded'">Downloaded</button>
+      <template v-for="[key, label] in LIBRARY_FILTERS" :key="key">
+        <button v-if="settings.libraryFilter === 'all' || settings.libraryFilter === key" class="chip" :class="{ on: settings.libraryFilter === key }" @click="setFilter(key)">{{ label }}</button>
+      </template>
     </div>
 
     <div class="tools wide">
@@ -117,7 +86,7 @@ function menuFor(e, x) {
         :title="x.name"
         @contextmenu.prevent="menuFor($event, x)"
       >
-        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" />
+        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :src="x.picture || null" :round="!!x.round" />
         <div class="row-text wide">
           <div class="row-name ellipsis" :class="{ playing: playingFrom(x) }">{{ x.name }}</div>
           <div class="row-sub ellipsis">

@@ -27,14 +27,21 @@ On the phone, open the browser menu and tap **Add to Home screen** to get a Mant
 
 On your Android phone, download **[Mantify.apk](https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk)** (the newest version; older ones are on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it to install. The first time, Android asks you to allow installing apps from your browser.
 
-The app still needs the Mantify server running on your computer, with the phone on the same Wi-Fi. In the app, open **Settings > Server address**, type the address the server window shows (for example `http://192.168.1.20:5000`) and tap **Save**.
+The app still needs the Mantify server running on your computer, with the phone on the same Wi-Fi. The first time you open the app, tap **Search my Wi-Fi** and it finds the server by itself. Or type the address the server window shows (for example `192.168.1.20:5000`) and tap **Connect**. You can change it later in **Settings > Server address**.
+
+Music keeps playing with the screen off, and the notification and lock screen have play, pause, next, previous and a seek bar. Songs you download in the app are saved to **Music/Mantify** on the phone.
 
 GitHub builds a new APK whenever app files change on `main` (see [.github/workflows/android.yml](.github/workflows/android.yml)). To build one by hand, open the **Actions** tab, choose **Android APK** and click **Run workflow**. Every APK is signed with the key in the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` repository secrets. Keep a backup of that key: Android won't install an update signed with a different key over the old app.
 
 ## Using it
 
-- **Search**: type in the search bar. Results show songs, videos and playlists under the exact names the catalog gives them.
+- **Search**: type in the search bar. You get a big **Top result**, then songs, videos, albums, artists and playlists under the exact names the catalog gives them ("Song • artist", "Single • artist"). The chips at the top (All, Songs, Videos, Albums, Artists, Playlists) narrow the results. Tap ⊕ to like a song, follow an artist or save an album or playlist.
 - **Play**: tap any song to stream it, or any video to watch it in Mantify's video player (360p) with Mantify's controls. The Song / Video switch changes between the two at the same position.
+- **Song radio**: a song or video you play from search starts a queue of about 25 similar songs, each by a different artist, so you discover new musicians. Any song's menu has **Go to song radio** too.
+- **Autoplay**: when the queue is about to run out, Mantify adds more similar songs so the music doesn't stop. Turn it off in **Settings > Playback**.
+- **Smart Shuffle**: tap the shuffle button twice. Mantify mixes recommendations (marked with a sparkle) into the playlist you're shuffling. Tap again to turn it off and remove them.
+- **Artists and albums**: tap an artist's name to open their page: popular songs, discography, videos, playlists they're on and similar artists. **Follow** them and they appear in Your Library.
+- **What's New**: the bell at the top shows new songs and albums from the artists you follow. Mantify checks for new releases every 30 minutes while it's open, and tells you when something new comes out.
 - **Download**: tap **Download** next to a song. Mantify converts it to a 320 kbps MP3 with its title, artist and cover, saves it to your library and your Downloads folder (you can turn that off in Settings), and, when you're signed in, keeps a copy in your account.
 - **Playlists from the catalog**: open a playlist from search and tap **Save** to add it to Your Library without downloading. Its songs stream. Download them one by one or all at once from inside the playlist.
 - **No waiting between songs**: while a song plays, Mantify loads the next two songs (or the next video) in the background, so the next one starts the moment the current one ends.
@@ -55,11 +62,11 @@ A Google button then appears next to the email field. Google and email sign-in w
 
 ## Music player features
 
-- Library with search, sort, filters, and grid or list view
-- Playlists: create, rename, describe, set a cover, reorder, delete; save catalog playlists
+- Library with search, sort, filters (Playlists, Artists, Albums, Downloaded), and grid or list view
+- Playlists: create, rename, describe, set a cover, reorder, delete; save catalog playlists and albums
 - Liked Songs and Downloads
 - Queue: play next, add to queue, remove, clear
-- Shuffle, repeat all / repeat one
+- Shuffle, Smart Shuffle, repeat all / repeat one
 - 10-band equalizer with presets (Bass Boost, Vocal, Afrobeats, Rock…)
 - Playback speed (0.5× to 2×) and a sleep timer with fade-out
 - Lock-screen and notification controls on phones
@@ -77,6 +84,6 @@ npm run dev   # API on :5000 + Vite dev server with hot reload on :2000
 
 - **"The music service is asking this server to sign in (bot check)"**: the service is limiting this connection, usually after many lookups in a short time. It often clears by itself after a few minutes, and Mantify retries once automatically. For heavy use, export your browser cookies for the service (YouTube) to a `cookies.txt` file (Netscape format) in the `mantify` folder and restart. Mantify uses it automatically.
 - **"ffmpeg is missing"**: install it with `winget install Gyan.FFmpeg`, then open a new terminal and restart.
-- **Phone can't connect**: check that both devices are on the same Wi-Fi, and allow Node.js through Windows Firewall.
+- **Phone can't connect**: check that both devices are on the same Wi-Fi, and allow Node.js through Windows Firewall. In the Android app, **Search my Wi-Fi** only finds the server while it's running.
 
 Only download music you have the right to use. Downloading from the catalog may break its Terms of Service.

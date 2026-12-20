@@ -5,13 +5,11 @@ import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
 import MediaCard from '../components/MediaCard.vue';
-import { library, likedTracks, downloadedTracks, tracksFor } from '../store/library.js';
-import { player, playList, toggle } from '../store/player.js';
+import { player, playList, toggle, currentTrack } from '../store/player.js';
 import { settings } from '../store/settings.js';
 import { openMenu } from '../store/ui.js';
-import { isLoggedIn, account } from '../store/account.js';
-import { newPlaylist, importFromDevice, openPlaylistMenu } from '../store/actions.js';
-import { plural } from '../lib/format.js';
+import { newPlaylist, importFromDevice, openPlaylistMenu, openItemMenu, playArtist } from '../store/actions.js';
+import { libraryItems, filterItems, fullyDownloaded, artistItem, LIBRARY_FILTERS } from '../store/libraryItems.js';
 
 const router = useRouter();
 const query = ref('');
@@ -20,34 +18,20 @@ const searchInput = ref(null);
 const grid = ref(localStorage.getItem('mantify.libraryGrid') === '1');
 const SORTS = { recents: 'Recents', added: 'Recently added', alpha: 'Alphabetical' };
 
-const fullyDownloaded = (pl) => pl.trackIds.length > 0 && tracksFor(pl.trackIds).every((t) => t.downloaded);
-const owner = (pl) => pl.owner || (isLoggedIn.value ? account.user.name : 'You');
+const items = computed(() => filterItems(libraryItems.value, query.value));
+const setFilter = (f) => (settings.libraryFilter = settings.libraryFilter === f ? 'all' : f);
 
-const items = computed(() => {
-  const f = settings.libraryFilter;
-  const list = [];
-  if (f !== 'downloaded' || likedTracks.value.some((t) => t.downloaded))
-    list.push({ key: 'liked', to: '/liked', name: 'Liked Songs', sub: `Playlist · ${plural(likedTracks.value.length, 'song')}`, liked: true, pinned: true, ctx: { type: 'liked', name: 'Liked Songs' }, ids: likedTracks.value.map((t) => t.id) });
-  if (f !== 'playlists' || downloadedTracks.value.length)
-    list.push({ key: 'downloads', to: '/downloads', name: 'Downloads', sub: `Playlist · ${plural(downloadedTracks.value.length, 'song')}`, downloads: true, pinned: true, ctx: { type: 'downloads', name: 'Downloads' }, ids: downloadedTracks.value.map((t) => t.id) });
-  const pls = library.playlists
-    .filter((pl) => f !== 'downloaded' || fullyDownloaded(pl))
-    .sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      if (settings.librarySort === 'alpha') return a.name.localeCompare(b.name);
-      return settings.librarySort === 'added' ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt;
-    });
-  for (const pl of pls)
-    list.push({ key: pl.id, to: `/playlist/${pl.id}`, name: pl.name, sub: `Playlist · ${owner(pl)}`, playlist: pl, pinned: pl.pinned, ctx: { type: 'playlist', id: pl.id, name: pl.name }, ids: pl.trackIds });
-  const q = query.value.trim().toLowerCase();
-  return q ? list.filter((x) => x.name.toLowerCase().includes(q)) : list;
-});
-
-const isPlaying = (x) => player.playing && player.context?.type === x.ctx.type && (x.ctx.id == null || player.context.id === x.ctx.id);
+const isLoaded = (x) => Boolean(currentTrack.value) && player.context?.type === x.ctx.type && (x.ctx.id == null || player.context.id === x.ctx.id);
+const isPlaying = (x) => player.playing && isLoaded(x);
 function playItem(x) {
-  if (isPlaying(x)) return toggle();
+  if (isLoaded(x)) return toggle();
+  if (x.type === 'artist') return playArtist(x.id);
   if (x.ids.length) playList(x.ids, 0, x.ctx);
   else router.push(x.to);
+}
+function menuFor(e, x) {
+  if (x.playlist) openPlaylistMenu(e, x.playlist);
+  else if (x.type === 'artist') openItemMenu(e, artistItem(x));
 }
 function sortMenu(e) {
   openMenu(
@@ -82,8 +66,9 @@ function createMenu(e) {
     <div class="bar">
       <div class="chips">
         <button v-if="settings.libraryFilter !== 'all'" class="chip x" aria-label="Clear filter" @click="settings.libraryFilter = 'all'"><Icon name="close" :size="14" /></button>
-        <button class="chip" :class="{ on: settings.libraryFilter === 'playlists' }" @click="settings.libraryFilter = settings.libraryFilter === 'playlists' ? 'all' : 'playlists'">Playlists</button>
-        <button class="chip" :class="{ on: settings.libraryFilter === 'downloaded' }" @click="settings.libraryFilter = settings.libraryFilter === 'downloaded' ? 'all' : 'downloaded'">Downloaded</button>
+        <template v-for="[key, label] in LIBRARY_FILTERS" :key="key">
+          <button v-if="settings.libraryFilter === 'all' || settings.libraryFilter === key" class="chip" :class="{ on: settings.libraryFilter === key }" @click="setFilter(key)">{{ label }}</button>
+        </template>
       </div>
       <button class="icon-btn mobile-only" aria-label="Create" @click="createMenu"><Icon name="plus" :size="24" /></button>
     </div>
@@ -106,15 +91,17 @@ function createMenu(e) {
         :playlist="x.playlist"
         :liked="x.liked"
         :downloads="x.downloads"
+        :src="x.picture || null"
+        :round="!!x.round"
         :playing="isPlaying(x)"
         @open="router.push(x.to)"
         @play="playItem(x)"
-        @menu="x.playlist && openPlaylistMenu($event, x.playlist)"
+        @menu="menuFor($event, x)"
       />
     </div>
     <div v-else class="rows">
-      <router-link v-for="x in items" :key="x.key" :to="x.to" class="row" @contextmenu.prevent="x.playlist && openPlaylistMenu($event, x.playlist)">
-        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" />
+      <router-link v-for="x in items" :key="x.key" :to="x.to" class="row" @contextmenu.prevent="menuFor($event, x)">
+        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :src="x.picture || null" :round="!!x.round" />
         <div class="row-text">
           <div class="row-name ellipsis" :class="{ playing: isPlaying(x) }">{{ x.name }}</div>
           <div class="row-sub ellipsis">
@@ -123,7 +110,7 @@ function createMenu(e) {
             {{ x.sub }}
           </div>
         </div>
-        <button v-if="x.playlist" class="icon-btn" :aria-label="`More options for ${x.name}`" @click.prevent.stop="openPlaylistMenu($event, x.playlist)"><Icon name="more" :size="18" /></button>
+        <button v-if="x.playlist || x.type === 'artist'" class="icon-btn" :aria-label="`More options for ${x.name}`" @click.prevent.stop="menuFor($event, x)"><Icon name="more" :size="18" /></button>
       </router-link>
     </div>
 
@@ -140,7 +127,7 @@ function createMenu(e) {
       </button>
       <router-link :to="{ name: 'search' }" class="add-row">
         <span class="add-ic"><Icon name="search" :size="22" /></span>
-        <span>Find songs and playlists</span>
+        <span>Find songs, artists and playlists</span>
       </router-link>
     </div>
   </div>

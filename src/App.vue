@@ -1,6 +1,6 @@
 <script setup>
-import { ref, watch, provide, onMounted, onBeforeUnmount } from 'vue';
-import { useRoute } from 'vue-router';
+import { ref, computed, watch, provide, onMounted, onBeforeUnmount } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppSidebar from './components/AppSidebar.vue';
 import TopBar from './components/TopBar.vue';
 import PlayerBar from './components/PlayerBar.vue';
@@ -12,10 +12,33 @@ import ContextMenu from './components/ContextMenu.vue';
 import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
+import ConnectServer from './components/ConnectServer.vue';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
+import { settings } from './store/settings.js';
+import { isNative } from './lib/native.js';
+import { App as NativeApp } from '@capacitor/app';
 
 const route = useRoute();
+const router = useRouter();
+
+// Android app: ask for the computer's address once (until it is set or skipped).
+const showConnect = computed(() => isNative && !settings.apiBase && !settings.serverPrompted);
+
+// Android back button: closes what is open first, then goes back, then leaves the app running.
+if (isNative) {
+  NativeApp.addListener('backButton', () => {
+    if (ui.modal) return closeModal(null);
+    if (ui.menu) return closeMenu();
+    if (ui.nowPlaying) return (ui.nowPlaying = false);
+    if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
+    if (route.name !== 'home') {
+      if (window.history.state?.back) return router.back();
+      return router.replace('/');
+    }
+    NativeApp.minimizeApp();
+  });
+}
 const mainEl = ref(null);
 const scrollTop = ref(0);
 provide('scrollTop', scrollTop);
@@ -103,6 +126,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <ContextMenu />
     <ModalHost />
     <ToastHost />
+    <ConnectServer v-if="showConnect" />
   </div>
 </template>
 

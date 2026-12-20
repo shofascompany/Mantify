@@ -118,7 +118,14 @@ function touchEnd() {
           </div>
 
           <div class="np-controls">
-            <button class="icon-btn" :class="{ active: player.shuffle }" :aria-label="player.shuffle ? 'Disable shuffle' : 'Enable shuffle'" @click="toggleShuffle"><Icon name="shuffle" :size="24" /></button>
+            <button
+              class="icon-btn"
+              :class="{ active: player.shuffle }"
+              :aria-label="player.smart ? 'Disable Smart Shuffle' : player.shuffle ? 'Enable Smart Shuffle' : 'Enable shuffle'"
+              @click="toggleShuffle"
+            >
+              <Icon :name="player.smart ? 'shuffle-smart' : 'shuffle'" :size="24" />
+            </button>
             <button class="icon-btn big" aria-label="Previous" @click="prev"><Icon name="prev" :size="32" /></button>
             <PlayButton class="np-play" variant="white" :size="68" :playing="player.playing" :loading="player.loading || player.waiting" @click="toggle" />
             <button class="icon-btn big" aria-label="Next" @click="next"><Icon name="next" :size="32" /></button>

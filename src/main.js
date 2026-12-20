@@ -6,6 +6,8 @@ import { initLibrary } from './store/library.js';
 import { initPlayer } from './store/player.js';
 import { initDownloads } from './store/downloads.js';
 import { initAccount } from './store/account.js';
+import { initArtists } from './store/artists.js';
+import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
 createApp(App).use(router).mount('#app');
@@ -16,6 +18,7 @@ initLibrary()
     initPlayer();
     initDownloads();
     initAccount();
+    initArtists();
   })
   .catch((e) => {
     console.error(e);

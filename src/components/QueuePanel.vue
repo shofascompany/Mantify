@@ -4,6 +4,7 @@ import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
 import { player, currentTrack, upNext, jumpTo, removeFromQueue, clearUpNext } from '../store/player.js';
 import { openTrackMenu } from '../store/actions.js';
+import { settings } from '../store/settings.js';
 </script>
 
 <template>
@@ -22,7 +23,8 @@ import { openTrackMenu } from '../store/actions.js';
       <div class="q-head">
         <h3 class="q-label">
           Next<span v-if="player.context?.name"> from: {{ player.context.name }}</span>
-          <span v-if="player.shuffle" class="shuf"> · shuffled</span>
+          <span v-if="player.smart" class="shuf"> · Smart Shuffle</span>
+          <span v-else-if="player.shuffle" class="shuf"> · shuffled</span>
         </h3>
         <button v-if="upNext.length" class="clear" @click="clearUpNext">Clear queue</button>
       </div>
@@ -43,12 +45,15 @@ import { openTrackMenu } from '../store/actions.js';
         <div class="q-meta">
           <div class="q-title ellipsis">{{ item.track.title }}</div>
           <div class="q-artist ellipsis">
+            <Icon v-if="player.recommended.includes(item.track.id)" name="sparkle" :size="12" class="accent-text dl" title="Recommended by Smart Shuffle" />
             <Icon v-if="item.track.downloaded" name="download-done" :size="12" class="accent-text dl" />{{ item.track.artist }}
           </div>
         </div>
         <button class="icon-btn rm" aria-label="Remove from queue" title="Remove from queue" @click.stop="removeFromQueue(item.i)"><Icon name="close" :size="16" /></button>
       </div>
-      <p v-if="!upNext.length" class="muted none">Nothing else is queued. Use “Add to queue” in any song's menu.</p>
+      <p v-if="!upNext.length" class="muted none">
+        {{ settings.autoplay ? 'Similar songs will keep playing after this one (Autoplay).' : 'Nothing else is queued. Use “Add to queue” in any song\u2019s menu.' }}
+      </p>
     </template>
     <p v-else class="muted none">Play something and your queue will show up here.</p>
   </div>

@@ -1,7 +1,7 @@
 <script setup>
-// Search: browse tiles when empty; songs, videos and playlists for a search. Names are shown
-// exactly as the catalog labels them. Every song and video can be played, added to a playlist
-// (streams, no download needed) or downloaded with one tap.
+// Search: browse tiles when empty. For a search: chips (All, Songs, Videos, Albums, Artists,
+// Playlists), a top result and a list of everything found, named exactly as the catalog labels it.
+// Playing a song or video from here queues similar songs by other musicians after it.
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -11,18 +11,28 @@ import MediaCard from '../components/MediaCard.vue';
 import CoverArt from '../components/CoverArt.vue';
 import PlayButton from '../components/PlayButton.vue';
 import DownloadButton from '../components/DownloadButton.vue';
-import { searchState, runSearch, retrySearch, getRemotePlaylist } from '../store/catalog.js';
+import ArtistLinks from '../components/ArtistLinks.vue';
+import SearchResultRow from '../components/SearchResultRow.vue';
+import { searchState, runSearch, retrySearch, loadSearchTab } from '../store/catalog.js';
 import { getTrack, trackFromItem, webId } from '../store/library.js';
-import { player, currentTrack, playTracks, toggle } from '../store/player.js';
 import { canReachServer, server } from '../store/net.js';
 import { settings, forgetSearch } from '../store/settings.js';
-import { ui, toast } from '../store/ui.js';
-import { openVideo, openTrackMenu, likeTrack } from '../store/actions.js';
+import { ui } from '../store/ui.js';
+import { openItem, openItemMenu, openTrackMenu, playItem, isItemPlaying } from '../store/actions.js';
+import { playWithSimilar } from '../store/radio.js';
 import { plural } from '../lib/format.js';
 
 const route = useRoute();
 const router = useRouter();
-const tab = ref('all'); // all | songs | videos | playlists
+const tab = ref('all'); // all | songs | videos | albums | artists | playlists
+const CHIPS = [
+  ['all', 'All'],
+  ['songs', 'Songs'],
+  ['videos', 'Videos'],
+  ['albums', 'Albums'],
+  ['artists', 'Artists'],
+  ['playlists', 'Playlists'],
+];
 const mobileInput = ref(null);
 const mobileFocused = ref(false);
 
@@ -60,7 +70,7 @@ watch(
     if (name !== 'search') return;
     q = typeof q === 'string' ? q.trim() : '';
     if (q) {
-      runSearch(q);
+      runSearch(q, tab.value);
       if (!mobileFocused.value) ui.searchText = q;
     } else {
       tab.value = 'all';
@@ -70,38 +80,43 @@ watch(
 );
 const query = computed(() => (route.name === 'search' && typeof route.query.q === 'string' ? route.query.q.trim() : ''));
 
-// Results as tracks (saved ones show their likes / downloads).
+function pick(t) {
+  tab.value = t;
+  loadSearchTab(t);
+}
+
+const state = computed(() => searchState[tab.value]);
+const all = computed(() => searchState.all);
+const top = computed(() => all.value.top || all.value.results[0] || null);
+const rows = computed(() => all.value.results.filter((r) => !top.value || r.id !== top.value.id));
+const topIsTrack = computed(() => top.value && (top.value.kind === 'song' || top.value.kind === 'video'));
+const topSaved = computed(() => (topIsTrack.value ? getTrack(webId(top.value.id)) : null)); // in your library (has its own cover)
+const topTrack = computed(() => (topIsTrack.value ? topSaved.value || top.value : null));
+// Video stills come letterboxed in 4:3 ("hq"); the 16:9 one crops to a clean square.
+const topPicture = computed(() => {
+  const x = top.value;
+  const url = x?.cover || x?.thumbnail || null;
+  return url && /\/hqdefault\.jpg/.test(url) ? url.replace('hqdefault', 'mqdefault') : url;
+});
+const topLabel = computed(() => {
+  const x = top.value;
+  if (!x) return '';
+  if (x.kind === 'artist') return 'Artist';
+  if (x.kind === 'playlist') return 'Playlist';
+  return x.label || 'Song';
+});
+
+// Songs tab: saved ones show their likes / downloads.
 const asTrack = (r) => getTrack(webId(r.id)) || trackFromItem(r);
 const songs = computed(() => searchState.songs.results.map(asTrack));
-const videos = computed(() => searchState.videos.results);
-const playlists = computed(() => searchState.playlists.results);
-const top = computed(() => songs.value[0] || (videos.value[0] ? asTrack(videos.value[0]) : null));
 const context = computed(() => ({ type: 'search', id: query.value, name: `“${query.value}”` }));
-const loadingAny = computed(() => searchState.songs.loading || searchState.videos.loading || searchState.playlists.loading);
-const errorAll = computed(() => searchState.songs.error && searchState.videos.error && searchState.playlists.error);
+const songRadio = (t) => playWithSimilar(t);
 
-const isCurrent = (t) => t && currentTrack.value?.id === t.id;
-function playTop() {
-  const t = top.value;
-  if (!t) return;
-  if (isCurrent(t)) return toggle();
-  if (t.kind === 'video' && !songs.value.length) return openVideo(videos.value[0], videos.value, context.value);
-  playTracks(songs.value, 0, context.value);
-}
-const videoMenu = (e, v) => openTrackMenu(e, v, { list: videos.value, context: context.value });
-const openVid = (v) => openVideo(v, videos.value, context.value);
-
-async function playRemote(p) {
-  try {
-    toast('Loading playlist…');
-    const remote = await getRemotePlaylist(p.id);
-    if (!remote.items.length) return toast('This playlist is empty.');
-    playTracks(remote.items, 0, { type: 'remote', id: p.id, name: remote.title });
-  } catch (e) {
-    toast(e.message);
-  }
-}
-const isRemotePlaying = (p) => player.playing && player.context?.type === 'remote' && player.context.id === p.id;
+const cardSub = (x) => {
+  if (x.kind === 'album') return [x.year, x.artist].filter(Boolean).join(' • ');
+  if (x.kind === 'artist') return 'Artist';
+  return [x.owner, x.count ? plural(x.count, 'song') : ''].filter(Boolean).join(' • ');
+};
 
 // ---------- phones: the search box on the page ----------
 let typing = null;
@@ -182,117 +197,100 @@ function clearMobile() {
 
     <!-- results -->
     <template v-else>
-      <div class="chips result-chips">
-        <button class="chip" :class="{ on: tab === 'all' }" @click="tab = 'all'">All</button>
-        <button class="chip" :class="{ on: tab === 'songs' }" @click="tab = 'songs'">Songs</button>
-        <button class="chip" :class="{ on: tab === 'videos' }" @click="tab = 'videos'">Videos</button>
-        <button class="chip" :class="{ on: tab === 'playlists' }" @click="tab = 'playlists'">Playlists</button>
+      <div class="chips result-chips" role="tablist">
+        <button v-for="[key, label] in CHIPS" :key="key" class="chip" role="tab" :aria-selected="tab === key" :class="{ on: tab === key }" @click="pick(key)">{{ label }}</button>
       </div>
 
-      <div v-if="errorAll && !loadingAny" class="empty">
+      <div v-if="state.error && !state.loading" class="empty">
         <h3>Something went wrong</h3>
-        <p class="muted">{{ searchState.songs.error }}</p>
-        <button class="btn btn-white" @click="retrySearch">Try again</button>
+        <p class="muted">{{ state.error }}</p>
+        <button class="btn btn-white" @click="retrySearch(tab)">Try again</button>
       </div>
 
-      <template v-else>
-        <!-- ALL -->
-        <template v-if="tab === 'all'">
-          <div class="all-top">
-            <section class="top-col">
-              <h2 class="section-title">Top result</h2>
-              <div v-if="searchState.songs.loading && !top" class="top-card skeleton-card"><div class="skeleton sk-art"></div><div class="skeleton sk-line"></div></div>
-              <div v-else-if="top" class="top-card" role="button" tabindex="0" @click="playTop" @keydown.enter="playTop" @contextmenu.prevent="openTrackMenu($event, top, { context })">
-                <CoverArt :track="top" class="top-art" />
-                <div class="top-title ellipsis" :class="{ 'accent-text': isCurrent(top) }">{{ top.title }}</div>
-                <div class="top-sub ellipsis">
-                  <span v-if="top.explicit" class="explicit">E</span>{{ top.kind === 'video' ? 'Video' : 'Song' }}<span class="sep">•</span><span class="white">{{ top.artist }}</span>
-                </div>
-                <div class="top-actions" @click.stop>
-                  <DownloadButton :track="top" variant="pill" />
-                  <button class="icon-btn" :class="{ liked: top.liked }" :title="top.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'" @click="likeTrack(top)">
-                    <Icon :name="top.liked ? 'check-circle-fill' : 'plus-circle'" :size="22" />
-                  </button>
-                </div>
-                <PlayButton class="top-play" :class="{ show: isCurrent(top) && player.playing }" :playing="isCurrent(top) && player.playing" :size="48" @click.stop="playTop" />
-              </div>
-            </section>
-            <section class="songs-col">
-              <div class="section-head">
-                <h2 class="section-title"><a href="#" @click.prevent="tab = 'songs'">Songs</a></h2>
-              </div>
-              <div v-if="searchState.songs.loading && !songs.length" class="sk-rows"><div v-for="i in 4" :key="i" class="skeleton sk-row"></div></div>
-              <TrackList v-else-if="songs.length" :tracks="songs.slice(0, 4)" :context="context" :show-header="false" :show-album="false" :show-added="false" download-pill />
-              <p v-else class="muted">{{ searchState.songs.error || 'No songs found.' }}</p>
-            </section>
-          </div>
-
-          <section v-if="videos.length || searchState.videos.loading" class="section">
-            <div class="section-head">
-              <h2 class="section-title"><a href="#" @click.prevent="tab = 'videos'">Videos</a></h2>
-              <button class="section-link" @click="tab = 'videos'">Show all</button>
-            </div>
-            <div v-if="searchState.videos.loading && !videos.length" class="shelf video-shelf"><div v-for="i in 4" :key="i" class="skeleton sk-video"></div></div>
-            <div v-else class="shelf video-shelf">
-              <VideoCard v-for="v in videos.slice(0, 10)" :key="v.id" :video="v" @open="openVid(v)" @menu="videoMenu($event, v)" />
-            </div>
-          </section>
-
-          <section v-if="playlists.length || searchState.playlists.loading" class="section">
-            <div class="section-head">
-              <h2 class="section-title"><a href="#" @click.prevent="tab = 'playlists'">Playlists</a></h2>
-              <button class="section-link" @click="tab = 'playlists'">Show all</button>
-            </div>
-            <div v-if="searchState.playlists.loading && !playlists.length" class="shelf"><div v-for="i in 5" :key="i" class="skeleton sk-card"></div></div>
-            <div v-else class="shelf">
-              <MediaCard
-                v-for="p in playlists.slice(0, 12)"
-                :key="p.id"
-                :title="p.title"
-                :subtitle="[p.owner, p.count ? plural(p.count, 'song') : ''].filter(Boolean).join(' · ')"
-                :src="p.thumbnail"
-                :playing="isRemotePlaying(p)"
-                @open="router.push(`/list/${p.id}`)"
-                @play="isRemotePlaying(p) ? toggle() : playRemote(p)"
-              />
-            </div>
-          </section>
+      <!-- ALL: top result, then everything found -->
+      <template v-else-if="tab === 'all'">
+        <template v-if="all.loading && !all.results.length">
+          <div class="top-card sk-top"><div class="skeleton sk-art"></div><div class="sk-lines"><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div></div>
+          <div class="sk-rows"><div v-for="i in 8" :key="i" class="skeleton sk-row"></div></div>
         </template>
-
-        <!-- SONGS -->
-        <section v-else-if="tab === 'songs'" class="section first">
-          <div v-if="searchState.songs.loading && !songs.length" class="sk-rows"><div v-for="i in 8" :key="i" class="skeleton sk-row"></div></div>
-          <TrackList v-else-if="songs.length" :tracks="songs" :context="context" :show-added="false" download-pill />
-          <div v-else class="empty"><h3>No songs found for “{{ query }}”</h3><p class="muted">{{ searchState.songs.error || 'Check the spelling, or try other words.' }}</p></div>
-        </section>
-
-        <!-- VIDEOS -->
-        <section v-else-if="tab === 'videos'" class="section first">
-          <div v-if="searchState.videos.loading && !videos.length" class="video-grid"><div v-for="i in 8" :key="i" class="skeleton sk-video"></div></div>
-          <div v-else-if="videos.length" class="video-grid">
-            <VideoCard v-for="v in videos" :key="v.id" :video="v" @open="openVid(v)" @menu="videoMenu($event, v)" />
+        <template v-else-if="top">
+          <div
+            class="top-card"
+            role="button"
+            tabindex="0"
+            @click="openItem(top)"
+            @keydown.enter="openItem(top)"
+            @contextmenu.prevent="topIsTrack ? openTrackMenu($event, top, { context }) : openItemMenu($event, top)"
+          >
+            <CoverArt v-if="topSaved" :track="topSaved" big class="top-art" />
+            <CoverArt v-else :src="topPicture" :round="top.kind === 'artist'" class="top-art" :class="{ round: top.kind === 'artist' }" />
+            <div class="top-text">
+              <div class="top-title clamp-2" :class="{ 'accent-text': topIsTrack && isItemPlaying(top) }">{{ top.title || top.name }}</div>
+              <div class="top-sub ellipsis">
+                <span v-if="top.explicit" class="explicit">E</span>{{ topLabel }}
+                <template v-if="top.kind !== 'artist' && (top.artists?.length || top.artist || top.owner)">
+                  •
+                  <ArtistLinks v-if="top.kind !== 'playlist'" :item="top" class="white" />
+                  <span v-else class="white">{{ top.owner }}</span>
+                </template>
+              </div>
+            </div>
+            <div class="top-actions" @click.stop>
+              <DownloadButton v-if="topIsTrack" :track="topTrack" :size="26" />
+              <PlayButton :playing="isItemPlaying(top)" :size="48" @click="playItem(top)" />
+            </div>
           </div>
-          <div v-else class="empty"><h3>No videos found for “{{ query }}”</h3><p class="muted">{{ searchState.videos.error || 'Try other words.' }}</p></div>
-        </section>
-
-        <!-- PLAYLISTS -->
-        <section v-else class="section first">
-          <div v-if="searchState.playlists.loading && !playlists.length" class="card-grid"><div v-for="i in 10" :key="i" class="skeleton sk-card"></div></div>
-          <div v-else-if="playlists.length" class="card-grid">
-            <MediaCard
-              v-for="p in playlists"
-              :key="p.id"
-              :title="p.title"
-              :subtitle="[p.owner, p.count ? plural(p.count, 'song') : ''].filter(Boolean).join(' · ')"
-              :src="p.thumbnail"
-              :playing="isRemotePlaying(p)"
-              @open="router.push(`/list/${p.id}`)"
-              @play="isRemotePlaying(p) ? toggle() : playRemote(p)"
-            />
+          <div class="rows">
+            <SearchResultRow v-for="r in rows" :key="`${r.kind}:${r.id}`" :item="r" show-duration />
           </div>
-          <div v-else class="empty"><h3>No playlists found for “{{ query }}”</h3><p class="muted">{{ searchState.playlists.error || 'Try other words.' }}</p></div>
-        </section>
+        </template>
+        <div v-else-if="!all.loading" class="empty">
+          <h3>No results found for “{{ query }}”</h3>
+          <p class="muted">Check the spelling, or try fewer or different words.</p>
+        </div>
       </template>
+
+      <!-- SONGS -->
+      <section v-else-if="tab === 'songs'" class="section first">
+        <div v-if="state.loading && !songs.length" class="sk-rows"><div v-for="i in 8" :key="i" class="skeleton sk-row"></div></div>
+        <TrackList v-else-if="songs.length" :tracks="songs" :context="context" :show-added="false" :play-with="songRadio" download-pill />
+        <div v-else class="empty"><h3>No songs found for “{{ query }}”</h3><p class="muted">Check the spelling, or try other words.</p></div>
+      </section>
+
+      <!-- VIDEOS -->
+      <section v-else-if="tab === 'videos'" class="section first">
+        <div v-if="state.loading && !state.results.length" class="video-grid"><div v-for="i in 8" :key="i" class="skeleton sk-video"></div></div>
+        <div v-else-if="state.results.length" class="video-grid">
+          <VideoCard v-for="v in state.results" :key="v.id" :video="v" @open="openItem(v)" @menu="openTrackMenu($event, v, { context })" />
+        </div>
+        <div v-else class="empty"><h3>No videos found for “{{ query }}”</h3><p class="muted">Try other words.</p></div>
+      </section>
+
+      <!-- ALBUMS, ARTISTS, PLAYLISTS: cards on a computer, rows on a phone -->
+      <section v-else class="section first">
+        <div v-if="state.loading && !state.results.length" :class="ui.isMobile ? 'sk-rows' : 'card-grid'">
+          <div v-for="i in 10" :key="i" class="skeleton" :class="ui.isMobile ? 'sk-row' : 'sk-card'"></div>
+        </div>
+        <div v-else-if="state.results.length && ui.isMobile" class="rows">
+          <SearchResultRow v-for="r in state.results" :key="r.id" :item="r" />
+        </div>
+        <div v-else-if="state.results.length" class="card-grid">
+          <MediaCard
+            v-for="r in state.results"
+            :key="r.id"
+            :title="r.title || r.name"
+            :subtitle="cardSub(r)"
+            :src="r.thumbnail"
+            :round="r.kind === 'artist'"
+            :explicit="r.explicit"
+            :playing="isItemPlaying(r)"
+            @open="openItem(r)"
+            @play="playItem(r)"
+            @menu="openItemMenu($event, r)"
+          />
+        </div>
+        <div v-else class="empty"><h3>No {{ tab }} found for “{{ query }}”</h3><p class="muted">Try other words.</p></div>
+      </section>
     </template>
   </div>
 </template>
@@ -301,14 +299,6 @@ function clearMobile() {
 .search-page {
   padding-top: 16px;
   container-type: inline-size;
-}
-@container (max-width: 980px) {
-  .all-top {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-  .video-shelf {
-    grid-auto-columns: minmax(220px, calc(100% / 3)) !important;
-  }
 }
 .top-notice {
   margin-bottom: 16px;
@@ -320,48 +310,58 @@ function clearMobile() {
   z-index: 5;
   background: var(--panel);
   padding: 8px 0 12px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.all-top {
-  display: grid;
-  grid-template-columns: minmax(300px, 420px) minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 8px;
+.result-chips::-webkit-scrollbar {
+  display: none;
 }
-.top-col .section-title,
-.songs-col .section-title {
-  margin-bottom: 16px;
+.result-chips .chip {
+  flex: none;
 }
-.songs-col .section-head {
-  margin-bottom: 0;
-}
+
+/* the top result: picture, big name, "Song • artists", play on the right */
 .top-card {
-  position: relative;
-  background: #181818;
-  border-radius: 8px;
-  padding: 20px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: #1a1a1a;
+  border-radius: 10px;
+  padding: 16px;
+  margin: 8px 0 16px;
   cursor: pointer;
   transition: background 0.25s;
-  min-height: 234px;
 }
 .top-card:hover {
-  background: #282828;
+  background: #262626;
 }
 .top-art {
-  width: 92px;
+  width: 112px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
+.top-art :deep(.cover),
+.top-art.cover {
+  border-radius: 6px;
+}
+.top-art.round {
+  border-radius: 50%;
+}
+.top-text {
+  flex: 1;
+  min-width: 0;
+}
 .top-title {
-  font-size: 32px;
-  font-weight: 700;
+  font-size: 30px;
+  font-weight: 800;
   letter-spacing: -0.02em;
-  margin: 20px 0 6px;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
 }
 .top-sub {
   color: var(--muted);
   font-size: 14px;
-}
-.sep {
-  margin: 0 6px;
+  margin-top: 8px;
 }
 .white {
   color: #fff;
@@ -369,30 +369,34 @@ function clearMobile() {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 14px;
+  flex: none;
 }
-.top-play {
-  position: absolute;
-  right: 20px;
-  bottom: 20px;
-  opacity: 0;
-  transform: translateY(8px);
-  transition: opacity 0.25s, transform 0.25s;
+.rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0 -8px;
 }
-.top-card:hover .top-play,
-.top-play.show {
-  opacity: 1;
-  transform: none;
+.sk-top {
+  cursor: default;
 }
-.skeleton-card .sk-art {
-  width: 92px;
-  height: 92px;
+.sk-top .sk-art {
+  width: 112px;
+  height: 112px;
+  border-radius: 6px;
+  flex: none;
 }
-.skeleton-card .sk-line {
-  height: 28px;
-  width: 70%;
-  margin-top: 24px;
+.sk-lines {
+  flex: 1;
+}
+.sk-line {
+  height: 26px;
+  width: 60%;
+}
+.sk-line.short {
+  height: 14px;
+  width: 35%;
+  margin-top: 12px;
 }
 .sk-rows {
   display: flex;
@@ -400,7 +404,7 @@ function clearMobile() {
   gap: 8px;
 }
 .sk-row {
-  height: 48px;
+  height: 56px;
 }
 .sk-card {
   aspect-ratio: 0.78;
@@ -491,11 +495,6 @@ function clearMobile() {
   max-width: 640px;
 }
 
-@media (max-width: 1100px) {
-  .all-top {
-    grid-template-columns: 1fr;
-  }
-}
 @media (max-width: 899px) {
   .search-page {
     padding-top: 0;
@@ -560,18 +559,25 @@ function clearMobile() {
     height: 64px;
   }
   .top-card {
-    padding: 16px;
-    min-height: 0;
+    gap: 14px;
+    padding: 12px;
+    margin: 4px 0 12px;
+  }
+  .top-art {
+    width: 84px;
   }
   .top-title {
-    font-size: 24px;
-    margin-top: 14px;
+    font-size: 22px;
   }
-  .top-play {
-    display: none;
+  .top-sub {
+    font-size: 13px;
+    margin-top: 6px;
   }
-  .video-shelf {
-    grid-auto-columns: 260px;
+  .top-actions {
+    gap: 6px;
+  }
+  .rows {
+    margin: 0;
   }
   .video-grid {
     grid-template-columns: 1fr;

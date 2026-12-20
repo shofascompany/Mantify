@@ -1,8 +1,17 @@
 // The one-time phone setup page: http://<PC-IP>:5000/phone
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-export function phonePage({ secure, urls, httpsEnabled, httpsPort }) {
+export function phonePage({ secure, urls, httpsEnabled, httpsPort, apkUrl = '', appAddresses = [] }) {
   const links = urls.https.map((u) => `<a class="addr" href="${esc(u)}">${esc(u)}</a>`).join('');
+  const android = apkUrl
+    ? `<div class="card app">
+         <h2>Android: install the Mantify app</h2>
+         <p>Plays with the screen off, with controls on the lock screen and headphones. It uses this computer's server, so keep the phone on the same Wi-Fi.</p>
+         <a class="btn" href="${esc(apkUrl)}">Download the app (APK)</a>
+         <p class="small">Open the downloaded file and allow <b>Install unknown apps</b> for your browser when Android asks. On first start, tap <b>Search my Wi-Fi</b>${appAddresses.length ? `, or type <b>${appAddresses.map(esc).join('</b> or <b>')}</b>` : ''}.</p>
+       </div>
+       <p class="or">Or use Mantify in the phone's browser:</p>`
+    : '';
   const body = !httpsEnabled
     ? `<p class="card">HTTPS is turned off on this server (HTTPS=0), so offline mode on phones isn't available.</p>`
     : secure
@@ -51,16 +60,18 @@ export function phonePage({ secure, urls, httpsEnabled, httpsPort }) {
   .lead{margin-bottom:22px}
   .steps{list-style:none;counter-reset:s;padding:0;margin:0}
   .steps li{counter-increment:s;position:relative;background:#121212;border-radius:14px;padding:18px 18px 18px 62px;margin-bottom:12px}
-  .steps li::before{content:counter(s);position:absolute;left:18px;top:18px;width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,#b57bff,#ff5fa2);color:#000;font-weight:800;display:grid;place-items:center}
-  .btn{display:inline-block;margin-top:10px;background:linear-gradient(135deg,#b57bff,#ff5fa2);color:#000;font-weight:800;padding:12px 22px;border-radius:999px;text-decoration:none}
-  .addr{display:block;margin-top:8px;padding:12px 14px;border-radius:10px;background:#1f1f1f;color:#d4b5ff;font-weight:700;text-decoration:none;word-break:break-all}
+  .steps li::before{content:counter(s);position:absolute;left:18px;top:18px;width:30px;height:30px;border-radius:50%;background:#1ed760;color:#000;font-weight:800;display:grid;place-items:center}
+  .btn{display:inline-block;margin-top:10px;background:#1ed760;color:#000;font-weight:800;padding:12px 22px;border-radius:999px;text-decoration:none}
+  .addr{display:block;margin-top:8px;padding:12px 14px;border-radius:10px;background:#1f1f1f;color:#1ed760;font-weight:700;text-decoration:none;word-break:break-all}
   details{background:#1a1a1a;border-radius:10px;padding:10px 12px;margin-top:8px} summary{font-weight:700;cursor:pointer}
-  .card{background:#121212;border-radius:14px;padding:20px} .ok h2{color:#d4b5ff}
+  .card{background:#121212;border-radius:14px;padding:20px} .ok h2{color:#1ed760}
+  .app{margin-bottom:12px;border:1px solid #1ed76055} .or{margin:22px 0 12px;font-weight:700;color:#fff}
   .small{font-size:13px;color:#8a8a8a}
   b{color:#fff}
 </style></head>
 <body><main>
   <header><img src="/icon.svg" alt=""><h1>Mantify on your phone</h1></header>
+  ${android}
   <p class="lead">A one-time setup so Mantify opens and plays your music even when you're offline. Port ${esc(httpsPort)} is the secure one.</p>
   ${body}
 </main></body></html>`;

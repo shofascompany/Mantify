@@ -4,6 +4,7 @@ import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
 import DownloadButton from './DownloadButton.vue';
+import ArtistLinks from './ArtistLinks.vue';
 import { player, currentTrack, playTracks, toggle } from '../store/player.js';
 import { movePlaylistTrack } from '../store/library.js';
 import { downloadStatus } from '../store/downloads.js';
@@ -20,6 +21,7 @@ const props = defineProps({
   showHeader: { type: Boolean, default: true },
   downloadPill: { type: Boolean, default: false }, // big "Download" button on every row
   startIndex: { type: Number, default: 0 },
+  playWith: { type: Function, default: null }, // (track, index) instead of playing the list (search: song radio)
 });
 
 const isCurrent = (t) => currentTrack.value && currentTrack.value.id === t.id;
@@ -36,6 +38,7 @@ const cols = computed(() => {
 function play(i) {
   const t = props.tracks[i];
   if (isCurrent(t)) return toggle();
+  if (props.playWith) return props.playWith(t, i);
   playTracks(props.tracks, i, props.context);
 }
 function rowClick(i, t) {
@@ -102,11 +105,14 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
             <Icon v-if="dl(t).state === 'done'" name="download-done" :size="13" class="st done" />
             <span v-else-if="dl(t).state === 'working' || dl(t).state === 'queued'" class="st mini-spin"></span>
             <Icon v-if="t.kind === 'video'" name="video" :size="13" class="st vid" />
-            <span v-if="t.explicit" class="explicit">E</span>{{ t.artist }}
+            <span v-if="t.explicit" class="explicit">E</span><ArtistLinks :item="t" class="ellipsis" />
           </div>
         </div>
       </div>
-      <span v-if="showAlbum" class="c-album ellipsis desktop-only">{{ t.album }}</span>
+      <span v-if="showAlbum" class="c-album ellipsis desktop-only">
+        <router-link v-if="t.albumId" :to="`/album/${t.albumId}`" class="alb" @click.stop>{{ t.album }}</router-link>
+        <template v-else>{{ t.album }}</template>
+      </span>
       <span v-if="showAdded" class="c-added ellipsis desktop-only">{{ relativeDate(t.addedAt) }}</span>
       <div class="c-last">
         <button
@@ -119,7 +125,7 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
           <Icon :name="t.liked ? 'check-circle-fill' : 'plus-circle'" :size="16" />
         </button>
         <DownloadButton v-if="downloadPill" :track="t" variant="pill" :size="16" />
-        <span class="c-dur desktop-only">{{ formatTime(t.duration) }}</span>
+        <span class="c-dur desktop-only">{{ t.duration ? formatTime(t.duration) : '' }}</span>
         <button class="icon-btn c-more" :aria-label="`More options for ${t.title}`" @click.stop="menu($event, t, i)">
           <Icon name="more" :size="16" />
         </button>
@@ -244,6 +250,9 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
 .tl-row:hover .c-added {
   color: #fff;
 }
+.tl-artist .artist-links {
+  min-width: 0;
+}
 .st {
   margin-right: 6px;
   flex: none;
@@ -266,6 +275,12 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
 .c-added {
   font-size: 14px;
   color: var(--muted);
+}
+.alb {
+  color: inherit;
+}
+.alb:hover {
+  text-decoration: underline;
 }
 .c-last {
   display: flex;

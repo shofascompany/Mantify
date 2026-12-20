@@ -22,6 +22,12 @@ export const ICONS = {
   next: { d: 'M4.5 5.6v12.8a1 1 0 0 0 1.55.83L15.5 13v6.25h2.5V4.75h-2.5V11L6.05 4.77A1 1 0 0 0 4.5 5.6z', fill: true },
   prev: { d: 'M19.5 5.6v12.8a1 1 0 0 1-1.55.83L8.5 13v6.25H6V4.75h2.5V11l9.45-6.23a1 1 0 0 1 1.55.83z', fill: true },
   shuffle: { d: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5' },
+  // Smart Shuffle: shuffle with a little sparkle in the corner
+  'shuffle-smart': { d: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M10 10 8.6 8.6M5.5 1.8v6.4M2.3 5h6.4' },
+  sparkle: { d: 'M12 3c.6 4.6 3.4 7.4 9 9-5.6 1.6-8.4 4.4-9 9-.6-4.6-3.4-7.4-9-9 5.6-1.6 8.4-4.4 9-9z', fill: true },
+  radio: { d: 'M12 12h.01M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8' },
+  album: { d: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 10a2 2 0 1 0 0 4 2 2 0 1 0 0-4z' },
+  bell: { d: 'M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0' },
   repeat: { d: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3' },
   volume: { d: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14' },
   'volume-low': { d: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7' },

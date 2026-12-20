@@ -22,7 +22,12 @@ import {
   findPlaylistByOrigin,
   clearLibrary,
   tracksFor,
+  isFollowing,
+  webId,
 } from './library.js';
+import { getAlbumPage, getArtistPage, getRemotePlaylist } from './catalog.js';
+import { playWithSimilar, startRadio } from './radio.js';
+import { toggleFollow } from './artists.js';
 import { player, playList, playTracks, playVideos, playNext, addToQueue, forgetTrack, resetPlayer, toggle, hasVideo, currentTrack, setVideoMode } from './player.js';
 import { downloadTracks, downloadStatus, cancelDownload, cancelAll } from './downloads.js';
 import { account, isLoggedIn, sync, endSession, deleteFromCloud } from './account.js';
@@ -131,6 +136,9 @@ export function openTrackMenu(event, x, { playlistId = null, index = -1, list = 
           ? { label: 'Cancel download', icon: 'close', run: () => cancelDownload(track.id) }
           : track.youtubeId && { label: 'Download', icon: 'download-circle', run: () => downloadTrack(track) },
       hasVideo(track) && { label: 'Watch video', icon: 'video', run: () => openVideo(track, list, context) },
+      track.youtubeId && { label: 'Go to song radio', icon: 'radio', run: () => startRadio(track) },
+      (track.artists?.length || (track.artist && track.youtubeId)) && { label: 'Go to artist', icon: 'user', run: () => goToArtist(track) },
+      track.albumId && { label: 'Go to album', icon: 'album', run: () => router.push(`/album/${track.albumId}`) },
       dl.state === 'done' && { label: 'Save MP3 to this device', icon: 'download', run: () => saveTrackToDevice(track) },
       dl.state === 'done' && navigator.canShare && { label: 'Share', icon: 'share', run: () => shareTrack(track) },
       saved && { label: 'Edit details', icon: 'edit', run: () => editTrack(track) },
@@ -263,6 +271,139 @@ export async function saveRemotePlaylist(remote) {
   });
   toast('Added to Your Library');
   return pl;
+}
+
+/** Adds an album, single or EP to Your Library as a playlist (its songs stream until downloaded). */
+export async function saveAlbum(album) {
+  const existing = findPlaylistByOrigin(album.id);
+  if (existing) return existing;
+  const page = album.items ? album : await getAlbumPage(album.id);
+  const pl = await createPlaylist(page.title, page.items, {
+    owner: page.artist || '',
+    origin: { type: 'album', id: page.id },
+    description: [page.label, page.year].filter(Boolean).join(' • '),
+  });
+  toast('Added to Your Library');
+  return pl;
+}
+
+/** Removes a saved album or catalog playlist from Your Library. */
+export async function unsaveOrigin(id) {
+  const pl = findPlaylistByOrigin(id);
+  if (!pl) return;
+  await deletePlaylist(pl.id);
+  toast('Removed from Your Library');
+}
+
+// ---------- catalog items (search results, artist and album pages) ----------
+/** Plays an album, single or EP from the start. */
+export async function playAlbum(id, startIndex = 0) {
+  try {
+    const page = await getAlbumPage(id);
+    if (!page.items.length) return toast('Nothing to play here.');
+    playTracks(page.items, startIndex, { type: 'album', id, name: page.title });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+/** Plays an artist's popular songs, then more of their songs (Autoplay carries on after that). */
+export async function playArtist(id, startIndex = 0) {
+  try {
+    const page = await getArtistPage(id);
+    if (!page.topSongs?.length) return toast('Nothing to play here.');
+    const ctx = { type: 'artist', id, name: page.name };
+    playTracks(page.topSongs, startIndex, ctx);
+    if (!page.topSongsList) return;
+    const more = await getRemotePlaylist(page.topSongsList).catch(() => null);
+    if (!more?.items?.length || player.context?.type !== 'artist' || player.context.id !== id) return;
+    const have = new Set(player.queue);
+    const rest = more.items.filter((x) => !have.has(webId(x.id))).slice(0, 60);
+    if (rest.length) addToQueue(rest);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+/** Plays a catalog playlist. */
+export async function playRemote(id) {
+  try {
+    const remote = await getRemotePlaylist(id);
+    if (!remote.items.length) return toast('This playlist is empty.');
+    playTracks(remote.items, 0, { type: 'remote', id, name: remote.title });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+/** True when this item (song, video, album, artist or playlist) is what is playing now. */
+export function isItemPlaying(item) {
+  if (!item || !player.playing) return false;
+  if (item.kind === 'song' || item.kind === 'video') return currentTrack.value?.youtubeId === item.id;
+  const type = { album: 'album', artist: 'artist', playlist: 'remote' }[item.kind];
+  return player.context?.type === type && player.context.id === item.id;
+}
+
+/** True when this item is loaded in the player (playing or paused). */
+function isItemLoaded(item) {
+  if (item.kind === 'song' || item.kind === 'video') return currentTrack.value?.youtubeId === item.id;
+  const type = { album: 'album', artist: 'artist', playlist: 'remote' }[item.kind];
+  return Boolean(currentTrack.value) && player.context?.type === type && player.context.id === item.id;
+}
+
+/** The play button of an item: pause/resume if it is loaded, otherwise play it (songs bring similar songs). */
+export function playItem(item) {
+  if (!item) return;
+  if (isItemLoaded(item)) return toggle();
+  if (item.kind === 'song' || item.kind === 'video') return playWithSimilar(item);
+  if (item.kind === 'album') return playAlbum(item.id);
+  if (item.kind === 'artist') return playArtist(item.id);
+  if (item.kind === 'playlist') return playRemote(item.id);
+}
+
+/** Opening an item: songs play (with similar songs after), videos open in the video player. */
+export function openItem(item) {
+  if (!item) return;
+  if (item.kind === 'song') return isItemLoaded(item) ? toggle() : playWithSimilar(item);
+  if (item.kind === 'video') {
+    if (!isItemLoaded(item)) playWithSimilar(item, { video: true });
+    else if (!player.video) setVideoMode(true);
+    return router.push(`/video/${item.id}`);
+  }
+  if (item.kind === 'album') return router.push(`/album/${item.id}`);
+  if (item.kind === 'artist') return router.push(`/artist/${item.id}`);
+  if (item.kind === 'playlist') return router.push(`/list/${item.id}`);
+}
+
+/** Goes to a song's artist (by id when known, otherwise by searching the name). */
+export function goToArtist(x) {
+  const a = (x.artists || []).find((a) => /^UC[\w-]{22}$/.test(a.id || ''));
+  if (a) return router.push(`/artist/${a.id}`);
+  const name = String(x.artist || '').split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0];
+  if (name) router.push({ name: 'search', query: { q: name } });
+}
+
+/** The menu of an album, artist or catalog playlist. */
+export function openItemMenu(event, item) {
+  if (item.kind === 'song' || item.kind === 'video') return openTrackMenu(event, item);
+  const saved = !!findPlaylistByOrigin(item.id);
+  const following = item.kind === 'artist' && isFollowing(item.id);
+  openMenu(
+    event,
+    [
+      { label: 'Play', icon: 'play', run: () => playItem(item) },
+      item.kind === 'artist' && { label: following ? 'Unfollow' : 'Follow', icon: following ? 'check' : 'user', run: () => toggleFollow({ id: item.id, name: item.name || item.title, picture: item.thumbnail }) },
+      item.kind === 'album' && { label: saved ? 'Remove from Your Library' : 'Add to Your Library', icon: saved ? 'check-circle-fill' : 'plus-circle', run: () => (saved ? unsaveOrigin(item.id) : saveAlbum(item)) },
+      item.kind === 'playlist' && {
+        label: saved ? 'Remove from Your Library' : 'Add to Your Library',
+        icon: saved ? 'check-circle-fill' : 'plus-circle',
+        run: async () => (saved ? unsaveOrigin(item.id) : saveRemotePlaylist(await getRemotePlaylist(item.id))),
+      },
+      item.kind !== 'artist' && item.artists?.some((a) => a.id) && { label: 'Go to artist', icon: 'user', run: () => goToArtist(item) },
+      item.kind !== 'artist' && { label: 'Open', icon: 'arrow-right', run: () => openItem(item) },
+    ],
+    { title: item.title || item.name, subtitle: item.label || item.subtitle || '' },
+  );
 }
 
 // ---------- import songs already on the device ----------

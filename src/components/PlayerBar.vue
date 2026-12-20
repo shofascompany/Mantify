@@ -62,8 +62,14 @@ function coverClick() {
 
     <div class="center">
       <div class="controls">
-        <button class="icon-btn" :class="{ active: player.shuffle }" :title="player.shuffle ? 'Disable shuffle' : 'Enable shuffle'" :disabled="!currentTrack" @click="toggleShuffle">
-          <Icon name="shuffle" :size="16" />
+        <button
+          class="icon-btn"
+          :class="{ active: player.shuffle }"
+          :title="player.smart ? 'Disable Smart Shuffle' : player.shuffle ? 'Enable Smart Shuffle' : 'Enable shuffle'"
+          :disabled="!currentTrack"
+          @click="toggleShuffle"
+        >
+          <Icon :name="player.smart ? 'shuffle-smart' : 'shuffle'" :size="16" />
         </button>
         <button class="icon-btn" title="Previous" :disabled="!currentTrack" @click="prev"><Icon name="prev" :size="16" /></button>
         <PlayButton

@@ -10,6 +10,8 @@ import { library, onDeviceCount, removeLocalFile } from '../store/library.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { ui, confirmDialog, toast } from '../store/ui.js';
 import { logout } from '../store/actions.js';
+import { normalizeAddress, scanNetwork, useServer } from '../store/serverSetup.js';
+import { isNative, APK_URL } from '../lib/native.js';
 import { formatBytes, plural } from '../lib/format.js';
 
 const router = useRouter();
@@ -48,12 +50,35 @@ async function freeSpace() {
   refresh();
 }
 
-function saveAddress() {
-  const v = address.value.trim().replace(/\/+$/, '');
-  if (v && !/^https?:\/\//i.test(v)) return toast('Start the address with http:// or https://');
+async function saveAddress() {
+  const raw = address.value.trim();
+  const v = raw ? normalizeAddress(raw) : '';
+  if (raw && !v) return toast('That address does not look right. Example: 192.168.1.20:5000');
+  address.value = v;
   settings.apiBase = v;
-  toast(v ? 'Server address saved' : 'Using this page’s own server');
-  checkServer();
+  if (v) settings.serverPrompted = true;
+  await checkServer();
+  if (!v) toast(isNative ? 'Server address cleared' : 'Using this page’s own server');
+  else toast(server.ok ? 'Connected to your Mantify server' : `Saved, but no Mantify server answered at ${v}`);
+}
+
+const scanning = ref(false);
+const scanProgress = ref(0);
+async function findOnWifi() {
+  scanning.value = true;
+  scanProgress.value = 0;
+  try {
+    const found = await scanNetwork({ onProgress: (p) => (scanProgress.value = p) });
+    if (found) {
+      address.value = found;
+      await useServer(found);
+      toast(`Connected to your Mantify server (${found.replace(/^https?:\/\//, '')})`);
+    } else {
+      toast("Couldn't find the server on this Wi-Fi. Is Mantify running on your computer?");
+    }
+  } finally {
+    scanning.value = false;
+  }
 }
 
 const shortcuts = [
@@ -62,7 +87,7 @@ const shortcuts = [
   ['Shift + ← / →', 'Previous / next song'],
   ['↑ / ↓', 'Volume'],
   ['M', 'Mute'],
-  ['S', 'Shuffle'],
+  ['S', 'Shuffle / Smart Shuffle'],
   ['R', 'Repeat'],
   ['Ctrl + K', 'Search'],
   ['F / K / J / L', 'Video: full screen / play / back 10 s / forward 10 s'],
@@ -100,7 +125,7 @@ const shortcuts = [
       <div class="row">
         <div>
           <div class="label">Also save MP3 files to this device</div>
-          <div class="sub">Put a copy of each download in this device's Downloads folder.</div>
+          <div class="sub">{{ isNative ? 'Put a copy of each download in the Music/Mantify folder, so other music apps can play it too.' : "Put a copy of each download in this device's Downloads folder." }}</div>
         </div>
         <ToggleSwitch v-model="settings.saveToDevice" label="Also save MP3 files to this device" />
       </div>
@@ -108,6 +133,13 @@ const shortcuts = [
 
     <section class="group">
       <h2>Playback</h2>
+      <div class="row">
+        <div>
+          <div class="label">Autoplay</div>
+          <div class="sub">When your music ends, keep listening to similar songs.</div>
+        </div>
+        <ToggleSwitch v-model="settings.autoplay" label="Autoplay" />
+      </div>
       <div class="row">
         <div>
           <div class="label">Equalizer, speed and sleep timer</div>
@@ -129,7 +161,7 @@ const shortcuts = [
         </div>
         <button class="btn btn-outline btn-sm" :disabled="!onDeviceCount" @click="freeSpace">Free up space</button>
       </div>
-      <div class="row">
+      <div v-if="!isNative" class="row">
         <div>
           <div class="label">Protect my downloads</div>
           <div class="sub">Ask the browser not to clear Mantify's songs when space runs low.</div>
@@ -147,7 +179,8 @@ const shortcuts = [
           <div class="sub">
             <template v-if="!server.checked">Checking…</template>
             <template v-else-if="server.ok">Connected{{ server.ffmpeg ? '' : ' · ffmpeg is missing, so downloads will fail until it is installed' }}</template>
-            <template v-else>Not reachable. Start it on your computer with <code>npm start</code>.</template>
+            <template v-else-if="isNative && !settings.apiBase">Not connected yet. Search your Wi-Fi or type the address shown on your computer.</template>
+            <template v-else>Not reachable. Start it on your computer with <code>npm start</code>{{ isNative ? ' and keep this phone on the same Wi-Fi' : '' }}.</template>
           </div>
         </div>
         <span class="pill" :class="server.ok ? (server.ffmpeg ? 'good' : 'warn') : 'bad'">{{ server.ok ? (server.ffmpeg ? 'Online' : 'No ffmpeg') : 'Offline' }}</span>
@@ -155,14 +188,26 @@ const shortcuts = [
       <div class="row col">
         <div>
           <div class="label">Server address</div>
-          <div class="sub">Leave empty to use the address this page was opened from. Change it if your computer's address changed.</div>
+          <div class="sub">
+            {{ isNative ? 'The address shown on your computer when the Mantify server starts, like 192.168.1.20:5000.' : "Leave empty to use the address this page was opened from. Change it if your computer's address changed." }}
+          </div>
         </div>
         <form class="addr" @submit.prevent="saveAddress">
-          <input v-model="address" class="input filled" placeholder="e.g. https://192.168.1.20:5443" inputmode="url" autocapitalize="off" spellcheck="false" />
+          <input v-model="address" class="input filled" :placeholder="isNative ? '192.168.1.20:5000' : 'e.g. https://192.168.1.20:5443'" inputmode="url" autocapitalize="off" spellcheck="false" />
           <button class="btn btn-white btn-sm" type="submit">Save</button>
         </form>
+        <button v-if="isNative" class="btn btn-outline btn-sm scan" :disabled="scanning" @click="findOnWifi">
+          <Icon name="search" :size="14" /> {{ scanning ? `Searching your Wi-Fi… ${Math.round(scanProgress * 100)}%` : 'Search my Wi-Fi' }}
+        </button>
       </div>
-      <div v-if="server.urls?.https?.length || server.urls?.http?.length > 1" class="row col">
+      <div v-if="!isNative" class="row">
+        <div>
+          <div class="label"><Icon name="phone" :size="16" /> Android app</div>
+          <div class="sub">Install Mantify on an Android phone. It plays in the background and on the lock screen, and uses this computer's server.</div>
+        </div>
+        <a class="btn btn-outline btn-sm" :href="APK_URL" rel="noopener">Get the app</a>
+      </div>
+      <div v-if="!isNative && (server.urls?.https?.length || server.urls?.http?.length > 1)" class="row col">
         <div>
           <div class="label"><Icon name="phone" :size="16" /> Use Mantify on your phone</div>
           <div class="sub">Connect the phone to the same Wi-Fi, open one of these addresses, then choose “Add to Home screen”. First time? Open <code>/phone</code> on the computer's address for the quick setup.</div>
@@ -257,6 +302,10 @@ const shortcuts = [
 }
 .addr {
   display: flex;
+  gap: 8px;
+}
+.scan {
+  align-self: flex-start;
   gap: 8px;
 }
 .urls {

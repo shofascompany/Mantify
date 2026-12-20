@@ -12,6 +12,7 @@ import { getSuggestions, searchState } from '../store/catalog.js';
 import { activeDownloads } from '../store/downloads.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { logout } from '../store/actions.js';
+import { unreadCount } from '../store/artists.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -173,6 +174,10 @@ function accountMenu(e) {
       <span v-if="server.checked && !server.ok" class="offline" title="Downloaded songs still play. Searching and streaming need the Mantify server.">Offline</span>
       <router-link v-if="activeDownloads" to="/downloads" class="dl-pill" title="Downloads in progress">
         <span class="spinner small"></span>{{ activeDownloads }}
+      </router-link>
+      <router-link to="/whats-new" class="icon-btn bell" :class="{ on: route.name === 'whats-new' }" title="What's New" :aria-label="unreadCount ? `What's New: ${unreadCount} new` : `What's New`">
+        <Icon name="bell" :size="20" />
+        <span v-if="unreadCount" class="badge">{{ unreadCount > 9 ? '9+' : unreadCount }}</span>
       </router-link>
       <router-link to="/settings" class="icon-btn" title="Settings" aria-label="Settings"><Icon name="settings" :size="20" /></router-link>
       <button v-if="isLoggedIn" class="avatar-btn" :title="account.user?.name" aria-label="Account" @click="accountMenu">
@@ -364,6 +369,27 @@ function accountMenu(e) {
   height: 14px;
   border-width: 2px;
   border-top-color: var(--accent);
+}
+.bell {
+  position: relative;
+}
+.bell.on {
+  color: #fff;
+}
+.badge {
+  position: absolute;
+  top: 0;
+  right: -2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #000;
+  font-size: 10px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
 }
 .avatar-btn {
   width: 48px;

@@ -11,20 +11,30 @@ import SidePanel from './components/SidePanel.vue';
 import ContextMenu from './components/ContextMenu.vue';
 import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
-import { ui, closeModal } from './store/ui.js';
-import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, setVolume, player, currentTrack } from './store/player.js';
+import PageTop from './components/PageTop.vue';
+import { ui, closeModal, closeMenu } from './store/ui.js';
+import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 
 const route = useRoute();
 const mainEl = ref(null);
 const scrollTop = ref(0);
 provide('scrollTop', scrollTop);
+provide('mainEl', mainEl);
 
+// Each page starts at the top; Search and the video page remember where they were.
+const positions = new Map();
 watch(
-  () => route.path,
-  () => {
-    if (mainEl.value) mainEl.value.scrollTop = 0;
-    scrollTop.value = 0;
-    ui.menu = null;
+  () => route.fullPath,
+  (to, from) => {
+    if (from) positions.set(from, mainEl.value?.scrollTop || 0);
+    closeMenu();
+    ui.nowPlaying = false;
+    Object.assign(ui, { topTitle: '', topColor: null, topPlay: null, topPlaying: false });
+    requestAnimationFrame(() => {
+      if (!mainEl.value) return;
+      mainEl.value.scrollTop = route.meta.keepAlive ? positions.get(to) || 0 : 0;
+      scrollTop.value = mainEl.value.scrollTop;
+    });
   },
 );
 
@@ -32,19 +42,21 @@ function onScroll() {
   scrollTop.value = mainEl.value.scrollTop;
 }
 
-// Desktop keyboard shortcuts
+const viewKey = () => (route.meta.keepAlive ? route.name : route.path);
+
+// Keyboard shortcuts (like the desktop app)
 function onKey(e) {
   if (e.key === 'Escape' && ui.modal) return closeModal(null);
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape') {
-    if (ui.menu) ui.menu = null;
-    else if (ui.panel) ui.panel = null;
+    if (ui.menu) closeMenu();
     else if (ui.nowPlaying) ui.nowPlaying = false;
     return;
   }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (!currentTrack.value) return;
+  if (route.name === 'video' && ['f', 'k', 'j', 'l'].includes(e.key)) return; // the video player handles these
   const map = {
     ' ': toggle,
     ArrowRight: () => (e.shiftKey ? next() : seekBy(5)),
@@ -53,9 +65,10 @@ function onKey(e) {
     ArrowDown: () => setVolume(player.volume - 0.05),
     m: toggleMute,
     s: toggleShuffle,
+    r: cycleRepeat,
   };
   const fn = map[e.key];
-  if (fn && !(e.key === ' ' && tag === 'button')) {
+  if (fn && !(e.key === ' ' && (tag === 'button' || e.target.getAttribute('role') === 'slider'))) {
     e.preventDefault();
     fn();
   }
@@ -65,24 +78,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile, 'has-track': !!currentTrack }">
+  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed }">
+    <TopBar class="top desktop-only" />
     <AppSidebar class="sidebar desktop-only" />
 
     <main ref="mainEl" class="main" @scroll.passive="onScroll">
-      <TopBar v-if="!route.meta.ytbar" />
+      <PageTop v-if="route.name !== 'video'" />
       <router-view v-slot="{ Component }">
-        <component :is="Component" :key="route.path" />
+        <keep-alive :max="3" :include="['SearchView', 'VideoView']">
+          <component :is="Component" :key="viewKey()" />
+        </keep-alive>
       </router-view>
     </main>
 
-    <SidePanel v-if="ui.panel" />
+    <SidePanel v-if="ui.panel && currentTrack && !ui.isMobile" class="panel" />
 
     <PlayerBar class="player desktop-only" />
-    <MiniPlayer v-if="currentTrack" class="mobile-only" />
+    <MiniPlayer v-if="currentTrack && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
     <MobileNav class="mobile-only" />
 
     <Transition name="slide-up">
-      <NowPlaying v-if="ui.nowPlaying" />
+      <NowPlaying v-if="ui.nowPlaying && currentTrack" />
     </Transition>
     <ContextMenu />
     <ModalHost />
@@ -94,21 +110,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 .app {
   display: grid;
   grid-template-columns: 300px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--player-h);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr) var(--player-h);
   grid-template-areas:
+    'top top'
     'side main'
     'player player';
-  gap: 8px;
-  padding: 8px 8px 0;
+  column-gap: 8px;
+  padding: 0 8px;
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  background: var(--bg);
 }
 .app.with-panel {
-  grid-template-columns: 300px minmax(0, 1fr) 340px;
+  grid-template-columns: 300px minmax(0, 1fr) 360px;
   grid-template-areas:
+    'top top top'
     'side main panel'
     'player player player';
+}
+.top {
+  grid-area: top;
 }
 .sidebar {
   grid-area: side;
@@ -120,6 +142,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   overflow-x: hidden;
   border-radius: var(--radius);
   background: var(--panel);
+}
+.panel {
+  grid-area: panel;
 }
 .player {
   grid-area: player;
@@ -135,12 +160,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   opacity: 0.6;
 }
 
-@media (max-width: 1100px) and (min-width: 900px) {
+@media (max-width: 1250px) and (min-width: 900px) {
   .app {
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 72px minmax(0, 1fr);
   }
   .app.with-panel {
-    grid-template-columns: 240px minmax(0, 1fr) 300px;
+    grid-template-columns: 72px minmax(0, 1fr) 300px;
   }
 }
 
@@ -158,7 +183,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     padding-bottom: calc(var(--nav-h) + var(--safe-b) + 16px);
   }
   .app.has-track .main {
-    padding-bottom: calc(var(--nav-h) + var(--mini-h) + var(--safe-b) + 16px);
+    padding-bottom: calc(var(--nav-h) + var(--mini-h) + var(--safe-b) + 24px);
   }
 }
 </style>

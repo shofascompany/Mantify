@@ -1,33 +1,72 @@
-// User actions shared by many screens: song/playlist menus, playlist dialogs, importing files.
+// User actions shared by many screens: song and playlist menus, playlist dialogs, downloads,
+// importing files, videos, and logging out.
 import { router } from '../router.js';
 import {
   library,
+  getTrack,
   getPlaylist,
   getAudio,
-  addTrack,
+  addDeviceFile,
   toggleLike,
+  saveTrack,
   updateTrack,
-  deleteTrack,
   createPlaylist,
   updatePlaylist,
   deletePlaylist,
+  addToPlaylist,
   removeFromPlaylist,
   movePlaylistTrack,
+  removeFromDownloads,
+  removeLocalFile,
+  resolveTrack,
+  findPlaylistByOrigin,
+  clearLibrary,
   tracksFor,
 } from './library.js';
-import { player, playList, playNext, addToQueue, forgetTrack } from './player.js';
+import { player, playList, playTracks, playVideos, playNext, addToQueue, forgetTrack, resetPlayer, toggle, hasVideo, currentTrack, setVideoMode } from './player.js';
+import { downloadTracks, downloadStatus, cancelDownload, cancelAll } from './downloads.js';
+import { account, isLoggedIn, sync, endSession, deleteFromCloud } from './account.js';
 import { openMenu, toast, promptForm, confirmDialog, pickPlaylist } from './ui.js';
 import { id3Size, parseID3 } from '../lib/id3.js';
-import { audioDuration, processCover, saveToDevice, safeFilename } from '../lib/media.js';
+import { audioDuration, processCover, saveToDevice, safeFilename, imageDataUrl } from '../lib/media.js';
+import { plural } from '../lib/format.js';
+import { googleSignedOut } from '../lib/google.js';
 
-export async function likeTrack(track) {
-  const liked = await toggleLike(track.id);
+// ---------- songs ----------
+export async function likeTrack(x) {
+  const liked = await toggleLike(x);
   toast(liked ? 'Added to Liked Songs' : 'Removed from Liked Songs');
+}
+
+export function downloadTrack(x) {
+  return downloadTracks([x]);
+}
+
+/** Takes a song out of Downloads (this device and your account). */
+export async function removeDownload(x) {
+  const t = resolveTrack(x);
+  cancelDownload(t.id);
+  if (t.source === 'device') {
+    // An imported file has no other copy: removing it deletes the song.
+    const ok = await confirmDialog({
+      title: 'Delete this song?',
+      message: `“${t.title}” was imported from a device, so removing the download deletes it from Mantify${isLoggedIn.value ? ' and your account' : ''}.`,
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    forgetTrack(t.id);
+    for (const pl of library.playlists) if (pl.trackIds.includes(t.id)) await removeFromPlaylist(pl.id, t.id);
+    if (t.liked) await toggleLike(t);
+  }
+  await removeFromDownloads(t.id);
+  await deleteFromCloud(t.id);
+  toast('Removed from Downloads');
 }
 
 export async function saveTrackToDevice(track) {
   const blob = await getAudio(track.id);
-  if (!blob) return toast("This song's file is missing.");
+  if (!blob) return toast('Download the song first.');
   saveToDevice(blob, `${safeFilename(`${track.artist} - ${track.title}`)}.mp3`);
   toast('Saving to your device…');
 }
@@ -35,17 +74,15 @@ export async function saveTrackToDevice(track) {
 export async function shareTrack(track) {
   const blob = await getAudio(track.id);
   if (!blob) return;
-  const file = new File([blob], `${safeFilename(`${track.artist} - ${track.title}`)}.mp3`, { type: 'audio/mpeg' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file], title: track.title }).catch(() => {});
-  } else {
-    saveToDevice(blob, file.name);
-  }
+  const file = new File([blob], `${safeFilename(`${track.artist} - ${track.title}`)}.mp3`, { type: blob.type || 'audio/mpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file], title: track.title }).catch(() => {});
+  else saveToDevice(blob, file.name);
 }
 
-export async function editTrack(track) {
+export async function editTrack(x) {
+  const track = resolveTrack(x);
   const v = await promptForm({
-    title: 'Edit song details',
+    title: 'Edit details',
     confirmText: 'Save',
     fields: [
       { key: 'title', label: 'Title', value: track.title },
@@ -53,47 +90,59 @@ export async function editTrack(track) {
       { key: 'album', label: 'Album', value: track.album || '', placeholder: 'Optional' },
     ],
   });
-  if (v) await updateTrack(track.id, { title: v.title.trim() || track.title, artist: v.artist.trim() || track.artist, album: v.album.trim() });
+  if (!v) return;
+  const patch = { title: v.title.trim() || track.title, artist: v.artist.trim() || track.artist, album: v.album.trim() };
+  if (library.tracks.some((t) => t.id === track.id)) await updateTrack(track.id, patch);
+  else await saveTrack(track, patch);
 }
 
-export async function removeTrack(track) {
-  const ok = await confirmDialog({
-    title: 'Delete from library?',
-    message: `“${track.title}” will be removed from Mantify and all your playlists. Copies saved in your phone's Downloads are not touched.`,
-    confirmText: 'Delete',
-    danger: true,
-  });
-  if (!ok) return;
-  forgetTrack(track.id);
-  await deleteTrack(track.id);
-  toast('Deleted from your library');
+/** Opens Mantify's video player for a song (and the songs after it). */
+export function openVideo(x, list = null, context = null) {
+  const items = list && list.length ? list : [x];
+  const start = Math.max(0, items.indexOf(x));
+  const t = resolveTrack(x);
+  if (!hasVideo(t)) return toast('This song has no video.');
+  const cur = currentTrack.value;
+  if (cur && cur.id === t.id) {
+    if (!player.video) setVideoMode(true);
+  } else {
+    playVideos(items, start, context || { type: 'video', name: 'Videos' });
+  }
+  router.push(`/video/${t.youtubeId}`);
 }
 
-export function openTrackMenu(event, track, { playlistId = null, index = -1 } = {}) {
+export function openTrackMenu(event, x, { playlistId = null, index = -1, list = null, context = null } = {}) {
+  const track = resolveTrack(x);
   const pl = playlistId ? getPlaylist(playlistId) : null;
+  const dl = downloadStatus(track.id);
+  const saved = library.tracks.some((t) => t.id === track.id);
   openMenu(
     event,
     [
-      { label: 'Play next', icon: 'play-next', run: () => (playNext([track.id]), toast('Will play next')) },
-      { label: 'Add to queue', icon: 'queue', run: () => (addToQueue([track.id]), toast('Added to queue')) },
-      { label: 'Add to playlist', icon: 'plus', run: () => pickPlaylist([track.id]) },
-      { label: track.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs', icon: track.liked ? 'heart-fill' : 'heart', run: () => likeTrack(track) },
-      pl && { label: 'Remove from this playlist', icon: 'minus', run: () => removeFromPlaylist(pl.id, track.id) },
+      { label: 'Add to playlist', icon: 'plus', run: () => pickPlaylist([track]) },
+      pl && { label: 'Remove from this playlist', icon: 'trash', run: () => removeFromPlaylist(pl.id, track.id) },
+      { label: track.liked ? 'Remove from your Liked Songs' : 'Save to your Liked Songs', icon: track.liked ? 'check-circle-fill' : 'plus-circle', run: () => likeTrack(track) },
+      { label: 'Add to queue', icon: 'queue', run: () => (addToQueue([track]), toast('Added to queue')) },
+      { label: 'Play next', icon: 'play-next', run: () => (playNext([track]), toast('Will play next')) },
+      { divider: true },
+      dl.state === 'done' || (track.inDownloads && dl.state === 'none')
+        ? { label: 'Remove download', icon: 'download-done', run: () => removeDownload(track) }
+        : dl.state === 'queued' || dl.state === 'working'
+          ? { label: 'Cancel download', icon: 'close', run: () => cancelDownload(track.id) }
+          : track.youtubeId && { label: 'Download', icon: 'download-circle', run: () => downloadTrack(track) },
+      hasVideo(track) && { label: 'Watch video', icon: 'video', run: () => openVideo(track, list, context) },
+      dl.state === 'done' && { label: 'Save MP3 to this device', icon: 'download', run: () => saveTrackToDevice(track) },
+      dl.state === 'done' && navigator.canShare && { label: 'Share', icon: 'share', run: () => shareTrack(track) },
+      saved && { label: 'Edit details', icon: 'edit', run: () => editTrack(track) },
       pl && index > 0 && { label: 'Move up', icon: 'arrow-up', run: () => movePlaylistTrack(pl.id, index, index - 1) },
       pl && index >= 0 && index < pl.trackIds.length - 1 && { label: 'Move down', icon: 'arrow-down', run: () => movePlaylistTrack(pl.id, index, index + 1) },
-      { divider: true },
-      { label: 'Save to phone', icon: 'download', run: () => saveTrackToDevice(track) },
-      navigator.canShare && { label: 'Share', icon: 'share', run: () => shareTrack(track) },
-      { label: 'Edit details', icon: 'edit', run: () => editTrack(track) },
-      track.youtubeId && { label: 'Open on YouTube', icon: 'external', run: () => window.open(`https://www.youtube.com/watch?v=${track.youtubeId}`, '_blank', 'noopener') },
-      { label: 'Delete from library', icon: 'trash', danger: true, run: () => removeTrack(track) },
     ],
     { title: track.title, subtitle: track.artist, track },
   );
 }
 
-// ----- playlists -----
-export async function newPlaylist(trackIds = [], { navigate = true } = {}) {
+// ---------- playlists ----------
+export async function newPlaylist(items = [], { navigate = true } = {}) {
   const v = await promptForm({
     title: 'Create playlist',
     confirmText: 'Create',
@@ -103,9 +152,9 @@ export async function newPlaylist(trackIds = [], { navigate = true } = {}) {
     ],
   });
   if (!v) return null;
-  const pl = await createPlaylist(v.name, trackIds);
+  const pl = await createPlaylist(v.name, items);
   if (v.description.trim()) await updatePlaylist(pl.id, { description: v.description.trim() });
-  toast(`Created “${pl.name}”`);
+  toast(items.length ? `Added to ${pl.name}` : `Created “${pl.name}”`);
   if (navigate) router.push(`/playlist/${pl.id}`);
   return pl;
 }
@@ -136,45 +185,91 @@ function pickFile(accept, multiple = false) {
 export async function changePlaylistCover(pl) {
   const [file] = await pickFile('image/*');
   if (!file) return;
-  const { cover } = await processCover(file, 600);
+  const cover = await imageDataUrl(file, 320, 0.8);
   if (!cover) return toast('That image could not be used.');
   await updatePlaylist(pl.id, { cover });
 }
 
 export async function removePlaylist(pl) {
   const ok = await confirmDialog({
-    title: 'Delete playlist?',
-    message: `“${pl.name}” will be deleted. The songs stay in your library.`,
+    title: 'Delete from Your Library?',
+    message: `This will delete “${pl.name}” from Your Library${isLoggedIn.value ? ' and your account' : ''}. Downloaded songs stay in Downloads.`,
     confirmText: 'Delete',
     danger: true,
   });
   if (!ok) return;
   await deletePlaylist(pl.id);
-  toast('Playlist deleted');
-  if (router.currentRoute.value.params.id === pl.id) router.push('/library');
+  toast('Removed from Your Library');
+  if (router.currentRoute.value.params.id === pl.id) router.push('/');
+}
+
+/** Downloads every song of a list (playlist, Liked Songs...). */
+export function downloadAll(tracks) {
+  const todo = tracks.filter((t) => t.youtubeId || t.inDownloads);
+  if (!todo.length) return toast('Nothing to download here.');
+  downloadTracks(todo);
+}
+
+/** Removes the downloads of every song of a list. */
+export async function removeAllDownloads(tracks, name = 'these songs') {
+  const list = tracks.filter((t) => t.inDownloads && t.source !== 'device');
+  if (!list.length) return;
+  const ok = await confirmDialog({
+    title: 'Remove from Downloads?',
+    message: `You won't be able to play ${name} offline any more. You can still stream ${list.length === 1 ? 'it' : 'them'}.`,
+    confirmText: 'Remove',
+    danger: true,
+  });
+  if (!ok) return;
+  for (const t of list) {
+    cancelDownload(t.id);
+    await removeFromDownloads(t.id);
+    await deleteFromCloud(t.id);
+  }
+  toast(`${plural(list.length, 'song')} removed from Downloads`);
 }
 
 export function openPlaylistMenu(event, pl) {
+  const tracks = tracksFor(pl.trackIds);
+  const allDown = tracks.length && tracks.every((t) => t.downloaded);
   openMenu(
     event,
     [
       { label: 'Play', icon: 'play', run: () => playList(pl.trackIds, 0, { type: 'playlist', id: pl.id, name: pl.name }) },
-      { label: 'Add to queue', icon: 'queue', run: () => (addToQueue(pl.trackIds), toast('Added to queue')) },
+      { label: 'Add to queue', icon: 'queue', run: () => (addToQueue(tracks), toast('Added to queue')) },
+      allDown
+        ? { label: 'Remove download', icon: 'download-done', run: () => removeAllDownloads(tracks, `“${pl.name}”`) }
+        : tracks.length && { label: 'Download', icon: 'download-circle', run: () => downloadAll(tracks) },
+      { divider: true },
       { label: 'Edit details', icon: 'edit', run: () => editPlaylist(pl) },
       { label: 'Change cover image', icon: 'image', run: () => changePlaylistCover(pl) },
       pl.cover && { label: 'Remove cover image', icon: 'close', run: () => updatePlaylist(pl.id, { cover: null }) },
+      { label: pl.pinned ? 'Unpin playlist' : 'Pin playlist', icon: 'pin', run: () => updatePlaylist(pl.id, { pinned: !pl.pinned }) },
       { divider: true },
-      { label: 'Delete playlist', icon: 'trash', danger: true, run: () => removePlaylist(pl) },
+      { label: 'Delete', icon: 'trash', danger: true, run: () => removePlaylist(pl) },
     ],
     { title: pl.name, subtitle: 'Playlist', playlist: pl },
   );
 }
 
-// ----- import songs already on the device -----
+/** Adds a catalog playlist to Your Library (its songs stream until you download them). */
+export async function saveRemotePlaylist(remote) {
+  const existing = findPlaylistByOrigin(remote.id);
+  if (existing) return existing;
+  const pl = await createPlaylist(remote.title, remote.items, {
+    owner: remote.owner || 'Mantify',
+    origin: { type: 'remote', id: remote.id },
+    description: remote.description || '',
+  });
+  toast('Added to Your Library');
+  return pl;
+}
+
+// ---------- import songs already on the device ----------
 export async function importFromDevice() {
   const files = await pickFile('audio/*,.mp3,.m4a,.aac,.ogg,.wav,.flac,.opus', true);
   if (!files.length) return;
-  toast(`Importing ${files.length} song${files.length > 1 ? 's' : ''}…`);
+  toast(`Importing ${plural(files.length, 'song')}…`);
   let ok = 0;
   for (const file of files) {
     try {
@@ -183,7 +278,7 @@ export async function importFromDevice() {
       if (size) tags = parseID3(await file.slice(0, size).arrayBuffer());
       const { cover, color } = await processCover(tags.picture);
       const blob = new Blob([file], { type: file.type || 'audio/mpeg' });
-      await addTrack({
+      await addDeviceFile({
         blob,
         title: tags.title || file.name.replace(/\.[^.]+$/, ''),
         artist: tags.artist || 'Unknown artist',
@@ -191,7 +286,7 @@ export async function importFromDevice() {
         duration: await audioDuration(blob),
         cover,
         color,
-        source: 'device',
+        thumb: await imageDataUrl(cover, 120, 0.7),
       });
       ok++;
     } catch (e) {
@@ -202,14 +297,45 @@ export async function importFromDevice() {
       }
     }
   }
-  toast(`Imported ${ok} of ${files.length} song${files.length > 1 ? 's' : ''}`);
+  toast(`Imported ${ok} of ${plural(files.length, 'song')}`);
+  if (ok && isLoggedIn.value) sync();
 }
 
+// ---------- playing ----------
 export function playContext(tracks, index, context) {
-  playList(tracks.map((t) => t.id), index, context);
+  playTracks(tracks, index, context);
 }
 
 export const isContextPlaying = (type, id = null) =>
   player.playing && player.context && player.context.type === type && (id == null || player.context.id === id);
 
-export { tracksFor };
+/** Play / pause button of a page or card: resumes if this list is already playing. */
+export function playOrPause(tracks, context, startIndex = 0) {
+  if (player.context?.type === context.type && (context.id == null || player.context.id === context.id) && currentTrack.value) return toggle();
+  if (tracks.length) playTracks(tracks, startIndex, context);
+}
+
+// ---------- account ----------
+export async function logout() {
+  const pending = account.status === 'offline' || account.status === 'error';
+  const ok = await confirmDialog({
+    title: 'Sign out?',
+    message:
+      'Your playlists, Liked Songs and Downloads are saved in your account. They will be removed from this device until you sign in again with the same email.' +
+      (pending ? ' Some changes have not reached your account yet and will be lost.' : ''),
+    confirmText: 'Sign out',
+  });
+  if (!ok) return;
+  try {
+    await sync();
+  } catch {}
+  cancelAll();
+  resetPlayer();
+  await endSession();
+  googleSignedOut();
+  await clearLibrary();
+  router.push('/');
+  toast('Signed out');
+}
+
+export { tracksFor, getTrack };

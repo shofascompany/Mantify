@@ -1,159 +1,326 @@
-// The music library: songs (with their mp3 + cover stored in IndexedDB) and playlists.
+// The music library: saved songs (liked, in a playlist, or downloaded), playlists, and the
+// "recently played" history. Song files live in IndexedDB on this device; when you are logged in,
+// everything except the files themselves is synced with your account (see account.js).
+//
+// Every song has one id. Songs from the catalog use `yt:<videoId>` whether they are downloaded or
+// only streamed, so a song is never listed twice. Songs imported from the device use a random id.
 import { reactive, computed, toRaw } from 'vue';
 import * as db from '../lib/db.js';
 import { uid } from '../lib/format.js';
 
+const SCHEMA = 2;
+const HISTORY_KEY = 'mantify.history';
+
+// Fields shared with your other devices. The rest (downloaded file, cover picture, play counts)
+// belong to this device only.
+export const SYNC_TRACK_FIELDS = ['id', 'youtubeId', 'kind', 'title', 'artist', 'album', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source', 'liked', 'likedAt', 'inDownloads', 'downloadedAt', 'addedAt', 'updatedAt', 'bitrate'];
+export const SYNC_PLAYLIST_FIELDS = ['id', 'name', 'description', 'trackIds', 'cover', 'owner', 'origin', 'pinned', 'createdAt', 'updatedAt'];
+// Changing one of these counts as an edit your other devices should get.
+const EDIT_FIELDS = ['title', 'artist', 'album', 'liked', 'likedAt', 'inDownloads', 'thumb'];
+
 export const library = reactive({
   ready: false,
-  tracks: [], // newest first
+  tracks: [], // saved songs, newest first
   playlists: [],
+  tombstones: {}, // id -> time it was deleted, so deletions reach your other devices
 });
 
+/** Songs seen in search results or playing, but not saved to the library. */
+export const transient = reactive({});
+
 const byId = computed(() => new Map(library.tracks.map((t) => [t.id, t])));
-export const getTrack = (id) => byId.value.get(id) || null;
+export const getSaved = (id) => byId.value.get(id) || null;
+export const getTrack = (id) => byId.value.get(id) || transient[id] || null;
 export const tracksFor = (ids) => ids.map(getTrack).filter(Boolean);
+export const webId = (videoId) => `yt:${videoId}`;
 
-export const likedTracks = computed(() =>
-  library.tracks.filter((t) => t.liked).sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0)),
+export const likedTracks = computed(() => library.tracks.filter((t) => t.liked).sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0)));
+export const downloadedTracks = computed(() =>
+  library.tracks.filter((t) => t.inDownloads).sort((a, b) => (b.downloadedAt || b.addedAt) - (a.downloadedAt || a.addedAt)),
 );
-export const recentlyPlayed = computed(() =>
-  library.tracks.filter((t) => t.lastPlayedAt).sort((a, b) => b.lastPlayedAt - a.lastPlayedAt),
-);
-export const mostPlayed = computed(() =>
-  library.tracks.filter((t) => t.playCount > 0).sort((a, b) => b.playCount - a.playCount),
-);
+export const onDeviceCount = computed(() => library.tracks.filter((t) => t.downloaded).length);
+export const mostPlayed = computed(() => library.tracks.filter((t) => t.playCount > 0).sort((a, b) => b.playCount - a.playCount));
 
-export async function initLibrary() {
-  const [tracks, playlists] = await Promise.all([db.getAll('tracks'), db.getAll('playlists')]);
-  library.tracks = tracks.sort((a, b) => b.addedAt - a.addedAt);
-  library.playlists = playlists.sort((a, b) => b.createdAt - a.createdAt);
-  library.ready = true;
-  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+// ---------- change notifications (the account sync listens) ----------
+const listeners = new Set();
+export const onLibraryChange = (fn) => listeners.add(fn);
+function changed() {
+  for (const fn of listeners) fn();
 }
 
-// ----- covers -----
-const coverUrls = new Map();
-export function coverUrl(track) {
-  if (!track || !track.cover) return null;
-  const raw = toRaw(track);
-  let entry = coverUrls.get(raw.id);
-  if (!entry || entry.blob !== raw.cover) {
-    if (entry) URL.revokeObjectURL(entry.url);
-    entry = { blob: raw.cover, url: URL.createObjectURL(raw.cover) };
-    coverUrls.set(raw.id, entry);
-  }
-  return entry.url;
-}
+const pick = (o, keys) => {
+  const out = {};
+  for (const k of keys) if (o[k] !== undefined) out[k] = k === 'trackIds' ? [...toRaw(o[k])] : toRaw(o[k]);
+  return out;
+};
+const plain = (t) => ({ ...toRaw(t) });
+const persistTrack = (t) => db.put('tracks', plain(t));
+const persistPlaylist = (pl) => db.put('playlists', { ...toRaw(pl), trackIds: [...toRaw(pl.trackIds)] });
+const persistTombstones = () => db.setMeta('tombstones', { ...toRaw(library.tombstones) });
 
-const playlistCovers = new Map();
-export function playlistCoverUrl(pl) {
-  if (!pl || !pl.cover) return null;
-  const raw = toRaw(pl);
-  let entry = playlistCovers.get(raw.id);
-  if (!entry || entry.blob !== raw.cover) {
-    if (entry) URL.revokeObjectURL(entry.url);
-    entry = { blob: raw.cover, url: URL.createObjectURL(raw.cover) };
-    playlistCovers.set(raw.id, entry);
-  }
-  return entry.url;
-}
-
-// ----- tracks -----
-const saveTrack = (t) => db.put('tracks', { ...toRaw(t) });
-
-export async function addTrack({ blob, title, artist, album = '', duration = null, cover = null, color = null, source = 'device', youtubeId = null, bitrate = null }) {
-  const id = uid();
-  const track = {
-    id,
-    title: title || 'Untitled',
-    artist: artist || 'Unknown artist',
-    album,
-    duration,
-    size: blob.size,
-    source,
-    youtubeId,
-    bitrate,
-    cover,
-    color,
-    addedAt: Date.now(),
+// ---------- catalog items -> tracks ----------
+/**
+ * A track from a search / playlist result. Names are kept exactly as the catalog labels them:
+ * the song title and artist, or for videos the video title and channel name.
+ */
+export function trackFromItem(v) {
+  const isSong = v.kind === 'song';
+  const now = Date.now();
+  return {
+    id: webId(v.id),
+    youtubeId: v.id,
+    kind: isSong ? 'song' : 'video',
+    title: v.title || 'Untitled',
+    artist: (isSong ? v.artist : v.channel || v.artist) || 'Unknown artist',
+    album: v.album || '',
+    duration: v.duration || null,
+    explicit: Boolean(v.explicit),
+    artUrl: v.cover || v.thumbnail || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
+    thumb: null,
+    color: null,
+    source: 'web',
     liked: false,
     likedAt: null,
+    inDownloads: false,
+    downloadedAt: null,
+    addedAt: now,
+    updatedAt: now,
+    downloaded: false,
+    cover: null,
+    size: null,
+    bitrate: null,
     playCount: 0,
     lastPlayedAt: null,
   };
-  await db.put('audio', { id, blob });
-  try {
-    await db.put('tracks', track);
-  } catch (e) {
-    await db.del('audio', id).catch(() => {});
-    throw e;
-  }
-  library.tracks.unshift(track);
-  return library.tracks[0];
 }
 
+/** Saved track, transient track, or a fresh one for a catalog item. */
+export function resolveTrack(x) {
+  if (!x) return null;
+  if (x.source) {
+    const known = getTrack(x.id);
+    if (known) return known;
+    transient[x.id] = { ...plain(x) };
+    return transient[x.id];
+  }
+  const id = webId(x.id);
+  const known = getTrack(id);
+  if (known) return known;
+  transient[id] = trackFromItem(x);
+  return transient[id];
+}
+
+/** Makes sure a song is in the library (and stored), then applies patch. Returns the saved record. */
+export async function saveTrack(x, patch = {}) {
+  const t = resolveTrack(x);
+  let rec = getSaved(t.id);
+  const now = Date.now();
+  if (!rec) {
+    library.tracks.unshift({ ...plain(t), ...patch, addedAt: now, updatedAt: now });
+    rec = library.tracks[0];
+    delete transient[t.id];
+    delete library.tombstones[t.id];
+  } else {
+    Object.assign(rec, patch, { updatedAt: now });
+  }
+  await persistTrack(rec);
+  changed();
+  return rec;
+}
+
+/** Updates a song. Only real edits (title, like, downloads...) are sent to your other devices. */
+export async function updateTrack(id, patch) {
+  const rec = getSaved(id);
+  if (!rec) {
+    if (transient[id]) Object.assign(transient[id], patch);
+    return;
+  }
+  const edit = Object.keys(patch).some((k) => EDIT_FIELDS.includes(k));
+  Object.assign(rec, patch, edit ? { updatedAt: Date.now() } : {});
+  await persistTrack(rec);
+  if (edit) changed();
+}
+
+const inAnyPlaylist = (id) => library.playlists.some((p) => p.trackIds.includes(id));
+
+/** Removes a song from the library once nothing uses it any more. */
+async function collect(id) {
+  const rec = getSaved(id);
+  if (!rec || rec.liked || rec.inDownloads || rec.downloaded || inAnyPlaylist(id)) return;
+  library.tracks.splice(library.tracks.indexOf(rec), 1);
+  transient[id] = { ...plain(rec), cover: null };
+  library.tombstones[id] = Date.now();
+  forgetCover(id);
+  await db.del('tracks', id);
+  await persistTombstones();
+  changed();
+}
+
+export async function toggleLike(x) {
+  const t = resolveTrack(x);
+  const liked = !t.liked;
+  const rec = await saveTrack(t, { liked, likedAt: liked ? Date.now() : null });
+  if (!liked) await collect(rec.id);
+  return liked;
+}
+
+export async function markPlayed(id) {
+  const t = getSaved(id);
+  if (t) await updateTrack(id, { playCount: (t.playCount || 0) + 1, lastPlayedAt: Date.now() });
+}
+
+// ---------- files on this device ----------
 export async function getAudio(id) {
   const rec = await db.get('audio', id);
   return rec ? rec.blob : null;
 }
 
-export async function updateTrack(id, patch) {
-  const t = getTrack(id);
-  if (!t) return;
-  Object.assign(t, patch);
-  await saveTrack(t);
-}
-
-export async function toggleLike(id) {
-  const t = getTrack(id);
-  if (!t) return false;
-  await updateTrack(id, { liked: !t.liked, likedAt: t.liked ? null : Date.now() });
-  return t.liked;
-}
-
-export async function markPlayed(id) {
-  const t = getTrack(id);
-  if (t) await updateTrack(id, { playCount: (t.playCount || 0) + 1, lastPlayedAt: Date.now() });
-}
-
-export async function deleteTrack(id) {
-  await db.del('tracks', id);
-  await db.del('audio', id);
-  const i = library.tracks.findIndex((t) => t.id === id);
-  if (i >= 0) library.tracks.splice(i, 1);
-  for (const pl of library.playlists) {
-    if (pl.trackIds.includes(id)) {
-      pl.trackIds = pl.trackIds.filter((x) => x !== id);
-      await savePlaylist(pl);
-    }
+/** Stores a downloaded song file and puts the song in Downloads. */
+export async function storeDownload(x, { blob, cover = null, color = null, bitrate = null, title, artist, album, duration }) {
+  const t = resolveTrack(x);
+  await db.put('audio', { id: t.id, blob });
+  const now = Date.now();
+  const patch = {
+    downloaded: true,
+    inDownloads: true,
+    downloadedAt: t.downloadedAt || now,
+    size: blob.size,
+    bitrate: bitrate ?? t.bitrate,
+    ...(cover ? { cover } : {}),
+    ...(color ? { color } : {}),
+    ...(title ? { title } : {}),
+    ...(artist ? { artist } : {}),
+    ...(album !== undefined && album !== null ? { album } : {}),
+    ...(duration ? { duration } : {}),
+  };
+  try {
+    return await saveTrack(t, patch);
+  } catch (e) {
+    await db.del('audio', t.id).catch(() => {});
+    throw e;
   }
+}
+
+/** Adds a song file that was already on the device (Import). */
+export async function addDeviceFile({ blob, title, artist, album = '', duration = null, cover = null, color = null, thumb = null }) {
+  const now = Date.now();
+  const id = uid();
+  await db.put('audio', { id, blob });
+  const track = {
+    id,
+    youtubeId: null,
+    kind: 'file',
+    title: title || 'Untitled',
+    artist: artist || 'Unknown artist',
+    album,
+    duration,
+    explicit: false,
+    artUrl: null,
+    thumb,
+    color,
+    source: 'device',
+    liked: false,
+    likedAt: null,
+    inDownloads: true,
+    downloadedAt: now,
+    addedAt: now,
+    updatedAt: now,
+    downloaded: true,
+    cover,
+    size: blob.size,
+    bitrate: null,
+    playCount: 0,
+    lastPlayedAt: null,
+  };
+  try {
+    await persistTrack(track);
+  } catch (e) {
+    await db.del('audio', id).catch(() => {});
+    throw e;
+  }
+  library.tracks.unshift(track);
+  changed();
+  return library.tracks[0];
+}
+
+/** Deletes the file from this device only (the song stays in Downloads / your account). */
+export async function removeLocalFile(id) {
+  await db.del('audio', id);
+  const rec = getSaved(id);
+  if (rec) await updateTrack(id, { downloaded: false, size: null });
+}
+
+/** Takes a song out of Downloads everywhere and deletes the file from this device. */
+export async function removeFromDownloads(id) {
+  await db.del('audio', id);
+  const rec = getSaved(id);
+  if (!rec) return;
+  await updateTrack(id, { downloaded: false, size: null, inDownloads: false, downloadedAt: null });
+  await collect(id);
+}
+
+// ---------- covers ----------
+const coverUrls = new Map();
+function forgetCover(id) {
   const entry = coverUrls.get(id);
   if (entry) URL.revokeObjectURL(entry.url);
   coverUrls.delete(id);
 }
+/** Best picture for a song: the stored cover, then its small synced thumbnail, then the web picture. */
+export function coverUrl(track) {
+  if (!track) return null;
+  const raw = toRaw(track);
+  if (raw.cover instanceof Blob) {
+    let entry = coverUrls.get(raw.id);
+    if (!entry || entry.blob !== raw.cover) {
+      if (entry) URL.revokeObjectURL(entry.url);
+      entry = { blob: raw.cover, url: URL.createObjectURL(raw.cover) };
+      coverUrls.set(raw.id, entry);
+    }
+    return entry.url;
+  }
+  return raw.thumb || raw.artUrl || null;
+}
 
-export const findByYoutubeId = (vid) => library.tracks.find((t) => t.youtubeId === vid) || null;
+/** A bigger picture for large views (falls back to coverUrl if the big one is missing). */
+export function bigCoverUrl(track) {
+  if (!track) return null;
+  const raw = toRaw(track);
+  if (raw.cover instanceof Blob || raw.thumb) return coverUrl(track);
+  return raw.artUrl || null;
+}
 
-// ----- playlists -----
-const savePlaylist = (pl) => {
-  const raw = toRaw(pl);
-  return db.put('playlists', { ...raw, trackIds: [...toRaw(raw.trackIds)] });
-};
+/** A 16:9 picture for videos (hqdefault always exists; a 16:9 box crops its letterbox bars). */
+export function widePictureUrl(track) {
+  const raw = track && toRaw(track);
+  return raw?.youtubeId ? `https://i.ytimg.com/vi/${raw.youtubeId}/hqdefault.jpg` : null;
+}
 
+export const playlistCoverUrl = (pl) => (pl && typeof pl.cover === 'string' ? pl.cover : null);
+
+// ---------- playlists ----------
 export const getPlaylist = (id) => library.playlists.find((p) => p.id === id) || null;
 
-export async function createPlaylist(name, trackIds = []) {
+export async function createPlaylist(name, items = [], extra = {}) {
+  const ids = [];
+  for (const x of items) ids.push((await saveTrack(x)).id);
+  const now = Date.now();
   const pl = {
     id: uid(),
     name: name?.trim() || `My Playlist #${library.playlists.length + 1}`,
     description: '',
-    trackIds: [...new Set(trackIds)],
+    trackIds: [...new Set(ids)],
     cover: null,
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    owner: null, // null = made by you
+    origin: null, // { type: 'remote', id } when added from the catalog
+    pinned: false,
+    createdAt: now,
+    updatedAt: now,
+    ...extra,
   };
-  await savePlaylist(pl);
+  await persistPlaylist(pl);
   library.playlists.unshift(pl);
+  changed();
   return library.playlists[0];
 }
 
@@ -161,27 +328,37 @@ export async function updatePlaylist(id, patch) {
   const pl = getPlaylist(id);
   if (!pl) return;
   Object.assign(pl, patch, { updatedAt: Date.now() });
-  await savePlaylist(pl);
+  await persistPlaylist(pl);
+  changed();
 }
 
 export async function deletePlaylist(id) {
+  const pl = getPlaylist(id);
+  if (!pl) return;
+  library.playlists.splice(library.playlists.indexOf(pl), 1);
+  library.tombstones[id] = Date.now();
   await db.del('playlists', id);
-  const i = library.playlists.findIndex((p) => p.id === id);
-  if (i >= 0) library.playlists.splice(i, 1);
+  await persistTombstones();
+  changed();
+  for (const t of pl.trackIds) await collect(t);
 }
 
-/** Adds songs to a playlist, skipping ones already in it. Returns how many were added. */
-export async function addToPlaylist(id, trackIds) {
+/** Adds songs (saved tracks or catalog items) to a playlist, skipping ones already in it. */
+export async function addToPlaylist(id, items) {
   const pl = getPlaylist(id);
   if (!pl) return 0;
-  const fresh = trackIds.filter((t) => !pl.trackIds.includes(t));
+  const ids = [];
+  for (const x of items) ids.push((await saveTrack(x)).id);
+  const fresh = [...new Set(ids)].filter((t) => !pl.trackIds.includes(t));
   if (fresh.length) await updatePlaylist(id, { trackIds: [...pl.trackIds, ...fresh] });
   return fresh.length;
 }
 
 export async function removeFromPlaylist(id, trackId) {
   const pl = getPlaylist(id);
-  if (pl) await updatePlaylist(id, { trackIds: pl.trackIds.filter((t) => t !== trackId) });
+  if (!pl) return;
+  await updatePlaylist(id, { trackIds: pl.trackIds.filter((t) => t !== trackId) });
+  await collect(trackId);
 }
 
 export async function movePlaylistTrack(id, from, to) {
@@ -193,8 +370,240 @@ export async function movePlaylistTrack(id, from, to) {
   await updatePlaylist(id, { trackIds: ids });
 }
 
+export const findPlaylistByOrigin = (listId) => library.playlists.find((p) => p.origin?.id === listId) || null;
+
+// ---------- recently played (this device) ----------
+function loadHistory() {
+  try {
+    const list = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+export const history = reactive({ items: loadHistory() });
+export function recordPlay(track) {
+  if (!track) return;
+  const entry = pick(track, ['id', 'youtubeId', 'kind', 'title', 'artist', 'album', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source']);
+  history.items = [entry, ...history.items.filter((h) => h.id !== entry.id)].slice(0, 40);
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.items));
+  } catch {}
+}
+/** Recently played songs that can still be played (catalog songs, or files still on this device). */
+export const recentlyPlayed = computed(() =>
+  history.items
+    .map((h) => getTrack(h.id) || (h.source === 'web' && h.youtubeId ? { ...trackFromItem({ id: h.youtubeId }), ...h } : null))
+    .filter(Boolean),
+);
+
+// ---------- sync with your account ----------
+/** Everything your other devices need to know, without song files or pictures. */
+export function snapshot() {
+  const tracks = {};
+  for (const t of library.tracks) tracks[t.id] = pick(t, SYNC_TRACK_FIELDS);
+  const playlists = {};
+  for (const p of library.playlists) playlists[p.id] = pick(p, SYNC_PLAYLIST_FIELDS);
+  return { tracks, playlists, tombstones: { ...toRaw(library.tombstones) } };
+}
+
+/** True when the two libraries are not the same (so one side needs an update). */
+export function libraryDiffers(a, b) {
+  for (const kind of ['tracks', 'playlists']) {
+    const x = a[kind] || {};
+    const y = b[kind] || {};
+    const xs = Object.keys(x);
+    if (xs.length !== Object.keys(y).length) return true;
+    for (const id of xs) if (!y[id] || y[id].updatedAt !== x[id].updatedAt) return true;
+  }
+  const ta = a.tombstones || {};
+  const tb = b.tombstones || {};
+  if (Object.keys(ta).length !== Object.keys(tb).length) return true;
+  return Object.keys(ta).some((id) => ta[id] !== tb[id]);
+}
+
+/** Merges the account's library into this device: for each song and playlist the newest change wins. */
+export async function mergeRemote(remote) {
+  const tomb = { ...toRaw(library.tombstones) };
+  for (const [id, ts] of Object.entries(remote.tombstones || {})) tomb[id] = Math.max(tomb[id] || 0, Number(ts) || 0);
+  const cutoff = Date.now() - 180 * 86400e3;
+  for (const id of Object.keys(tomb)) if (tomb[id] < cutoff) delete tomb[id];
+
+  // playlists first: a song a playlist still uses is never deleted
+  const keepPlaylists = [];
+  const putPlaylists = [];
+  const delPlaylists = [];
+  const localPl = new Map(library.playlists.map((p) => [p.id, p]));
+  const plIds = new Set([...localPl.keys(), ...Object.keys(remote.playlists || {})]);
+  for (const id of plIds) {
+    const l = localPl.get(id);
+    const r = remote.playlists?.[id];
+    const newest = Math.max(l?.updatedAt || 0, r?.updatedAt || 0);
+    if ((tomb[id] || 0) >= newest) {
+      if (l) delPlaylists.push(id);
+      continue;
+    }
+    if (l && (!r || l.updatedAt >= r.updatedAt)) keepPlaylists.push(l);
+    else {
+      const next = l ? Object.assign(l, pick(r, SYNC_PLAYLIST_FIELDS)) : { ...pick(r, SYNC_PLAYLIST_FIELDS) };
+      next.trackIds ||= [];
+      keepPlaylists.push(next);
+      putPlaylists.push(next);
+    }
+    delete tomb[id];
+  }
+  const used = new Set(keepPlaylists.flatMap((p) => p.trackIds));
+
+  const keepTracks = [];
+  const putTracks = [];
+  const delTracks = [];
+  const localTr = new Map(library.tracks.map((t) => [t.id, t]));
+  const trIds = new Set([...localTr.keys(), ...Object.keys(remote.tracks || {})]);
+  for (const id of trIds) {
+    const l = localTr.get(id);
+    const r = remote.tracks?.[id];
+    const newest = Math.max(l?.updatedAt || 0, r?.updatedAt || 0);
+    if ((tomb[id] || 0) >= newest && !used.has(id) && !l?.downloaded) {
+      if (l) delTracks.push(id);
+      continue;
+    }
+    let rec;
+    if (l && (!r || l.updatedAt >= r.updatedAt)) rec = l;
+    else if (l) {
+      rec = Object.assign(l, pick(r, SYNC_TRACK_FIELDS));
+      putTracks.push(rec);
+    } else {
+      rec = { ...pick(r, SYNC_TRACK_FIELDS), downloaded: false, cover: null, size: null, playCount: 0, lastPlayedAt: null };
+      putTracks.push(rec);
+    }
+    if ((tomb[id] || 0) >= newest) {
+      // Deleted elsewhere but still needed here: bring it back everywhere.
+      rec.updatedAt = Date.now();
+      if (!putTracks.includes(rec)) putTracks.push(rec);
+    }
+    delete tomb[id];
+    keepTracks.push(rec);
+  }
+
+  library.playlists = keepPlaylists.sort((a, b) => b.createdAt - a.createdAt);
+  library.tracks = keepTracks.sort((a, b) => b.addedAt - a.addedAt);
+  library.tombstones = tomb;
+  for (const id of delTracks) {
+    forgetCover(id);
+    await db.del('tracks', id);
+    await db.del('audio', id);
+  }
+  for (const id of delPlaylists) await db.del('playlists', id);
+  if (putTracks.length) await db.putMany('tracks', putTracks.map(plain));
+  if (putPlaylists.length) await db.putMany('playlists', putPlaylists.map((p) => ({ ...toRaw(p), trackIds: [...toRaw(p.trackIds)] })));
+  await persistTombstones();
+}
+
+// ---------- start-up ----------
+function blobToDataUrl(blob) {
+  return new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => resolve(null);
+    r.readAsDataURL(blob);
+  });
+}
+
+/** One-time upgrade of libraries made by the first version of Mantify. */
+async function migrate() {
+  if ((await db.getMeta('schema')) >= SCHEMA) return;
+  const [tracks, playlists] = await Promise.all([db.getAll('tracks'), db.getAll('playlists')]);
+  const idMap = {};
+  const done = new Set();
+  for (const t of tracks.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))) {
+    if (t.downloaded !== undefined) {
+      done.add(t.id);
+      continue;
+    }
+    const newId = t.youtubeId ? webId(t.youtubeId) : t.id;
+    idMap[t.id] = newId;
+    const audio = newId !== t.id ? await db.get('audio', t.id) : null;
+    if (newId !== t.id) {
+      await db.del('tracks', t.id);
+      await db.del('audio', t.id);
+    }
+    if (done.has(newId)) continue; // the same song downloaded twice
+    const rec = {
+      ...t,
+      id: newId,
+      kind: t.youtubeId ? 'song' : 'file',
+      source: t.youtubeId ? 'web' : 'device',
+      artUrl: t.youtubeId ? `https://i.ytimg.com/vi/${t.youtubeId}/mqdefault.jpg` : null,
+      thumb: null,
+      explicit: false,
+      inDownloads: true,
+      downloaded: true,
+      downloadedAt: t.addedAt || Date.now(),
+      updatedAt: t.addedAt || Date.now(),
+    };
+    if (audio) await db.put('audio', { id: newId, blob: audio.blob });
+    await db.put('tracks', rec);
+    done.add(newId);
+  }
+  for (const p of playlists) {
+    const cover = p.cover instanceof Blob ? await blobToDataUrl(p.cover) : p.cover || null;
+    await db.put('playlists', {
+      ...p,
+      trackIds: [...new Set((p.trackIds || []).map((id) => idMap[id] || id))],
+      cover,
+      owner: p.owner ?? null,
+      origin: p.origin ?? null,
+      pinned: Boolean(p.pinned),
+      updatedAt: p.updatedAt || p.createdAt || Date.now(),
+    });
+  }
+  // The saved play queue still uses the old ids.
+  try {
+    const s = JSON.parse(localStorage.getItem('mantify.player') || '{}');
+    const remap = (list) => (Array.isArray(list) ? list.map((id) => idMap[id] || id) : list);
+    s.queue = remap(s.queue);
+    s.original = remap(s.original);
+    localStorage.setItem('mantify.player', JSON.stringify(s));
+  } catch {}
+  localStorage.removeItem('mantify.downloads');
+  localStorage.removeItem('mantify.selection');
+  await db.setMeta('schema', SCHEMA);
+}
+
+export async function initLibrary() {
+  await migrate();
+  const [tracks, playlists, tombstones, audioKeys] = await Promise.all([
+    db.getAll('tracks'),
+    db.getAll('playlists'),
+    db.getMeta('tombstones'),
+    db.getAllKeys('audio'),
+  ]);
+  // Keep the "on this device" flag honest (files can be cleared by the browser).
+  const files = new Set(audioKeys);
+  const fix = [];
+  for (const t of tracks) {
+    const has = files.has(t.id);
+    if (Boolean(t.downloaded) !== has) {
+      t.downloaded = has;
+      fix.push(t);
+    }
+  }
+  if (fix.length) await db.putMany('tracks', fix);
+  library.tracks = tracks.sort((a, b) => b.addedAt - a.addedAt);
+  library.playlists = playlists.sort((a, b) => b.createdAt - a.createdAt);
+  library.tombstones = tombstones || {};
+  library.ready = true;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+}
+
+/** Empties the library on this device (used when logging out). */
 export async function clearLibrary() {
   await Promise.all(['tracks', 'audio', 'playlists'].map((s) => db.clear(s)));
+  await db.setMeta('tombstones', {});
+  for (const id of [...coverUrls.keys()]) forgetCover(id);
   library.tracks = [];
   library.playlists = [];
+  library.tombstones = {};
+  history.items = [];
+  localStorage.removeItem(HISTORY_KEY);
 }

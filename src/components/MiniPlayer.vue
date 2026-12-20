@@ -1,29 +1,61 @@
 <script setup>
+// Phones: the small player above the bottom bar. Tap to open the full player, swipe to change song.
 import { computed } from 'vue';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
-import { player, currentTrack, toggle } from '../store/player.js';
+import PlayButton from './PlayButton.vue';
+import { player, currentTrack, toggle, next, prev } from '../store/player.js';
+import { downloadStatus } from '../store/downloads.js';
 import { ui } from '../store/ui.js';
 import { likeTrack } from '../store/actions.js';
 
-const pct = computed(() => (player.duration ? (player.currentTime / player.duration) * 100 : 0));
-const bg = computed(() => currentTrack.value?.color || '#2a2a2a');
+const t = computed(() => currentTrack.value);
+const pct = computed(() => {
+  const d = player.duration || t.value?.duration || 0;
+  return d ? Math.min(100, (player.currentTime / d) * 100) : 0;
+});
+const bg = computed(() => t.value?.color || '#3a3a3a');
+const dl = computed(() => (t.value ? downloadStatus(t.value.id) : null));
+
+let startX = 0;
+let startY = 0;
+let swiped = false;
+function touchStart(e) {
+  startX = e.touches[0].clientX;
+  startY = e.touches[0].clientY;
+  swiped = false;
+}
+function touchEnd(e) {
+  const dx = e.changedTouches[0].clientX - startX;
+  const dy = e.changedTouches[0].clientY - startY;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    swiped = true;
+    dx < 0 ? next() : prev();
+  } else if (dy < -40 && Math.abs(dy) > Math.abs(dx)) {
+    swiped = true;
+    ui.nowPlaying = true;
+  }
+}
+function open() {
+  if (!swiped) ui.nowPlaying = true;
+}
 </script>
 
 <template>
-  <div v-if="currentTrack" class="mini" :style="{ '--c': bg }" @click="ui.nowPlaying = true">
-    <CoverArt :track="currentTrack" class="m-cover" />
-    <div class="m-meta">
-      <div class="m-title ellipsis">{{ currentTrack.title }}</div>
-      <div class="m-artist ellipsis">{{ currentTrack.artist }}</div>
+  <div v-if="t" class="mini" :style="{ '--bg': bg }" role="button" tabindex="0" aria-label="Open player" @click="open" @touchstart.passive="touchStart" @touchend="touchEnd">
+    <CoverArt :track="t" class="m-cover" />
+    <div class="m-text">
+      <div class="m-title ellipsis">{{ t.title }}</div>
+      <div class="m-artist ellipsis">
+        <Icon v-if="dl?.state === 'done'" name="download-done" :size="11" class="accent-text dl" />
+        {{ player.video ? 'Video · ' : '' }}{{ t.artist }}
+      </div>
     </div>
-    <button class="icon-btn" :class="{ liked: currentTrack.liked }" aria-label="Like" @click.stop="likeTrack(currentTrack)">
-      <Icon :name="currentTrack.liked ? 'heart-fill' : 'heart'" :size="22" />
+    <button class="icon-btn m-btn" :class="{ liked: t.liked }" :aria-label="t.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'" @click.stop="likeTrack(t)">
+      <Icon :name="t.liked ? 'check-circle-fill' : 'plus-circle'" :size="24" />
     </button>
-    <button class="icon-btn m-play" :aria-label="player.playing ? 'Pause' : 'Play'" @click.stop="toggle">
-      <Icon :name="player.playing ? 'pause' : 'play'" :size="24" />
-    </button>
-    <div class="m-progress"><div :style="{ width: `${pct}%` }"></div></div>
+    <PlayButton class="m-play" variant="white" :size="34" :playing="player.playing" :loading="player.loading || player.waiting" @click.stop="toggle" />
+    <div class="m-progress"><div class="m-fill" :style="{ width: `${pct}%` }"></div></div>
   </div>
 </template>
 
@@ -33,53 +65,62 @@ const bg = computed(() => currentTrack.value?.color || '#2a2a2a');
   left: 8px;
   right: 8px;
   bottom: calc(var(--nav-h) + var(--safe-b) + 4px);
+  z-index: 40;
   height: var(--mini-h);
-  z-index: 30;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 55%, #121212);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 6px 0 8px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--c) 70%, #000);
+  gap: 8px;
+  padding: 0 4px 0 8px;
   overflow: hidden;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  transition: background 0.4s;
+  outline: none;
 }
 .m-cover {
-  width: 44px;
-  border-radius: 4px;
+  width: 40px;
 }
-.m-meta {
+.m-text {
   flex: 1;
   min-width: 0;
 }
 .m-title {
-  font-weight: 700;
   font-size: 14px;
+  font-weight: 600;
 }
 .m-artist {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.75);
+  color: rgba(255, 255, 255, 0.7);
   margin-top: 1px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
-.icon-btn {
-  width: 42px;
-  height: 42px;
+.dl {
+  flex: none;
+}
+.m-btn {
+  width: 40px;
+  height: 40px;
   color: #fff;
 }
-.icon-btn.liked {
+.m-btn.liked {
   color: var(--accent);
+}
+.m-play {
+  margin: 0 6px 0 2px;
 }
 .m-progress {
   position: absolute;
   left: 8px;
   right: 8px;
-  bottom: 2px;
+  bottom: 0;
   height: 2px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.25);
   overflow: hidden;
 }
-.m-progress div {
+.m-fill {
   height: 100%;
   background: #fff;
 }

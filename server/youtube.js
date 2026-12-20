@@ -1,8 +1,9 @@
-// Fast YouTube + YouTube Music search through YouTube's own web API (no yt-dlp start-up cost).
+// Fast song / video / playlist search through the provider's own web API (no yt-dlp start-up cost).
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const WEB = { clientName: 'WEB', clientVersion: '2.20251201.01.00', hl: 'en' };
 const MUSIC = { clientName: 'WEB_REMIX', clientVersion: '1.20251201.01.00', hl: 'en' };
 const VIDEOS_ONLY = 'EgIQAQ==';
+const PLAYLISTS_ONLY = 'EgIQAw==';
 const SONGS_ONLY = 'EgWKAQIIAWoKEAkQBRAKEAMQBA==';
 
 async function innertube(host, client, endpoint, body, timeout = 10000) {
@@ -27,7 +28,7 @@ async function innertubeOnce(host, client, endpoint, body, timeout) {
     body: JSON.stringify({ context: { client }, ...body }),
     signal: AbortSignal.timeout(timeout),
   });
-  if (!res.ok) throw new Error(`YouTube answered with an error (${res.status}).`);
+  if (!res.ok) throw new Error(`The music service answered with an error (${res.status}).`);
   return res.json();
 }
 
@@ -59,6 +60,60 @@ export async function searchVideos(q) {
         views: parseViews(text(v.viewCountText)),
         thumbnail: `https://i.ytimg.com/vi/${v.videoId}/mqdefault.jpg`,
       });
+    }
+  }
+  return out;
+}
+
+/** Playlists (community and official), opened later with /api/playlist. */
+export async function searchPlaylists(q) {
+  const j = await innertube('www.youtube.com', WEB, 'search', { query: q, params: PLAYLISTS_ONLY });
+  const sections = j?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+  const out = [];
+  const seen = new Set();
+  const add = (p) => {
+    // Mixes (RD...) are endless radio lists, not real playlists.
+    if (!p.id || seen.has(p.id) || /^RD/.test(p.id) || !/^[\w-]{10,}$/.test(p.id)) return;
+    seen.add(p.id);
+    out.push(p);
+  };
+  for (const s of sections) {
+    for (const it of s.itemSectionRenderer?.contents || []) {
+      const l = it.lockupViewModel;
+      if (l) {
+        if (l.contentType && !/PLAYLIST|ALBUM/.test(l.contentType)) continue;
+        const meta = l.metadata?.lockupMetadataViewModel;
+        const thumbVm = l.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel;
+        const sources = thumbVm?.image?.sources || [];
+        let count = null;
+        for (const o of thumbVm?.overlays || []) {
+          for (const b of o.thumbnailOverlayBadgeViewModel?.thumbnailBadges || []) {
+            const n = parseViews(b.thumbnailBadgeViewModel?.text);
+            if (n) count = n;
+          }
+        }
+        add({
+          id: l.contentId,
+          kind: 'playlist',
+          title: meta?.title?.content || 'Playlist',
+          owner: meta?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content || '',
+          count,
+          thumbnail: sources.length ? sources[sources.length - 1].url : null,
+        });
+        continue;
+      }
+      const p = it.playlistRenderer;
+      if (p) {
+        const thumbs = p.thumbnails?.[0]?.thumbnails || p.thumbnail?.thumbnails || [];
+        add({
+          id: p.playlistId,
+          kind: 'playlist',
+          title: text(p.title) || 'Playlist',
+          owner: text(p.shortBylineText || p.longBylineText),
+          count: Number(p.videoCount) || null,
+          thumbnail: thumbs.length ? thumbs[thumbs.length - 1].url : null,
+        });
+      }
     }
   }
   return out;
@@ -125,7 +180,7 @@ export async function oembed(id) {
   const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`, {
     signal: AbortSignal.timeout(6000),
   });
-  if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'This video cannot be embedded or is private.' : 'Video not found.');
+  if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'This video is private or unavailable.' : 'Video not found.');
   const j = await res.json();
   return { title: j.title || '', channel: j.author_name || '' };
 }

@@ -1,24 +1,33 @@
-// UI state: toasts, dialogs, context menus and side panels.
-import { reactive } from 'vue';
+// UI state: toasts, dialogs, context menus, side panels.
+import { reactive, watch } from 'vue';
 
 const mq = window.matchMedia('(max-width: 899px)');
+const PANEL_KEY = 'mantify.panel';
 
 export const ui = reactive({
   isMobile: mq.matches,
   toasts: [],
   modal: null, // { kind, ...options, resolve }
-  menu: null, // { x, y, title, subtitle, cover, items }
-  panel: null, // 'queue' | 'sound' | null
-  nowPlaying: false,
-  topTitle: '', // shown in the top bar after scrolling past a page header
-  topColor: null, // top bar tint, set by pages with a coloured header
+  menu: null, // { x, y, title, subtitle, items }
+  panel: localStorage.getItem(PANEL_KEY) || 'nowplaying', // right side: nowplaying | queue | sound | null
+  nowPlaying: false, // full-screen player
+  topTitle: '', // shown in the top of the page after scrolling past its header
+  topColor: null, // tint of the page header
+  topPlay: null, // play button shown next to that title (function)
+  topPlaying: false,
+  searchText: '', // the search box in the top bar
 });
 mq.addEventListener('change', (e) => (ui.isMobile = e.matches));
+watch(
+  () => ui.panel,
+  (p) => localStorage.setItem(PANEL_KEY, p || ''),
+);
 
 let toastId = 0;
 export function toast(message, { action = null, timeout = 3500 } = {}) {
   const t = { id: ++toastId, message, action };
   ui.toasts.push(t);
+  if (ui.toasts.length > 3) ui.toasts.shift();
   setTimeout(() => dismissToast(t.id), timeout);
   return t.id;
 }
@@ -39,10 +48,11 @@ export function closeModal(value = null) {
   if (m) m.resolve(value);
 }
 
-/** fields: [{ key, label, value, placeholder, multiline }] -> resolves to { key: value } or null */
+/** fields: [{ key, label, value, placeholder, multiline, type }] -> resolves to { key: value } or null */
 export const promptForm = (options) => openModal('form', options);
 export const confirmDialog = (options) => openModal('confirm', options).then(Boolean);
-export const pickPlaylist = (trackIds) => openModal('playlist-picker', { trackIds });
+/** items: saved tracks or catalog search results */
+export const pickPlaylist = (items) => openModal('playlist-picker', { items });
 
 export function openMenu(event, items, header = {}) {
   let x = 0;

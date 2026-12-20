@@ -1,116 +1,146 @@
 <script setup>
-import { computed } from 'vue';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
-import { player, currentTrack, jumpTo, removeFromQueue, clearUpNext } from '../store/player.js';
-import { getTrack } from '../store/library.js';
-import { formatTime } from '../lib/format.js';
-
-const next = computed(() =>
-  player.queue
-    .map((id, i) => ({ i, track: getTrack(id) }))
-    .slice(player.index + 1)
-    .filter((x) => x.track),
-);
+import { player, currentTrack, upNext, jumpTo, removeFromQueue, clearUpNext } from '../store/player.js';
+import { openTrackMenu } from '../store/actions.js';
 </script>
 
 <template>
   <div class="queue">
     <template v-if="currentTrack">
       <h3 class="q-label">Now playing</h3>
-      <div class="q-row current">
+      <div class="q-row current" @contextmenu.prevent="openTrackMenu($event, currentTrack)">
         <CoverArt :track="currentTrack" class="q-cover" />
         <div class="q-meta">
           <div class="q-title ellipsis accent-text">{{ currentTrack.title }}</div>
           <div class="q-artist ellipsis">{{ currentTrack.artist }}</div>
         </div>
-        <EqBars :active="player.playing" />
+        <EqBars v-if="player.playing" />
       </div>
 
       <div class="q-head">
         <h3 class="q-label">
-          Next up<span v-if="player.context"> from {{ player.context.name }}</span>
+          Next<span v-if="player.context?.name"> from: {{ player.context.name }}</span>
           <span v-if="player.shuffle" class="shuf"> · shuffled</span>
         </h3>
-        <button v-if="next.length" class="btn btn-ghost clear" @click="clearUpNext">Clear</button>
+        <button v-if="upNext.length" class="clear" @click="clearUpNext">Clear queue</button>
       </div>
-      <div v-for="item in next" :key="`${item.i}-${item.track.id}`" class="q-row" @click="jumpTo(item.i)">
-        <CoverArt :track="item.track" class="q-cover" />
+      <div
+        v-for="item in upNext"
+        :key="`${item.i}-${item.track.id}`"
+        class="q-row"
+        role="button"
+        tabindex="0"
+        @click="jumpTo(item.i)"
+        @keydown.enter="jumpTo(item.i)"
+        @contextmenu.prevent="openTrackMenu($event, item.track)"
+      >
+        <div class="q-cover-wrap">
+          <CoverArt :track="item.track" class="q-cover" />
+          <span class="q-play"><Icon name="play" :size="16" /></span>
+        </div>
         <div class="q-meta">
           <div class="q-title ellipsis">{{ item.track.title }}</div>
-          <div class="q-artist ellipsis">{{ item.track.artist }}</div>
+          <div class="q-artist ellipsis">
+            <Icon v-if="item.track.downloaded" name="download-done" :size="12" class="accent-text dl" />{{ item.track.artist }}
+          </div>
         </div>
-        <span class="q-dur">{{ formatTime(item.track.duration) }}</span>
-        <button class="icon-btn rm" aria-label="Remove from queue" @click.stop="removeFromQueue(item.i)"><Icon name="close" :size="16" /></button>
+        <button class="icon-btn rm" aria-label="Remove from queue" title="Remove from queue" @click.stop="removeFromQueue(item.i)"><Icon name="close" :size="16" /></button>
       </div>
-      <p v-if="!next.length" class="muted none">Nothing else is queued. Use “Add to queue” from any song's menu.</p>
+      <p v-if="!upNext.length" class="muted none">Nothing else is queued. Use “Add to queue” in any song's menu.</p>
     </template>
-    <p v-else class="muted none">Play a song and your queue will show up here.</p>
+    <p v-else class="muted none">Play something and your queue will show up here.</p>
   </div>
 </template>
 
 <style scoped>
 .q-label {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   padding: 12px 8px 8px;
+  min-width: 0;
 }
 .q-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 16px;
 }
 .shuf {
   color: var(--accent);
   font-weight: 600;
 }
 .clear {
-  height: 30px;
-  padding: 0 10px;
   font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  padding: 4px 8px;
+}
+.clear:hover {
+  color: #fff;
+  transform: scale(1.04);
 }
 .q-row {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px;
-  border-radius: 8px;
+  border-radius: 6px;
   cursor: pointer;
+  outline: none;
 }
-.q-row:hover {
-  background: #1c1c1c;
+.q-row:hover,
+.q-row:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
 }
 .q-row.current {
   cursor: default;
 }
+.q-cover-wrap {
+  position: relative;
+  flex: none;
+}
 .q-cover {
-  width: 44px;
+  width: 48px;
+}
+.q-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 4px;
+  opacity: 0;
+}
+.q-row:hover .q-play {
+  opacity: 1;
 }
 .q-meta {
   flex: 1;
   min-width: 0;
 }
 .q-title {
-  font-weight: 600;
-  font-size: 14px;
+  font-size: 16px;
 }
 .q-artist {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
   margin-top: 2px;
+  display: flex;
+  align-items: center;
 }
-.q-dur {
-  font-size: 12px;
-  color: var(--muted);
+.dl {
+  margin-right: 5px;
+  flex: none;
 }
 .rm {
-  width: 30px;
-  height: 30px;
   opacity: 0;
 }
-.q-row:hover .rm {
+.q-row:hover .rm,
+.q-row:focus-within .rm {
   opacity: 1;
 }
 @media (pointer: coarse) {

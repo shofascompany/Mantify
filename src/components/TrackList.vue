@@ -1,10 +1,12 @@
 <script setup>
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
-import { player, currentTrack, playList, toggle } from '../store/player.js';
+import DownloadButton from './DownloadButton.vue';
+import { player, currentTrack, playTracks, toggle } from '../store/player.js';
 import { movePlaylistTrack } from '../store/library.js';
+import { downloadStatus } from '../store/downloads.js';
 import { ui } from '../store/ui.js';
 import { likeTrack, openTrackMenu } from '../store/actions.js';
 import { formatTime, relativeDate } from '../lib/format.js';
@@ -14,14 +16,33 @@ const props = defineProps({
   context: { type: Object, default: null },
   playlistId: { type: String, default: null },
   showAdded: { type: Boolean, default: true },
+  showAlbum: { type: Boolean, default: true },
+  showHeader: { type: Boolean, default: true },
+  downloadPill: { type: Boolean, default: false }, // big "Download" button on every row
+  startIndex: { type: Number, default: 0 },
 });
 
 const isCurrent = (t) => currentTrack.value && currentTrack.value.id === t.id;
+const selected = ref(null);
+const cols = computed(() => {
+  const last = props.downloadPill ? 'auto' : 'minmax(120px, 1fr)';
+  const parts = ['16px', 'minmax(0, 6fr)'];
+  if (props.showAlbum) parts.push('minmax(0, 4fr)');
+  if (props.showAdded) parts.push('minmax(0, 3fr)');
+  parts.push(last);
+  return parts.join(' ');
+});
 
-function rowClick(i, t) {
-  if (isCurrent(t)) toggle();
-  else playList(props.tracks.map((x) => x.id), i, props.context);
+function play(i) {
+  const t = props.tracks[i];
+  if (isCurrent(t)) return toggle();
+  playTracks(props.tracks, i, props.context);
 }
+function rowClick(i, t) {
+  if (ui.isMobile) return play(i);
+  selected.value = t.id;
+}
+const dl = (t) => downloadStatus(t.id);
 
 // Drag & drop reordering inside a playlist (desktop)
 const dragFrom = ref(null);
@@ -35,26 +56,29 @@ function onDrop(i) {
   if (dragFrom.value != null && props.playlistId) movePlaylistTrack(props.playlistId, dragFrom.value, i);
   dragFrom.value = dragOver.value = null;
 }
+const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, index: i, list: props.tracks, context: props.context });
 </script>
 
 <template>
-  <div class="tracklist" :class="{ 'no-added': !showAdded }">
-    <div class="tl-head desktop-only">
+  <div class="tracklist" :style="{ '--cols': cols }">
+    <div v-if="showHeader" class="tl-head desktop-only">
       <span class="c-num">#</span>
       <span>Title</span>
+      <span v-if="showAlbum">Album</span>
       <span v-if="showAdded">Date added</span>
-      <span></span>
-      <span class="c-dur"><Icon name="clock" :size="16" /></span>
-      <span></span>
+      <span class="c-last"><Icon name="clock" :size="16" /></span>
     </div>
     <div
       v-for="(t, i) in tracks"
       :key="t.id"
       class="tl-row"
-      :class="{ current: isCurrent(t), over: dragOver === i && dragFrom !== i }"
+      :class="{ current: isCurrent(t), selected: selected === t.id, over: dragOver === i && dragFrom !== i }"
       :draggable="!!playlistId && !ui.isMobile"
+      tabindex="0"
       @click="rowClick(i, t)"
-      @contextmenu.prevent="openTrackMenu($event, t, { playlistId, index: i })"
+      @dblclick="play(i)"
+      @keydown.enter="play(i)"
+      @contextmenu.prevent="menu($event, t, i)"
       @dragstart="onDragStart($event, i)"
       @dragenter.prevent="dragOver = i"
       @dragover.prevent
@@ -63,66 +87,101 @@ function onDrop(i) {
     >
       <span class="c-num desktop-only">
         <EqBars v-if="isCurrent(t) && player.playing" class="bars" />
-        <span v-else class="n" :class="{ 'accent-text': isCurrent(t) }">{{ i + 1 }}</span>
-        <Icon :name="isCurrent(t) && player.playing ? 'pause' : 'play'" :size="14" class="hover-play" />
+        <span v-else class="n" :class="{ 'accent-text': isCurrent(t) }">{{ startIndex + i + 1 }}</span>
+        <button class="hover-play" :aria-label="isCurrent(t) && player.playing ? 'Pause' : `Play ${t.title}`" @click.stop="play(i)">
+          <Icon :name="isCurrent(t) && player.playing ? 'pause' : 'play'" :size="14" />
+        </button>
       </span>
       <div class="c-main">
         <CoverArt :track="t" class="tl-cover" />
         <div class="tl-text">
-          <div class="tl-title ellipsis" :class="{ 'accent-text': isCurrent(t) }">
+          <div class="tl-title ellipsis" :class="{ 'accent-text': isCurrent(t) }" :title="t.title">
             <EqBars v-if="isCurrent(t) && player.playing" class="mobile-only m-bars" />{{ t.title }}
           </div>
           <div class="tl-artist ellipsis">
-            <Icon v-if="t.source === 'youtube'" name="download-circle" :size="13" class="src" />{{ t.artist }}
+            <Icon v-if="dl(t).state === 'done'" name="download-done" :size="13" class="st done" />
+            <span v-else-if="dl(t).state === 'working' || dl(t).state === 'queued'" class="st mini-spin"></span>
+            <Icon v-if="t.kind === 'video'" name="video" :size="13" class="st vid" />
+            <span v-if="t.explicit" class="explicit">E</span>{{ t.artist }}
           </div>
         </div>
       </div>
-      <span v-if="showAdded" class="c-added desktop-only">{{ relativeDate(t.addedAt) }}</span>
-      <button class="icon-btn c-like" :class="{ liked: t.liked }" :aria-label="t.liked ? 'Unlike' : 'Like'" @click.stop="likeTrack(t)">
-        <Icon :name="t.liked ? 'heart-fill' : 'heart'" :size="16" />
-      </button>
-      <span class="c-dur desktop-only">{{ formatTime(t.duration) }}</span>
-      <button class="icon-btn c-more" aria-label="More options" @click.stop="openTrackMenu($event, t, { playlistId, index: i })">
-        <Icon name="more" :size="18" />
-      </button>
+      <span v-if="showAlbum" class="c-album ellipsis desktop-only">{{ t.album }}</span>
+      <span v-if="showAdded" class="c-added ellipsis desktop-only">{{ relativeDate(t.addedAt) }}</span>
+      <div class="c-last">
+        <button
+          class="icon-btn c-like desktop-only"
+          :class="{ liked: t.liked }"
+          :aria-label="t.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'"
+          :title="t.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'"
+          @click.stop="likeTrack(t)"
+        >
+          <Icon :name="t.liked ? 'check-circle-fill' : 'plus-circle'" :size="16" />
+        </button>
+        <DownloadButton v-if="downloadPill" :track="t" variant="pill" :size="16" />
+        <span class="c-dur desktop-only">{{ formatTime(t.duration) }}</span>
+        <button class="icon-btn c-more" :aria-label="`More options for ${t.title}`" @click.stop="menu($event, t, i)">
+          <Icon name="more" :size="16" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .tracklist {
-  --cols: 40px minmax(0, 1fr) minmax(110px, 0.35fr) 40px 56px 40px;
-}
-.tracklist.no-added {
-  --cols: 40px minmax(0, 1fr) 40px 56px 40px;
+  container-type: inline-size;
 }
 .tl-head,
 .tl-row {
   display: grid;
   grid-template-columns: var(--cols);
   align-items: center;
-  gap: 12px;
-  padding: 0 12px;
+  gap: 16px;
+  padding: 0 16px;
+}
+/* Narrow space (side panel open, small window): title and actions only. */
+@container (max-width: 720px) {
+  .tl-head,
+  .tl-row {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+  .c-album,
+  .c-added,
+  .tl-head > span:not(.c-num):not(.c-last):not(:nth-child(2)) {
+    display: none !important;
+  }
+}
+@container (max-width: 460px) {
+  .tl-head,
+  .tl-row {
+    gap: 10px;
+    padding: 0 8px;
+  }
+  .c-dur,
+  .c-like {
+    display: none !important;
+  }
 }
 .tl-head {
   height: 36px;
   border-bottom: 1px solid var(--line);
-  margin-bottom: 8px;
+  margin-bottom: 16px;
   color: var(--muted);
-  font-size: 13px;
-  position: sticky;
-  top: var(--topbar-h);
-  background: var(--panel);
-  z-index: 5;
+  font-size: 14px;
 }
 .tl-row {
   height: 56px;
-  border-radius: 6px;
-  cursor: pointer;
+  border-radius: 4px;
   user-select: none;
+  outline: none;
 }
-.tl-row:hover {
-  background: #1a1a1a;
+.tl-row:hover,
+.tl-row:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+}
+.tl-row.selected {
+  background: rgba(255, 255, 255, 0.2);
 }
 .tl-row.over {
   box-shadow: inset 0 2px 0 var(--accent);
@@ -132,18 +191,24 @@ function onDrop(i) {
   display: grid;
   place-items: center;
   color: var(--muted);
+  font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
 .hover-play {
   position: absolute;
-  opacity: 0;
+  inset: -8px;
+  display: grid;
+  place-items: center;
   color: #fff;
+  opacity: 0;
 }
 .tl-row:hover .c-num .n,
-.tl-row:hover .c-num .bars {
+.tl-row:hover .c-num .bars,
+.tl-row.selected .c-num .n {
   opacity: 0;
 }
-.tl-row:hover .hover-play {
+.tl-row:hover .hover-play,
+.tl-row.selected .hover-play {
   opacity: 1;
 }
 .c-main {
@@ -154,56 +219,87 @@ function onDrop(i) {
 }
 .tl-cover {
   width: 40px;
-  border-radius: 4px;
 }
 .tl-text {
   min-width: 0;
 }
 .tl-title {
-  font-weight: 500;
+  font-size: 16px;
+  color: #fff;
 }
 .m-bars {
   margin-right: 6px;
   vertical-align: -1px;
 }
 .tl-artist {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--muted);
   margin-top: 2px;
+  display: flex;
+  align-items: center;
 }
-.src {
-  display: inline-block;
-  vertical-align: -2px;
-  margin-right: 5px;
+.tl-row:hover .tl-artist,
+.tl-row.selected .tl-artist,
+.tl-row:hover .c-album,
+.tl-row:hover .c-added {
+  color: #fff;
+}
+.st {
+  margin-right: 6px;
+  flex: none;
+}
+.st.done {
   color: var(--accent);
 }
-.c-added,
-.c-dur {
-  font-size: 13px;
+.st.vid {
   color: var(--muted);
 }
+.mini-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(30, 215, 96, 0.3);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+.c-album,
+.c-added {
+  font-size: 14px;
+  color: var(--muted);
+}
+.c-last {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .c-dur {
+  font-size: 14px;
+  color: var(--muted);
+  min-width: 40px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .c-like,
 .c-more {
-  width: 32px;
-  height: 32px;
   opacity: 0;
 }
 .c-like.liked {
   opacity: 1;
 }
 .tl-row:hover .c-like,
-.tl-row:hover .c-more {
+.tl-row:hover .c-more,
+.tl-row.selected .c-like,
+.tl-row.selected .c-more,
+.tl-row:focus-within .c-like,
+.tl-row:focus-within .c-more {
   opacity: 1;
 }
 
 @media (max-width: 899px) {
   .tl-row {
-    grid-template-columns: minmax(0, 1fr) 36px 36px;
-    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
     padding: 0;
     height: 64px;
   }
@@ -211,19 +307,21 @@ function onDrop(i) {
     background: none;
   }
   .tl-row:active {
-    background: #151515;
+    background: rgba(255, 255, 255, 0.07);
   }
   .tl-cover {
     width: 48px;
   }
-  .c-like,
+  .tl-title {
+    font-size: 15px;
+  }
+  .tl-artist {
+    font-size: 13px;
+  }
   .c-more {
     opacity: 1;
-    width: 36px;
-    height: 36px;
-  }
-  .c-like:not(.liked) {
-    opacity: 0.6;
+    width: 40px;
+    height: 40px;
   }
 }
 </style>

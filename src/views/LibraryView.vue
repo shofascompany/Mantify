@@ -1,218 +1,276 @@
 <script setup>
-import { ref, computed } from 'vue';
+// Your Library (the main library screen on phones; a full page on desktop).
+import { ref, computed, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
-import TrackList from '../components/TrackList.vue';
+import CoverArt from '../components/CoverArt.vue';
 import MediaCard from '../components/MediaCard.vue';
-import PlayButton from '../components/PlayButton.vue';
-import { library, likedTracks } from '../store/library.js';
-import { player, playList, shufflePlay, toggle } from '../store/player.js';
-import { newPlaylist, importFromDevice } from '../store/actions.js';
-import { plural, formatBytes, formatTotal } from '../lib/format.js';
+import { library, likedTracks, downloadedTracks, tracksFor } from '../store/library.js';
+import { player, playList, toggle } from '../store/player.js';
+import { settings } from '../store/settings.js';
+import { openMenu } from '../store/ui.js';
+import { isLoggedIn, account } from '../store/account.js';
+import { newPlaylist, importFromDevice, openPlaylistMenu } from '../store/actions.js';
+import { plural } from '../lib/format.js';
 
 const router = useRouter();
-const tab = ref('songs');
 const query = ref('');
-const sort = ref('added');
+const searching = ref(false);
+const searchInput = ref(null);
+const grid = ref(localStorage.getItem('mantify.libraryGrid') === '1');
+const SORTS = { recents: 'Recents', added: 'Recently added', alpha: 'Alphabetical' };
 
-const tabs = [
-  { key: 'songs', label: 'Songs' },
-  { key: 'playlists', label: 'Playlists' },
-  { key: 'youtube', label: 'From YouTube' },
-  { key: 'device', label: 'Imported' },
-];
+const fullyDownloaded = (pl) => pl.trackIds.length > 0 && tracksFor(pl.trackIds).every((t) => t.downloaded);
+const owner = (pl) => pl.owner || (isLoggedIn.value ? account.user.name : 'You');
 
-const songs = computed(() => {
-  let list = library.tracks;
-  if (tab.value === 'youtube') list = list.filter((t) => t.source === 'youtube');
-  if (tab.value === 'device') list = list.filter((t) => t.source !== 'youtube');
+const items = computed(() => {
+  const f = settings.libraryFilter;
+  const list = [];
+  if (f !== 'downloaded' || likedTracks.value.some((t) => t.downloaded))
+    list.push({ key: 'liked', to: '/liked', name: 'Liked Songs', sub: `Playlist · ${plural(likedTracks.value.length, 'song')}`, liked: true, pinned: true, ctx: { type: 'liked', name: 'Liked Songs' }, ids: likedTracks.value.map((t) => t.id) });
+  if (f !== 'playlists' || downloadedTracks.value.length)
+    list.push({ key: 'downloads', to: '/downloads', name: 'Downloads', sub: `Playlist · ${plural(downloadedTracks.value.length, 'song')}`, downloads: true, pinned: true, ctx: { type: 'downloads', name: 'Downloads' }, ids: downloadedTracks.value.map((t) => t.id) });
+  const pls = library.playlists
+    .filter((pl) => f !== 'downloaded' || fullyDownloaded(pl))
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      if (settings.librarySort === 'alpha') return a.name.localeCompare(b.name);
+      return settings.librarySort === 'added' ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt;
+    });
+  for (const pl of pls)
+    list.push({ key: pl.id, to: `/playlist/${pl.id}`, name: pl.name, sub: `Playlist · ${owner(pl)}`, playlist: pl, pinned: pl.pinned, ctx: { type: 'playlist', id: pl.id, name: pl.name }, ids: pl.trackIds });
   const q = query.value.trim().toLowerCase();
-  if (q) list = list.filter((t) => `${t.title} ${t.artist} ${t.album || ''}`.toLowerCase().includes(q));
-  const sorters = {
-    added: (a, b) => b.addedAt - a.addedAt,
-    title: (a, b) => a.title.localeCompare(b.title),
-    artist: (a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title),
-    plays: (a, b) => (b.playCount || 0) - (a.playCount || 0),
-  };
-  return [...list].sort(sorters[sort.value]);
+  return q ? list.filter((x) => x.name.toLowerCase().includes(q)) : list;
 });
 
-const playlists = computed(() => {
-  const q = query.value.trim().toLowerCase();
-  return q ? library.playlists.filter((p) => p.name.toLowerCase().includes(q)) : library.playlists;
-});
-
-const totalSize = computed(() => library.tracks.reduce((s, t) => s + (t.size || 0), 0));
-const totalTime = computed(() => library.tracks.reduce((s, t) => s + (t.duration || 0), 0));
-const ctx = { type: 'library', name: 'Your Library' };
-const playingHere = computed(() => player.playing && player.context?.type === 'library');
-
-function playAll() {
-  if (playingHere.value) return toggle();
-  playList(songs.value.map((t) => t.id), 0, ctx);
+const isPlaying = (x) => player.playing && player.context?.type === x.ctx.type && (x.ctx.id == null || player.context.id === x.ctx.id);
+function playItem(x) {
+  if (isPlaying(x)) return toggle();
+  if (x.ids.length) playList(x.ids, 0, x.ctx);
+  else router.push(x.to);
 }
-const playPl = (pl) => pl.trackIds.length && playList(pl.trackIds, 0, { type: 'playlist', id: pl.id, name: pl.name });
-const plPlaying = (pl) => player.playing && player.context?.type === 'playlist' && player.context.id === pl.id;
+function sortMenu(e) {
+  openMenu(
+    e,
+    Object.entries(SORTS).map(([k, label]) => ({ label, checked: settings.librarySort === k, run: () => (settings.librarySort = k) })),
+    { title: 'Sort by' },
+  );
+}
+function toggleGrid() {
+  grid.value = !grid.value;
+  localStorage.setItem('mantify.libraryGrid', grid.value ? '1' : '0');
+}
+function openSearch() {
+  searching.value = true;
+  nextTick(() => searchInput.value?.focus());
+}
+function createMenu(e) {
+  openMenu(e, [
+    { label: 'Playlist', hint: 'Create a playlist with songs', icon: 'music', run: () => newPlaylist() },
+    { label: 'Import from this device', hint: 'Add music files you already have', icon: 'upload', run: importFromDevice },
+  ]);
+}
 </script>
 
 <template>
   <div class="page library">
-    <header class="page-header" style="--tint: #1d3b4f">
+    <header class="lib-head desktop-only">
       <h1 class="page-title">Your Library</h1>
-      <p class="muted stats">
-        {{ plural(library.tracks.length, 'song') }} · {{ plural(library.playlists.length, 'playlist') }}
-        <template v-if="totalTime"> · {{ formatTotal(totalTime) }}</template>
-        <template v-if="totalSize"> · {{ formatBytes(totalSize) }} on this device</template>
-      </p>
-      <div class="head-actions">
-        <button class="btn btn-outline" @click="importFromDevice"><Icon name="upload" :size="16" /> Import from device</button>
-        <button class="btn btn-outline" @click="newPlaylist()"><Icon name="plus" :size="16" /> New playlist</button>
-      </div>
+      <button class="btn btn-white btn-sm" @click="createMenu"><Icon name="plus" :size="14" /> Create</button>
     </header>
 
-    <div class="toolbar">
+    <div class="bar">
       <div class="chips">
-        <button v-for="t in tabs" :key="t.key" class="chip" :class="{ on: tab === t.key }" @click="tab = t.key">{{ t.label }}</button>
+        <button v-if="settings.libraryFilter !== 'all'" class="chip x" aria-label="Clear filter" @click="settings.libraryFilter = 'all'"><Icon name="close" :size="14" /></button>
+        <button class="chip" :class="{ on: settings.libraryFilter === 'playlists' }" @click="settings.libraryFilter = settings.libraryFilter === 'playlists' ? 'all' : 'playlists'">Playlists</button>
+        <button class="chip" :class="{ on: settings.libraryFilter === 'downloaded' }" @click="settings.libraryFilter = settings.libraryFilter === 'downloaded' ? 'all' : 'downloaded'">Downloaded</button>
       </div>
-      <div class="tools">
-        <div class="search-field find">
-          <Icon name="search" :size="16" />
-          <input v-model="query" class="input" :placeholder="tab === 'playlists' ? 'Find a playlist' : 'Find in your songs'" />
-        </div>
-        <select v-if="tab !== 'playlists'" v-model="sort" class="input sort" aria-label="Sort by">
-          <option value="added">Recently added</option>
-          <option value="title">Title</option>
-          <option value="artist">Artist</option>
-          <option value="plays">Most played</option>
-        </select>
-      </div>
+      <button class="icon-btn mobile-only" aria-label="Create" @click="createMenu"><Icon name="plus" :size="24" /></button>
     </div>
 
-    <template v-if="tab === 'playlists'">
-      <div class="card-grid">
-        <MediaCard title="Liked Songs" :subtitle="plural(likedTracks.length, 'song')" liked @open="router.push('/liked')" @play="likedTracks.length && playList(likedTracks.map((t) => t.id), 0, { type: 'liked', name: 'Liked Songs' })" />
-        <MediaCard
-          v-for="pl in playlists"
-          :key="pl.id"
-          :title="pl.name"
-          :subtitle="`Playlist · ${plural(pl.trackIds.length, 'song')}`"
-          :playlist="pl"
-          :playing="plPlaying(pl)"
-          @open="router.push(`/playlist/${pl.id}`)"
-          @play="plPlaying(pl) ? toggle() : playPl(pl)"
-        />
-        <button class="new-card" @click="newPlaylist()">
-          <span class="plus"><Icon name="plus" :size="32" /></span>
-          <span>Create playlist</span>
-        </button>
+    <div class="tools">
+      <div class="find" :class="{ open: searching }">
+        <button class="icon-btn" aria-label="Search in Your Library" @click="openSearch"><Icon name="search" :size="18" /></button>
+        <input v-if="searching" ref="searchInput" v-model="query" placeholder="Search in Your Library" @blur="!query && (searching = false)" />
       </div>
-    </template>
+      <button class="sort" @click="sortMenu"><Icon name="sort" :size="14" /> {{ SORTS[settings.librarySort] }}</button>
+      <button class="icon-btn" :title="grid ? 'List view' : 'Grid view'" :aria-label="grid ? 'List view' : 'Grid view'" @click="toggleGrid"><Icon :name="grid ? 'list' : 'grid'" :size="18" /></button>
+    </div>
 
-    <template v-else>
-      <div v-if="songs.length" class="actions">
-        <PlayButton :playing="playingHere" :size="52" @click="playAll" />
-        <button class="icon-btn big" :class="{ active: player.shuffle }" title="Shuffle play" @click="shufflePlay(songs.map((t) => t.id), ctx)">
-          <Icon name="shuffle" :size="26" />
-        </button>
-        <span class="muted count">{{ plural(songs.length, 'song') }}</span>
-      </div>
-      <TrackList v-if="songs.length" :tracks="songs" :context="ctx" />
-      <div v-else-if="query" class="empty">
-        <h3>No songs match “{{ query }}”</h3>
-      </div>
-      <div v-else class="empty">
-        <h3>{{ tab === 'device' ? 'No imported songs yet' : 'Songs you download will appear here' }}</h3>
-        <p>{{ tab === 'device' ? 'Bring in MP3s that are already on this device.' : 'Find a song on YouTube and download it as an MP3.' }}</p>
-        <button v-if="tab === 'device'" class="btn btn-white" @click="importFromDevice">Import from device</button>
-        <router-link v-else to="/youtube" class="btn btn-white">Search YouTube</router-link>
-      </div>
-    </template>
+    <div v-if="grid" class="card-grid">
+      <MediaCard
+        v-for="x in items"
+        :key="x.key"
+        :title="x.name"
+        :subtitle="x.sub"
+        :playlist="x.playlist"
+        :liked="x.liked"
+        :downloads="x.downloads"
+        :playing="isPlaying(x)"
+        @open="router.push(x.to)"
+        @play="playItem(x)"
+        @menu="x.playlist && openPlaylistMenu($event, x.playlist)"
+      />
+    </div>
+    <div v-else class="rows">
+      <router-link v-for="x in items" :key="x.key" :to="x.to" class="row" @contextmenu.prevent="x.playlist && openPlaylistMenu($event, x.playlist)">
+        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" />
+        <div class="row-text">
+          <div class="row-name ellipsis" :class="{ playing: isPlaying(x) }">{{ x.name }}</div>
+          <div class="row-sub ellipsis">
+            <Icon v-if="x.pinned" name="pin" :size="12" class="accent-text" />
+            <Icon v-if="x.playlist && fullyDownloaded(x.playlist)" name="download-done" :size="12" class="accent-text" />
+            {{ x.sub }}
+          </div>
+        </div>
+        <button v-if="x.playlist" class="icon-btn" :aria-label="`More options for ${x.name}`" @click.prevent.stop="openPlaylistMenu($event, x.playlist)"><Icon name="more" :size="18" /></button>
+      </router-link>
+    </div>
+
+    <p v-if="query && !items.length" class="muted none">Nothing in Your Library matches “{{ query }}”.</p>
+
+    <div class="adds">
+      <button class="add-row" @click="newPlaylist()">
+        <span class="add-ic"><Icon name="plus" :size="24" /></span>
+        <span>Create playlist</span>
+      </button>
+      <button class="add-row" @click="importFromDevice">
+        <span class="add-ic"><Icon name="upload" :size="22" /></span>
+        <span>Import songs from this device</span>
+      </button>
+      <router-link :to="{ name: 'search' }" class="add-row">
+        <span class="add-ic"><Icon name="search" :size="22" /></span>
+        <span>Find songs and playlists</span>
+      </router-link>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.stats {
-  margin-top: 8px;
-  font-size: 14px;
+.library {
+  padding-top: 24px;
 }
-.head-actions {
+.lib-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 18px;
-}
-.head-actions .btn {
-  height: 36px;
-}
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 8px 0 18px;
+  margin: 40px 0 16px;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.chip.x {
+  padding: 0 8px;
 }
 .tools {
   display: flex;
+  align-items: center;
   gap: 8px;
+  margin: 12px 0 8px;
 }
 .find {
-  width: 240px;
-}
-.find .input,
-.sort {
-  height: 38px;
-}
-.sort {
-  width: auto;
-  padding: 0 12px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.actions {
   display: flex;
   align-items: center;
-  gap: 18px;
-  margin-bottom: 16px;
+  border-radius: 4px;
+  flex: 1;
+  min-width: 0;
 }
-.icon-btn.big {
-  width: 44px;
-  height: 44px;
+.find.open {
+  background: #2a2a2a;
 }
-.count {
+.find input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  outline: none;
+  background: none;
   font-size: 14px;
 }
-.new-card {
-  display: flex;
-  flex-direction: column;
+.sort {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.rows {
+  margin: 0 -8px;
+}
+.row {
+  display: flex;
+  align-items: center;
   gap: 12px;
-  border: 1px dashed #333;
-  border-radius: 8px;
-  min-height: 200px;
-  font-weight: 700;
+  padding: 8px;
+  border-radius: 6px;
+}
+.row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.row-cover {
+  width: 64px;
+}
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+.row-name {
+  font-size: 16px;
+}
+.row-name.playing {
+  color: var(--accent);
+}
+.row-sub {
   color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
-.new-card:hover {
-  color: #fff;
-  border-color: #666;
+.none {
+  padding: 16px 0;
 }
-.plus {
+.adds {
+  margin: 16px -8px 0;
+}
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 6px;
+  font-size: 16px;
+  text-align: left;
+}
+.add-row:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.add-ic {
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: #1c1c1c;
+  background: #282828;
   display: grid;
   place-items: center;
+  flex: none;
 }
 @media (max-width: 899px) {
-  .tools {
-    width: 100%;
+  .library {
+    padding-top: 0;
   }
-  .find {
-    flex: 1;
-    width: auto;
+  .row-cover {
+    width: 56px;
+  }
+  .add-ic {
+    width: 56px;
+    height: 56px;
   }
 }
 </style>

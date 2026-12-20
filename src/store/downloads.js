@@ -1,29 +1,30 @@
-// Download queue: YouTube -> MP3 on the server -> this device (library + Downloads folder).
-// Songs are processed one by one, in order. While one song is being saved, the next one
-// is already converting on the server. The queue waits while offline and survives reloads.
+// Downloads: one tap on Download and the song is converted to a 320 kbps MP3 on the server, then
+// saved on this device (Mantify + the phone's Downloads folder) and, when logged in, in your
+// account. Songs already in your account are copied from there instead (no converting).
+// Songs are done one by one, in order; the queue waits while offline and survives reloads.
 import { reactive, computed, watch } from 'vue';
-import { addTrack } from './library.js';
-import { playList } from './player.js';
+import { getTrack, saveTrack, storeDownload } from './library.js';
+import { inCloud, cloudAudioUrl, markInCloud } from './account.js';
 import { settings } from './settings.js';
 import { toast } from './ui.js';
-import { canReachServer, apiUrl, checkServer } from './net.js';
+import { canReachServer, apiUrl, checkServer, auth } from './net.js';
 import { id3Size, parseID3 } from '../lib/id3.js';
-import { processCover, saveToDevice, audioDuration } from '../lib/media.js';
+import { processCover, saveToDevice, audioDuration, safeFilename } from '../lib/media.js';
 import { uid, plural } from '../lib/format.js';
 
-const KEY = 'mantify.downloads';
+const KEY = 'mantify.downloads2';
 const FINISHED = ['done', 'error', 'cancelled'];
 const MAX_NETWORK_RETRIES = 4;
 
 export const PHASE_LABEL = {
-  queued: 'Waiting',
-  preparing: 'Finding the best audio…',
-  downloading: 'Downloading & converting',
-  tagging: 'Adding cover art & song info',
-  transferring: 'Sending to this device',
-  saving: 'Saving to your library',
-  done: 'Ready',
-  error: 'Failed',
+  queued: 'Waiting to download',
+  preparing: 'Getting ready',
+  downloading: 'Downloading',
+  tagging: 'Adding cover art',
+  transferring: 'Saving to this device',
+  saving: 'Saving',
+  done: 'Downloaded',
+  error: 'Download failed',
   cancelled: 'Cancelled',
 };
 const PHASE_RANGE = {
@@ -40,7 +41,7 @@ function restore() {
   try {
     const list = JSON.parse(localStorage.getItem(KEY) || '[]');
     // Anything that was in progress when the app closed goes back in line.
-    return list.map((j) => (FINISHED.includes(j.phase) ? j : { ...j, phase: 'queued', pct: 0, speed: null, eta: null }));
+    return list.filter((j) => !FINISHED.includes(j.phase)).map((j) => ({ ...j, phase: 'queued', pct: 0 }));
   } catch {
     return [];
   }
@@ -48,16 +49,26 @@ function restore() {
 
 export const downloads = reactive({ jobs: restore() });
 export const activeDownloads = computed(() => downloads.jobs.filter((j) => !FINISHED.includes(j.phase)).length);
-export const queueSummary = computed(() => {
-  const jobs = downloads.jobs.filter((j) => j.phase !== 'cancelled');
-  const done = jobs.filter((j) => j.phase === 'done').length;
-  const failed = jobs.filter((j) => j.phase === 'error').length;
-  const pending = jobs.filter((j) => !FINISHED.includes(j.phase));
-  const total = jobs.length;
-  const pct = total ? jobs.reduce((s, j) => s + (j.phase === 'done' || j.phase === 'error' ? 1 : j.pct || 0), 0) / total : 0;
-  return { total, done, failed, pending: pending.length, pct };
+
+/** The latest job of each song. */
+const latestJob = computed(() => {
+  const m = new Map();
+  for (const j of downloads.jobs) if (j.phase !== 'cancelled') m.set(j.trackId, j);
+  return m;
 });
-export const queuePosition = (job) => downloads.jobs.filter((j) => j.phase === 'queued').indexOf(job) + 1;
+
+/**
+ * Download state of a song for buttons and icons:
+ * { state: 'none' | 'queued' | 'working' | 'done' | 'error', pct, label, error }
+ */
+export function downloadStatus(id) {
+  const t = getTrack(id);
+  const j = latestJob.value.get(id);
+  if (j && !FINISHED.includes(j.phase)) return { state: j.phase === 'queued' ? 'queued' : 'working', pct: j.pct || 0, label: PHASE_LABEL[j.phase] };
+  if (t?.downloaded) return { state: 'done', pct: 1, label: 'Downloaded' };
+  if (j?.phase === 'error') return { state: 'error', pct: 0, label: 'Download failed', error: j.error };
+  return { state: 'none', pct: 0, label: 'Download' };
+}
 
 let persistTimer = null;
 watch(
@@ -65,10 +76,9 @@ watch(
   () => {
     clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
-      const keep = downloads.jobs.filter((j) => !FINISHED.includes(j.phase)).concat(downloads.jobs.filter((j) => FINISHED.includes(j.phase)).slice(-60));
-      const order = new Map(downloads.jobs.map((j, i) => [j.id, i]));
-      keep.sort((a, b) => order.get(a.id) - order.get(b.id));
-      localStorage.setItem(KEY, JSON.stringify(keep));
+      localStorage.setItem(KEY, JSON.stringify(downloads.jobs.filter((j) => !FINISHED.includes(j.phase))));
+      // Forget finished jobs after a while so the list stays small.
+      if (downloads.jobs.length > 300) downloads.jobs = downloads.jobs.filter((j) => !FINISHED.includes(j.phase) || j.phase === 'error').slice(-300);
     }, 300);
   },
 );
@@ -79,37 +89,31 @@ function setPhase(job, phase, p = null) {
   job.pct = Math.max(job.pct || 0, p == null ? a : a + (b - a) * p);
 }
 
-/** Adds songs to the queue. items come from the selection (see selection.js). */
-export function queueDownloads(items, { bitrate = settings.bitrate, toDevice = settings.saveToDevice } = {}) {
+/**
+ * Downloads songs (saved tracks, playing tracks or search results). They go into Downloads right
+ * away and show their progress everywhere they appear. Returns how many were queued.
+ */
+export async function downloadTracks(list, { toDevice = settings.saveToDevice, quiet = false } = {}) {
   let added = 0;
-  for (const it of items) {
-    const dup = downloads.jobs.find((j) => j.videoId === it.id && j.bitrate === bitrate && !FINISHED.includes(j.phase));
-    if (dup) continue;
-    downloads.jobs.push({
-      id: uid(),
-      videoId: it.id,
-      kind: it.kind || 'video',
-      title: it.title || 'YouTube video',
-      artist: it.artist || '',
-      channel: it.channel || '',
-      album: it.album || '',
-      duration: it.duration ?? null,
-      thumbnail: it.thumbnail || `https://i.ytimg.com/vi/${it.id}/mqdefault.jpg`,
-      cover: it.cover || null,
-      bitrate,
-      toDevice,
-      phase: 'queued',
-      pct: 0,
-      speed: null,
-      eta: null,
-      error: '',
-      attempts: 0,
-      trackId: null,
-      savedToDevice: false,
-    });
+  let already = 0;
+  for (const x of list) {
+    const current = x.source ? getTrack(x.id) : getTrack(`yt:${x.id}`);
+    const t = await saveTrack(x, current?.inDownloads ? {} : { inDownloads: true, downloadedAt: Date.now() });
+    if (t.downloaded) {
+      already++;
+      continue;
+    }
+    if (!t.youtubeId && !inCloud(t.id)) continue; // an imported file that's no longer anywhere
+    if (downloads.jobs.some((j) => j.trackId === t.id && !FINISHED.includes(j.phase))) continue;
+    downloads.jobs.push({ id: uid(), trackId: t.id, title: t.title, toDevice, phase: 'queued', pct: 0, error: '', attempts: 0, retryAt: 0 });
     added++;
   }
   batchCount += added;
+  if (!quiet) {
+    if (added === 1 && list.length === 1) toast(canReachServer.value ? 'Downloading…' : "Will download when you're back online");
+    else if (added) toast(canReachServer.value ? `Downloading ${plural(added, 'song')}` : `${plural(added, 'song')} will download when you're back online`);
+    else if (already) toast(already === 1 ? 'Already downloaded' : 'Already downloaded');
+  }
   pump();
   return added;
 }
@@ -119,7 +123,6 @@ const controls = new Map(); // jobId -> { es, abort, reject }
 let converting = null; // the job currently converting on the server
 let batchCount = 0;
 let batchDone = 0;
-let lastTrackId = null;
 
 watch(canReachServer, (ok) => ok && pump());
 
@@ -142,30 +145,26 @@ function networkError(message) {
   return e;
 }
 
-function convertOnServer(job) {
+function convertOnServer(job, t) {
   return new Promise((resolve, reject) => {
     const params = new URLSearchParams({
-      url: job.videoId,
-      bitrate: job.bitrate,
-      kind: job.kind,
-      title: job.title,
-      artist: job.artist,
-      channel: job.channel,
-      album: job.album,
-      ...(job.cover ? { cover: job.cover } : {}),
-      ...(job.duration ? { duration: job.duration } : {}),
+      id: t.youtubeId,
+      kind: t.kind === 'song' ? 'song' : 'video',
+      title: t.title,
+      artist: t.artist,
+      channel: t.artist,
+      album: t.album || '',
+      key: t.id,
+      ...(t.artUrl ? { cover: t.artUrl } : {}),
+      ...(t.duration ? { duration: Math.round(t.duration) } : {}),
+      ...(auth.token ? { t: auth.token } : {}),
     });
     const es = new EventSource(apiUrl(`/api/convert?${params}`));
     controls.set(job.id, { ...controls.get(job.id), es, reject });
     es.addEventListener('progress', (e) => {
       const d = JSON.parse(e.data);
-      if (d.phase === 'downloading') {
-        setPhase(job, 'downloading', d.pct);
-        job.speed = d.speed ?? job.speed;
-        job.eta = d.eta ?? job.eta;
-      } else if (d.phase !== 'queued') {
-        setPhase(job, d.phase);
-      }
+      if (d.phase === 'downloading') setPhase(job, 'downloading', d.pct);
+      else if (d.phase !== 'queued') setPhase(job, d.phase);
     });
     es.addEventListener('done', (e) => {
       es.close();
@@ -182,19 +181,20 @@ function convertOnServer(job) {
   });
 }
 
-async function fetchFile(job, fileId, expectedSize) {
+async function fetchFile(job, url, expectedSize, fallbackType = 'audio/mpeg') {
   const abort = new AbortController();
   controls.set(job.id, { ...controls.get(job.id), abort });
   let res;
   try {
-    res = await fetch(apiUrl(`/api/file/${fileId}`), { signal: abort.signal });
+    res = await fetch(url, { signal: abort.signal });
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    throw networkError('Lost connection while receiving the MP3.');
+    throw networkError('Lost connection while saving the song.');
   }
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not get the MP3 from the server.');
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not get the song from the server.');
+  const type = (res.headers.get('Content-Type') || fallbackType).split(';')[0];
   const total = Number(res.headers.get('Content-Length')) || expectedSize || 0;
-  if (!res.body || !total) return new Blob([await res.blob()], { type: 'audio/mpeg' });
+  if (!res.body || !total) return new Blob([await res.blob()], { type });
   const reader = res.body.getReader();
   const chunks = [];
   let got = 0;
@@ -208,10 +208,10 @@ async function fetchFile(job, fileId, expectedSize) {
     }
   } catch (e) {
     if (e.name === 'AbortError') throw e;
-    throw networkError('Lost connection while receiving the MP3.');
+    throw networkError('Lost connection while saving the song.');
   }
   if (got < total) throw networkError('The download was cut off.');
-  return new Blob(chunks, { type: 'audio/mpeg' });
+  return new Blob(chunks, { type });
 }
 
 async function readTags(blob) {
@@ -223,56 +223,61 @@ async function readTags(blob) {
   }
 }
 
+const extFor = (type) => ({ 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/flac': 'flac', 'audio/webm': 'webm' })[type] || 'mp3';
+
 async function run(job) {
   try {
+    const t = getTrack(job.trackId);
+    if (!t) throw new Error('This song is no longer in your library.');
     setPhase(job, 'preparing');
-    const result = await convertOnServer(job);
-    // The server is free: start converting the next song while this one is saved.
-    if (converting === job) converting = null;
-    pump();
-
-    const { meta } = result;
-    setPhase(job, 'transferring', 0);
-    const blob = await fetchFile(job, result.fileId, result.size);
+    let blob;
+    let bitrate = t.bitrate || null;
+    if (inCloud(t.id)) {
+      // Already in your account: copy it from there.
+      if (converting === job) converting = null;
+      pump();
+      setPhase(job, 'transferring', 0);
+      blob = await fetchFile(job, cloudAudioUrl(t.id), 0);
+    } else {
+      const result = await convertOnServer(job, t);
+      if (result.cloud) markInCloud(t.id);
+      bitrate = result.meta?.bitrate || 320;
+      // The server is free: start converting the next song while this one is saved.
+      if (converting === job) converting = null;
+      pump();
+      setPhase(job, 'transferring', 0);
+      blob = await fetchFile(job, apiUrl(`/api/file/${result.fileId}`), result.size);
+    }
+    if (job.phase === 'cancelled') return;
     setPhase(job, 'saving');
 
     const tags = await readTags(blob);
     let art = tags.picture;
-    if (!art) art = await fetch(apiUrl(`/api/thumb/${meta.id}`)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
+    if (!art && t.youtubeId) art = await fetch(apiUrl(`/api/thumb/${t.youtubeId}`)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);
     const { cover, color } = await processCover(art);
-    const track = await addTrack({
+    const track = await storeDownload(t, {
       blob,
-      title: meta.title || tags.title || job.title,
-      artist: meta.artist || tags.artist || job.channel || 'Unknown artist',
-      album: meta.album || tags.album || '',
-      duration: meta.duration || job.duration || (await audioDuration(blob)),
       cover,
       color,
-      source: 'youtube',
-      youtubeId: meta.id,
-      bitrate: meta.bitrate,
+      bitrate,
+      duration: t.duration || (await audioDuration(blob)),
     });
     if (job.phase === 'cancelled') return;
-    job.title = track.title;
-    job.trackId = track.id;
-    if (job.toDevice) {
-      saveToDevice(blob, result.name);
-      job.savedToDevice = true;
-    }
+    if (job.toDevice) saveToDevice(blob, `${safeFilename(`${track.artist} - ${track.title}`)}.${extFor(blob.type)}`);
     setPhase(job, 'done');
     batchDone++;
-    lastTrackId = track.id;
   } catch (e) {
     if (job.phase === 'cancelled') return;
     if (e.network && (job.attempts || 0) < MAX_NETWORK_RETRIES) {
       // Connection hiccup: put it back in line and try again shortly (or when back online).
       job.attempts = (job.attempts || 0) + 1;
       job.retryAt = Date.now() + 3000 * job.attempts;
-      Object.assign(job, { phase: 'queued', pct: 0, speed: null, eta: null });
+      Object.assign(job, { phase: 'queued', pct: 0 });
       checkServer();
     } else {
       job.phase = 'error';
       job.error = e.name === 'QuotaExceededError' ? 'This device is out of storage space for Mantify.' : e.message;
+      if (batchCount <= 1) toast(`Couldn't download “${job.title}”: ${job.error}`, { timeout: 6000 });
     }
   } finally {
     controls.delete(job.id);
@@ -287,47 +292,34 @@ function announceIfFinished() {
   const n = batchDone;
   const failed = batchCount - batchDone;
   batchCount = batchDone = 0;
-  if (!n && !failed) return;
-  const id = lastTrackId;
-  toast(n === 1 && !failed ? 'Your song is ready' : `${plural(n, 'song')} downloaded${failed ? `, ${failed} failed` : ''}`, {
-    action: n && id ? { label: 'Play', run: () => playList([id], 0, { type: 'library', name: 'Your Library' }) } : null,
-    timeout: 6000,
-  });
+  if (!n) return;
+  toast(n === 1 && !failed ? 'Downloaded' : `${plural(n, 'song')} downloaded${failed ? `, ${failed} failed` : ''}`);
 }
 
 // ---------- user actions ----------
-export function cancelDownload(job) {
-  const c = controls.get(job.id);
-  job.phase = 'cancelled';
-  if (c?.es) c.es.close();
-  if (c?.abort) c.abort.abort();
-  if (c?.reject) c.reject(new Error('cancelled'));
-  if (converting === job) converting = null;
-  batchCount = Math.max(0, batchCount - 1);
+export function cancelDownload(trackId) {
+  for (const job of downloads.jobs) {
+    if (job.trackId !== trackId || FINISHED.includes(job.phase)) continue;
+    const c = controls.get(job.id);
+    job.phase = 'cancelled';
+    if (c?.es) c.es.close();
+    if (c?.abort) c.abort.abort();
+    if (c?.reject) c.reject(new Error('cancelled'));
+    if (converting === job) converting = null;
+    batchCount = Math.max(0, batchCount - 1);
+  }
   pump();
 }
 
 export function cancelAll() {
-  for (const j of downloads.jobs) if (!FINISHED.includes(j.phase)) cancelDownload(j);
+  for (const j of downloads.jobs) if (!FINISHED.includes(j.phase)) cancelDownload(j.trackId);
+  downloads.jobs = [];
+  batchCount = batchDone = 0;
 }
 
-export function retryDownload(job) {
-  Object.assign(job, { phase: 'queued', pct: 0, error: '', speed: null, eta: null, attempts: 0, retryAt: 0 });
-  batchCount++;
-  pump();
-}
-
-export function retryFailed() {
-  for (const j of downloads.jobs) if (j.phase === 'error') retryDownload(j);
-}
-
-export function dismissDownload(job) {
-  const i = downloads.jobs.indexOf(job);
-  if (i >= 0) downloads.jobs.splice(i, 1);
-}
-
-export function clearFinished() {
-  downloads.jobs = downloads.jobs.filter((j) => !FINISHED.includes(j.phase));
+export function retryDownload(trackId) {
+  const t = getTrack(trackId);
+  if (t) downloadTracks([t]);
 }
 
 // ---------- keep the screen awake while downloading (phones pause hidden pages) ----------
@@ -352,6 +344,7 @@ document.addEventListener('visibilitychange', () => {
 
 /** Called once at start-up: resumes songs that were waiting when the app was closed. */
 export function initDownloads() {
-  batchCount = downloads.jobs.filter((j) => !FINISHED.includes(j.phase)).length;
+  downloads.jobs = downloads.jobs.filter((j) => getTrack(j.trackId));
+  batchCount = downloads.jobs.length;
   pump();
 }

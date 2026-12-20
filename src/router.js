@@ -1,23 +1,26 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import HomeView from './views/HomeView.vue';
-import YouTubeView from './views/YouTubeView.vue';
-import WatchView from './views/WatchView.vue';
-import ConvertView from './views/ConvertView.vue';
+import SearchView from './views/SearchView.vue';
 import LibraryView from './views/LibraryView.vue';
 import PlaylistView from './views/PlaylistView.vue';
+import RemotePlaylistView from './views/RemotePlaylistView.vue';
+import VideoView from './views/VideoView.vue';
 import SettingsView from './views/SettingsView.vue';
+import AccountView from './views/AccountView.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', name: 'home', component: HomeView, meta: { tab: true } },
-    { path: '/youtube', name: 'youtube', component: YouTubeView, meta: { tab: true, ytbar: true } },
-    { path: '/youtube/watch/:id', name: 'watch', component: WatchView, props: true, meta: { ytbar: true } },
-    { path: '/convert', name: 'convert', component: ConvertView, meta: { tab: true, title: 'Convert & Download' } },
-    { path: '/library', name: 'library', component: LibraryView, meta: { tab: true, title: 'Your Library' } },
-    { path: '/liked', name: 'liked', component: PlaylistView, props: { liked: true } },
+    { path: '/', name: 'home', component: HomeView },
+    { path: '/search', name: 'search', component: SearchView, meta: { keepAlive: true } },
+    { path: '/library', name: 'library', component: LibraryView, meta: { title: 'Your Library' } },
+    { path: '/liked', name: 'liked', component: PlaylistView, props: { special: 'liked' } },
+    { path: '/downloads', name: 'downloads', component: PlaylistView, props: { special: 'downloads' } },
     { path: '/playlist/:id', name: 'playlist', component: PlaylistView, props: true },
+    { path: '/list/:listId', name: 'list', component: RemotePlaylistView, props: true },
+    { path: '/video/:id', name: 'video', component: VideoView, props: true, meta: { keepAlive: true, fullBleed: true } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },
+    { path: '/account', name: 'account', component: AccountView, meta: { title: 'Account' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 });

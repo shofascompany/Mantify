@@ -1,21 +1,44 @@
 <script setup>
+// The panel on the right (desktop): Now playing, Queue, or Sound (equalizer, speed, sleep timer).
+// On phones the full-screen player opens Queue and Sound as a sheet (floating).
+import { computed } from 'vue';
 import Icon from './Icon.vue';
 import QueuePanel from './QueuePanel.vue';
 import SoundPanel from './SoundPanel.vue';
+import NowPlayingPanel from './NowPlayingPanel.vue';
 import { ui } from '../store/ui.js';
+import { player } from '../store/player.js';
+
+const props = defineProps({
+  view: { type: String, default: null }, // defaults to ui.panel
+  floating: { type: Boolean, default: false },
+});
+const emit = defineEmits(['close']);
+
+const which = computed(() => props.view || ui.panel);
+const title = computed(() => {
+  if (which.value === 'queue') return 'Queue';
+  if (which.value === 'sound') return 'Sound';
+  return player.context?.name || 'Now playing';
+});
+function close() {
+  if (props.floating) emit('close');
+  else ui.panel = null;
+}
 </script>
 
 <template>
-  <div class="panel-wrap" :class="{ floating: ui.isMobile || ui.nowPlaying }">
-    <div v-if="ui.isMobile || ui.nowPlaying" class="backdrop" @click="ui.panel = null"></div>
-    <aside class="panel">
+  <div class="panel-wrap" :class="{ floating }">
+    <div v-if="floating" class="backdrop" @click="close"></div>
+    <aside class="panel" :class="`is-${which}`">
       <header class="panel-head">
-        <h2>{{ ui.panel === 'queue' ? 'Queue' : 'Sound' }}</h2>
-        <button class="icon-btn" aria-label="Close" @click="ui.panel = null"><Icon name="close" :size="20" /></button>
+        <h2 class="ellipsis">{{ title }}</h2>
+        <button class="icon-btn" aria-label="Close" title="Close" @click="close"><Icon name="close" :size="18" /></button>
       </header>
       <div class="panel-body">
-        <QueuePanel v-if="ui.panel === 'queue'" />
-        <SoundPanel v-else />
+        <QueuePanel v-if="which === 'queue'" />
+        <SoundPanel v-else-if="which === 'sound'" />
+        <NowPlayingPanel v-else />
       </div>
     </aside>
   </div>
@@ -23,7 +46,6 @@ import { ui } from '../store/ui.js';
 
 <style scoped>
 .panel-wrap {
-  grid-area: panel;
   min-height: 0;
   display: flex;
 }
@@ -40,23 +62,26 @@ import { ui } from '../store/ui.js';
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px 12px 8px 20px;
+  gap: 8px;
+  padding: 16px 12px 8px 16px;
+  min-height: 56px;
 }
 .panel-head h2 {
-  font-size: 18px;
-  font-weight: 800;
+  font-size: 16px;
+  font-weight: 700;
+  min-width: 0;
 }
 .panel-body {
   flex: 1;
   overflow-y: auto;
-  padding: 0 12px 20px;
+  padding: 4px 16px 20px;
 }
 
-/* On phones, and over the full-screen player, the panel is a sheet / drawer. */
+/* Over the full-screen player (phones and desktop) the panel is a sheet / drawer. */
 .panel-wrap.floating {
   position: fixed;
   inset: 0;
-  z-index: 70;
+  z-index: 85;
 }
 .backdrop {
   position: absolute;
@@ -69,7 +94,7 @@ import { ui } from '../store/ui.js';
   top: 8px;
   right: 8px;
   bottom: 8px;
-  width: 380px;
+  width: 400px;
   background: #121212;
   box-shadow: 0 0 40px rgba(0, 0, 0, 0.7);
   animation: in-right 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -81,8 +106,8 @@ import { ui } from '../store/ui.js';
     right: 0;
     bottom: 0;
     width: auto;
-    max-height: 85dvh;
-    border-radius: 16px 16px 0 0;
+    max-height: 88dvh;
+    border-radius: 12px 12px 0 0;
     padding-bottom: var(--safe-b);
     animation: in-up 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
   }

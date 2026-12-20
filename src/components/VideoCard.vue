@@ -1,186 +1,134 @@
 <script setup>
 import { computed } from 'vue';
 import Icon from './Icon.vue';
-import { findByYoutubeId } from '../store/library.js';
+import DownloadButton from './DownloadButton.vue';
+import { getTrack, webId } from '../store/library.js';
+import { player, currentTrack } from '../store/player.js';
 import { formatTime, formatViews } from '../lib/format.js';
 
 const props = defineProps({
-  video: { type: Object, required: true },
-  row: { type: Boolean, default: false }, // compact list layout
-  selected: { type: Boolean, default: false },
+  video: { type: Object, required: true }, // a video search result
 });
-defineEmits(['open', 'toggle']);
+defineEmits(['open', 'menu']);
 
-const inLibrary = computed(() => !!findByYoutubeId(props.video.id));
+const id = computed(() => webId(props.video.id));
+const isCurrent = computed(() => currentTrack.value?.id === id.value);
+const saved = computed(() => getTrack(id.value));
 </script>
 
 <template>
-  <div class="vcard" :class="{ row, selected }" role="button" tabindex="0" @click="$emit('open')" @keydown.enter="$emit('open')">
+  <div class="vcard" role="button" tabindex="0" @click="$emit('open')" @keydown.enter="$emit('open')" @contextmenu.prevent="$emit('menu', $event)">
     <div class="thumb">
       <img :src="video.thumbnail" alt="" loading="lazy" referrerpolicy="no-referrer" />
       <span v-if="video.duration" class="badge">{{ formatTime(video.duration) }}</span>
-      <span v-if="inLibrary" class="have"><Icon name="check" :size="12" /> In library</span>
+      <span class="play" :class="{ show: isCurrent && player.playing }">
+        <Icon :name="isCurrent && player.playing ? 'pause' : 'play'" :size="22" />
+      </span>
     </div>
     <div class="info">
-      <div class="title clamp-2">{{ video.title }}</div>
-      <div class="sub ellipsis">{{ video.channel || video.artist }}</div>
-      <div v-if="video.views != null && !row" class="sub">{{ formatViews(video.views) }}</div>
+      <div class="text">
+        <div class="title clamp-2" :class="{ 'accent-text': isCurrent }" :title="video.title">{{ video.title }}</div>
+        <div class="sub ellipsis">
+          <Icon v-if="saved?.downloaded" name="download-done" :size="13" class="ok" />
+          {{ video.channel || video.artist }}<template v-if="video.views != null"> · {{ formatViews(video.views) }}</template>
+        </div>
+      </div>
+      <DownloadButton :track="video" :size="22" />
     </div>
-    <button class="select-btn" :class="{ on: selected }" :aria-pressed="selected" :title="selected ? 'Remove from selection' : 'Select for download'" @click.stop="$emit('toggle')">
-      <Icon :name="selected ? 'check' : 'plus'" :size="16" />
-      <span>{{ selected ? 'Selected' : 'Select' }}</span>
-    </button>
   </div>
 </template>
 
 <style scoped>
 .vcard {
-  position: relative;
-  border-radius: 12px;
+  padding: 12px;
+  border-radius: 6px;
   cursor: pointer;
   min-width: 0;
+  transition: background 0.25s;
+}
+.vcard:hover {
+  background: rgba(255, 255, 255, 0.07);
 }
 .thumb {
   position: relative;
   aspect-ratio: 16 / 9;
-  border-radius: 12px;
+  border-radius: 6px;
   overflow: hidden;
-  background: #1a1a1a;
-  outline: 3px solid transparent;
-  outline-offset: -3px;
-  transition: outline-color 0.15s;
-}
-.selected .thumb {
-  outline-color: var(--accent);
+  background: #282828;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 .thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 0.3s;
-}
-.vcard:hover .thumb img {
-  transform: scale(1.04);
 }
 .badge {
   position: absolute;
   right: 6px;
   bottom: 6px;
-  background: rgba(0, 0, 0, 0.8);
+  background: rgba(0, 0, 0, 0.75);
   font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
 }
-.have {
+.play {
   position: absolute;
-  left: 6px;
-  top: 6px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  background: rgba(0, 0, 0, 0.8);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 3px 7px;
-  border-radius: 999px;
+  left: 8px;
+  bottom: 8px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #000;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.25s, transform 0.25s;
+  box-shadow: 0 8px 8px rgba(0, 0, 0, 0.3);
+}
+.vcard:hover .play,
+.play.show {
+  opacity: 1;
+  transform: none;
 }
 .info {
-  padding: 10px 2px 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 10px;
+}
+.text {
+  flex: 1;
+  min-width: 0;
 }
 .title {
-  font-weight: 600;
-  line-height: 1.3;
+  font-weight: 500;
   font-size: 15px;
+  line-height: 1.35;
 }
 .sub {
   color: var(--muted);
   font-size: 13px;
   margin-top: 4px;
-}
-.select-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.75);
-  color: #fff;
-  font-weight: 800;
-  font-size: 13px;
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+  gap: 4px;
 }
-.select-btn.on {
-  background: var(--accent-grad);
-  color: #000;
-  opacity: 1;
-}
-.vcard:hover .select-btn,
-.vcard:focus-within .select-btn {
-  opacity: 1;
-}
-
-/* compact row */
-.vcard.row {
-  display: flex;
-  gap: 10px;
-  padding: 6px;
-  border-radius: 10px;
-}
-.vcard.row:hover {
-  background: #151515;
-}
-.row .thumb {
-  width: 168px;
-  flex: none;
-  border-radius: 8px;
-}
-.row .info {
-  padding: 0;
-  flex: 1;
-  min-width: 0;
-}
-.row .title {
-  font-size: 14px;
-}
-.row .select-btn {
-  position: static;
-  opacity: 1;
-  align-self: center;
-  flex: none;
-  background: transparent;
-  border: 1px solid #555;
-  box-shadow: none;
-}
-.row .select-btn.on {
-  background: var(--accent-grad);
-  border-color: transparent;
-}
-
-@media (pointer: coarse) {
-  .select-btn {
-    opacity: 1;
-  }
+.ok {
+  color: var(--accent);
 }
 @media (max-width: 899px) {
-  .row .thumb {
-    width: 128px;
-  }
-  .row .select-btn span {
-    display: none;
-  }
-  .row .select-btn {
-    width: 36px;
+  .vcard {
     padding: 0;
-    justify-content: center;
+  }
+  .vcard:hover {
+    background: none;
+  }
+  .play {
+    display: none;
   }
 }
 </style>

@@ -93,7 +93,7 @@ const sleepLeft = computed(() => {
           <p v-else-if="player.sleepEndOfTrack" class="accent-text">Music stops after this song</p>
           <p v-else class="muted">Fall asleep to your music.</p>
         </div>
-        <button v-if="player.sleepAt || player.sleepEndOfTrack" class="btn btn-outline small" @click="cancelSleep(false)">Turn off</button>
+        <button v-if="player.sleepAt || player.sleepEndOfTrack" class="btn btn-outline btn-sm" @click="cancelSleep(false)">Turn off</button>
       </div>
       <div class="chips wrap">
         <button v-for="m in sleepOptions" :key="m" class="chip" @click="setSleepTimer(m)">{{ m }} min</button>
@@ -105,10 +105,13 @@ const sleepLeft = computed(() => {
 
 <style scoped>
 .block {
-  background: #161616;
-  border-radius: 12px;
+  background: #242424;
+  border-radius: 8px;
   padding: 16px;
-  margin-top: 10px;
+  margin-top: 12px;
+}
+.block:first-child {
+  margin-top: 4px;
 }
 .block h3 {
   font-size: 16px;

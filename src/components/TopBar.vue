@@ -1,94 +1,341 @@
 <script setup>
-import { computed, inject } from 'vue';
+// Desktop top bar: back / forward, Home, the search box (with suggestions and recent searches),
+// downloads in progress, and your account.
+import { ref, computed, watch, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from './Icon.vue';
-import { ui } from '../store/ui.js';
-import { server } from '../store/youtube.js';
+import UserAvatar from './UserAvatar.vue';
+import { ui, openMenu } from '../store/ui.js';
+import { server } from '../store/net.js';
+import { settings, forgetSearch } from '../store/settings.js';
+import { getSuggestions, searchState } from '../store/catalog.js';
+import { activeDownloads } from '../store/downloads.js';
+import { account, isLoggedIn } from '../store/account.js';
+import { logout } from '../store/actions.js';
 
 const route = useRoute();
 const router = useRouter();
-const scrollTop = inject('scrollTop');
+const input = ref(null);
+const focused = ref(false);
+const suggestions = ref([]);
+const active = ref(-1);
 
-const solid = computed(() => Math.min(1, scrollTop.value / 180));
-const showTitle = computed(() => scrollTop.value > 220);
-const title = computed(() => ui.topTitle || route.meta.title || '');
-const isTab = computed(() => route.meta.tab);
-const bg = computed(() => ui.topColor || '#121212');
-
+const canBack = computed(() => route.path !== '/' || Boolean(window.history.state?.back));
 function back() {
-  if (window.history.state && window.history.state.back) router.back();
+  if (window.history.state?.back) router.back();
   else router.push('/');
+}
+
+// Typing searches straight away (like the desktop app); Enter searches now.
+let typingTimer = null;
+watch(
+  () => ui.searchText,
+  (q) => {
+    clearTimeout(typingTimer);
+    active.value = -1;
+    if (!focused.value) return;
+    loadSuggestions(q);
+    typingTimer = setTimeout(() => go(q, { replace: route.name === 'search' }), 450);
+  },
+);
+watch(
+  () => route.query.q,
+  (q) => {
+    if (route.name === 'search' && typeof q === 'string' && q !== ui.searchText && !focused.value) ui.searchText = q;
+  },
+  { immediate: true },
+);
+
+let sugToken = 0;
+async function loadSuggestions(q) {
+  const mine = ++sugToken;
+  const list = q.trim().length >= 2 ? await getSuggestions(q) : [];
+  if (mine === sugToken) suggestions.value = list.slice(0, 8);
+}
+
+function go(q, { replace = false } = {}) {
+  q = String(q || '').trim();
+  const to = q ? { name: 'search', query: { q } } : { name: 'search' };
+  if (route.name === 'search' && (route.query.q || '') === q) return;
+  if (replace) router.replace(to);
+  else router.push(to);
+}
+
+function submit(q = ui.searchText) {
+  clearTimeout(typingTimer);
+  ui.searchText = q;
+  focused.value = false;
+  input.value?.blur();
+  go(q, { replace: route.name === 'search' });
+}
+
+const recent = computed(() => (ui.searchText.trim() ? [] : settings.recentSearches.slice(0, 8)));
+const list = computed(() => (ui.searchText.trim() ? suggestions.value : recent.value));
+const open = computed(() => focused.value && list.value.length > 0);
+
+function onKey(e) {
+  if (e.key === 'ArrowDown' && list.value.length) {
+    e.preventDefault();
+    active.value = (active.value + 1) % list.value.length;
+  } else if (e.key === 'ArrowUp' && list.value.length) {
+    e.preventDefault();
+    active.value = (active.value - 1 + list.value.length) % list.value.length;
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    submit(active.value >= 0 ? list.value[active.value] : ui.searchText);
+  } else if (e.key === 'Escape') {
+    input.value?.blur();
+  }
+}
+
+function focusSearch() {
+  focused.value = true;
+  if (route.name !== 'search') router.push(ui.searchText.trim() ? { name: 'search', query: { q: ui.searchText.trim() } } : { name: 'search' });
+}
+function clear() {
+  ui.searchText = '';
+  suggestions.value = [];
+  nextTick(() => input.value?.focus());
+  if (route.name === 'search') router.replace({ name: 'search' });
+}
+function blurLater() {
+  setTimeout(() => (focused.value = false), 150);
+}
+
+// Ctrl+K / "/" focus the search box
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && tag !== 'input' && tag !== 'textarea')) {
+    e.preventDefault();
+    input.value?.focus();
+  }
+});
+
+function accountMenu(e) {
+  openMenu(
+    e,
+    [
+      { label: 'Account', icon: 'user', run: () => router.push('/account') },
+      { label: 'Settings', icon: 'settings', run: () => router.push('/settings') },
+      { divider: true },
+      { label: 'Sign out', icon: 'logout', run: logout },
+    ],
+    { title: account.user?.name, subtitle: account.user?.email },
+  );
 }
 </script>
 
 <template>
-  <header class="topbar" :style="{ '--solid': solid, '--bar-bg': bg }">
-    <div class="bar-bg"></div>
-    <div class="nav-btns">
-      <button class="icon-btn solid desktop-only" aria-label="Go back" @click="back"><Icon name="chevron-left" :size="22" /></button>
-      <button class="icon-btn solid desktop-only" aria-label="Go forward" @click="router.forward()"><Icon name="chevron-right" :size="22" /></button>
-      <button v-if="!isTab" class="icon-btn solid mobile-only" aria-label="Go back" @click="back"><Icon name="chevron-left" :size="22" /></button>
-      <router-link v-else-if="route.path === '/'" to="/" class="mobile-only m-brand"><img src="/icon.svg" alt="" /> Mantify</router-link>
+  <header class="topbar">
+    <div class="left">
+      <router-link to="/" class="logo" aria-label="Mantify home"><img src="/icon.svg" alt="" /></router-link>
+      <button class="icon-btn solid nav" aria-label="Go back" :disabled="!canBack" @click="back"><Icon name="chevron-left" :size="20" /></button>
+      <button class="icon-btn solid nav" aria-label="Go forward" @click="router.forward()"><Icon name="chevron-right" :size="20" /></button>
     </div>
-    <transition name="fade">
-      <div v-if="showTitle && title" class="bar-title ellipsis">{{ title }}</div>
-    </transition>
-    <div class="right">
-      <span v-if="server.checked && !server.ok" class="offline" title="The Mantify server is not reachable">Server offline</span>
-      <router-link v-if="route.path !== '/convert'" to="/youtube" class="btn btn-white get desktop-only">
-        <Icon name="download" :size="16" /> Get music
+
+    <div class="center">
+      <router-link to="/" class="home-btn" :class="{ on: route.name === 'home' }" aria-label="Home" title="Home">
+        <Icon :name="route.name === 'home' ? 'home-fill' : 'home'" :size="24" />
       </router-link>
-      <router-link to="/settings" class="icon-btn solid" aria-label="Settings"><Icon name="settings" :size="18" /></router-link>
+      <div class="search" :class="{ focused, open }">
+        <Icon name="search" :size="22" class="s-icon" />
+        <input
+          ref="input"
+          v-model="ui.searchText"
+          type="search"
+          placeholder="What do you want to play?"
+          aria-label="Search"
+          autocomplete="off"
+          enterkeyhint="search"
+          spellcheck="false"
+          @focus="focusSearch"
+          @blur="blurLater"
+          @keydown="onKey"
+        />
+        <button v-if="ui.searchText" class="icon-btn clear" aria-label="Clear search" @mousedown.prevent @click="clear"><Icon name="close" :size="20" /></button>
+        <span class="divider"></span>
+        <router-link :to="{ name: 'search' }" class="icon-btn browse" :class="{ on: route.name === 'search' && !searchState.query }" title="Browse" aria-label="Browse" @click="ui.searchText = ''">
+          <Icon name="browse" :size="22" />
+        </router-link>
+
+        <div v-if="open" class="drop" @mousedown.prevent>
+          <div v-if="!ui.searchText.trim()" class="drop-head">Recent searches</div>
+          <div v-for="(s, i) in list" :key="s" class="drop-row" :class="{ active: i === active }" @click="submit(s)">
+            <Icon :name="ui.searchText.trim() ? 'search' : 'clock'" :size="16" class="muted" />
+            <span class="ellipsis">{{ s }}</span>
+            <button v-if="!ui.searchText.trim()" class="icon-btn x" aria-label="Remove" @click.stop="forgetSearch(s)"><Icon name="close" :size="14" /></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="right">
+      <span v-if="server.checked && !server.ok" class="offline" title="Downloaded songs still play. Searching and streaming need the Mantify server.">Offline</span>
+      <router-link v-if="activeDownloads" to="/downloads" class="dl-pill" title="Downloads in progress">
+        <span class="spinner small"></span>{{ activeDownloads }}
+      </router-link>
+      <router-link to="/settings" class="icon-btn" title="Settings" aria-label="Settings"><Icon name="settings" :size="20" /></router-link>
+      <button v-if="isLoggedIn" class="avatar-btn" :title="account.user?.name" aria-label="Account" @click="accountMenu">
+        <UserAvatar :size="32" />
+      </button>
+      <template v-else>
+        <router-link to="/account" class="btn btn-white btn-md">Sign in</router-link>
+      </template>
     </div>
   </header>
 </template>
 
 <style scoped>
 .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  height: var(--topbar-h);
-  padding: 0 24px;
-  padding-top: var(--safe-t);
   display: flex;
   align-items: center;
-  gap: 12px;
-}
-.bar-bg {
-  position: absolute;
-  inset: 0;
-  background: color-mix(in srgb, var(--bar-bg) 55%, #000);
-  opacity: var(--solid);
-  pointer-events: none;
-}
-.nav-btns,
-.right,
-.bar-title {
+  gap: 16px;
+  padding: 0 8px 0 16px;
+  height: var(--topbar-h);
   position: relative;
+  z-index: 30;
 }
-.nav-btns {
+.left,
+.right {
+  flex: 1;
   display: flex;
+  align-items: center;
   gap: 8px;
-}
-.nav-btns .icon-btn {
-  width: 34px;
-  height: 34px;
-}
-.bar-title {
-  font-size: 22px;
-  font-weight: 800;
   min-width: 0;
 }
 .right {
-  margin-left: auto;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.logo img {
+  width: 32px;
+  height: 32px;
+  display: block;
+  margin-right: 12px;
+}
+.nav {
+  width: 32px;
+  height: 32px;
+}
+.center {
+  flex: 0 1 560px;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
-.get {
-  height: 34px;
-  padding: 0 16px;
+.home-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #1f1f1f;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+  transition: transform 0.1s, color 0.1s, background 0.1s;
+}
+.home-btn:hover {
+  transform: scale(1.04);
+  color: #fff;
+  background: #2a2a2a;
+}
+.home-btn.on {
+  color: #fff;
+}
+.search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  border-radius: 500px;
+  background: #1f1f1f;
+  display: flex;
+  align-items: center;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.search:hover {
+  background: #2a2a2a;
+  box-shadow: inset 0 0 0 1px #333;
+}
+.search.focused {
+  box-shadow: inset 0 0 0 2px #fff;
+  background: #2a2a2a;
+}
+.search.open {
+  border-radius: 24px 24px 0 0;
+}
+.s-icon {
+  margin: 0 8px 0 12px;
+  color: var(--muted);
+  flex: none;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: none;
+  border: 0;
+  outline: none;
+  font-size: 16px;
+}
+.search input::placeholder {
+  color: #757575;
+}
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+.clear {
+  color: var(--muted);
+}
+.divider {
+  width: 1px;
+  height: 24px;
+  background: #7c7c7c;
+  margin: 0 4px;
+  flex: none;
+}
+.browse {
+  width: 40px;
+  height: 40px;
+  margin-right: 6px;
+}
+.browse.on {
+  color: #fff;
+}
+.drop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: #282828;
+  border-radius: 0 0 16px 16px;
+  padding: 4px 0 8px;
+  box-shadow: 0 16px 24px rgba(0, 0, 0, 0.5);
+}
+.drop-head {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 8px 18px 4px;
+}
+.drop-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 10px 0 18px;
+  height: 40px;
+  cursor: pointer;
+  font-size: 15px;
+}
+.drop-row:hover,
+.drop-row.active {
+  background: #3e3e3e;
+}
+.drop-row .x {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
 }
 .offline {
   font-size: 12px;
@@ -98,31 +345,44 @@ function back() {
   padding: 6px 10px;
   border-radius: 999px;
 }
-.m-brand {
-  display: flex;
+.dl-pill {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-weight: 800;
-  font-size: 20px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  background: #1f1f1f;
+  font-weight: 700;
+  font-size: 13px;
 }
-.m-brand img {
-  width: 28px;
+.dl-pill:hover {
+  background: #2a2a2a;
 }
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.2s;
+.spinner.small {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  border-top-color: var(--accent);
 }
-.fade-enter-from,
-.fade-leave-to {
-  opacity: 0;
+.avatar-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #1f1f1f;
+  display: grid;
+  place-items: center;
+  transition: transform 0.1s;
 }
-@media (max-width: 899px) {
-  .topbar {
-    padding: var(--safe-t) 16px 0;
-    height: calc(var(--topbar-h) + var(--safe-t));
+.avatar-btn:hover {
+  transform: scale(1.04);
+}
+@media (max-width: 1100px) {
+  .logo img {
+    margin-right: 0;
   }
-  .bar-title {
-    font-size: 17px;
+  .nav {
+    display: none;
   }
 }
 </style>

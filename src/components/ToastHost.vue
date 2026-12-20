@@ -49,7 +49,7 @@ function runAction(t) {
 }
 .t-action {
   font-weight: 800;
-  color: #7a3df0;
+  color: #117a37;
 }
 .toast-enter-active,
 .toast-leave-active {

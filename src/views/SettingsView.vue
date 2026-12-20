@@ -1,16 +1,21 @@
 <script setup>
 import { ref, onMounted } from 'vue';
+import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
+import UserAvatar from '../components/UserAvatar.vue';
 import { settings } from '../store/settings.js';
-import { server, checkServer } from '../store/youtube.js';
-import { library, clearLibrary } from '../store/library.js';
-import { forgetTrack } from '../store/player.js';
-import { confirmDialog, toast } from '../store/ui.js';
+import { server, checkServer } from '../store/net.js';
+import { library, onDeviceCount, removeLocalFile } from '../store/library.js';
+import { account, isLoggedIn } from '../store/account.js';
+import { ui, confirmDialog, toast } from '../store/ui.js';
+import { logout } from '../store/actions.js';
 import { formatBytes, plural } from '../lib/format.js';
 
+const router = useRouter();
 const usage = ref(null);
 const persisted = ref(null);
+const address = ref(settings.apiBase);
 
 async function refresh() {
   checkServer();
@@ -22,21 +27,33 @@ onMounted(refresh);
 async function askPersist() {
   if (!navigator.storage?.persist) return;
   persisted.value = await navigator.storage.persist();
-  toast(persisted.value ? 'Your music is protected from automatic clean-up' : 'The browser said no. Installing Mantify to the home screen can help.');
+  toast(persisted.value ? 'Your downloads are protected from automatic clean-up' : 'The browser said no. Adding Mantify to your home screen can help.');
 }
 
-async function wipe() {
+async function freeSpace() {
   const ok = await confirmDialog({
-    title: 'Delete everything?',
-    message: `This removes all ${plural(library.tracks.length, 'song')} and ${plural(library.playlists.length, 'playlist')} from Mantify on this device. Copies in your Downloads folder stay.`,
-    confirmText: 'Delete everything',
+    title: 'Remove downloaded files from this device?',
+    message: `This frees the space used by ${plural(onDeviceCount.value, 'downloaded song')} on this device.${isLoggedIn.value ? ' They stay in your account and in Downloads, ready to download again.' : ' Songs you imported from this device are kept.'}`,
+    confirmText: 'Remove files',
     danger: true,
   });
   if (!ok) return;
-  for (const t of [...library.tracks]) forgetTrack(t.id);
-  await clearLibrary();
-  toast('Library cleared');
+  let n = 0;
+  for (const t of [...library.tracks]) {
+    if (!t.downloaded || t.source === 'device') continue;
+    await removeLocalFile(t.id);
+    n++;
+  }
+  toast(`Removed ${plural(n, 'file')} from this device`);
   refresh();
+}
+
+function saveAddress() {
+  const v = address.value.trim().replace(/\/+$/, '');
+  if (v && !/^https?:\/\//i.test(v)) return toast('Start the address with http:// or https://');
+  settings.apiBase = v;
+  toast(v ? 'Server address saved' : 'Using this page’s own server');
+  checkServer();
 }
 
 const shortcuts = [
@@ -46,32 +63,57 @@ const shortcuts = [
   ['↑ / ↓', 'Volume'],
   ['M', 'Mute'],
   ['S', 'Shuffle'],
+  ['R', 'Repeat'],
+  ['Ctrl + K', 'Search'],
+  ['F / K / J / L', 'Video: full screen / play / back 10 s / forward 10 s'],
 ];
 </script>
 
 <template>
   <div class="page settings">
-    <header class="page-header" style="--tint: #262626">
-      <h1 class="page-title">Settings</h1>
-    </header>
+    <h1 class="page-title title">Settings</h1>
+
+    <section class="group">
+      <h2>Account</h2>
+      <div class="row">
+        <div class="who">
+          <UserAvatar :size="40" />
+          <div>
+            <div class="label">{{ isLoggedIn ? account.user.name : 'Not signed in' }}</div>
+            <div class="sub">{{ isLoggedIn ? account.user.email : 'Sign in with your email to keep your music on every device.' }}</div>
+          </div>
+        </div>
+        <button v-if="isLoggedIn" class="btn btn-outline btn-sm" @click="logout">Sign out</button>
+        <button v-else class="btn btn-white btn-sm" @click="router.push('/account')">Sign in</button>
+      </div>
+    </section>
 
     <section class="group">
       <h2>Downloads</h2>
       <div class="row">
         <div>
-          <div class="label">Default MP3 quality</div>
-          <div class="muted sub">Higher is better sound but bigger files. 320 kbps is the best MP3 quality.</div>
+          <div class="label">Quality</div>
+          <div class="sub">Every download is a 320 kbps MP3 (the best MP3 quality), with cover art and names. Videos play in Mantify at 360p.</div>
         </div>
-        <div class="segmented">
-          <button v-for="b in [128, 192, 256, 320]" :key="b" :class="{ on: settings.bitrate === b }" @click="settings.bitrate = b">{{ b }}</button>
-        </div>
+        <span class="pill good">320 kbps</span>
       </div>
       <div class="row">
         <div>
-          <div class="label">Save MP3s to this device</div>
-          <div class="muted sub">Also put each download in your phone's Downloads folder.</div>
+          <div class="label">Also save MP3 files to this device</div>
+          <div class="sub">Put a copy of each download in this device's Downloads folder.</div>
         </div>
-        <ToggleSwitch v-model="settings.saveToDevice" label="Save to device" />
+        <ToggleSwitch v-model="settings.saveToDevice" label="Also save MP3 files to this device" />
+      </div>
+    </section>
+
+    <section class="group">
+      <h2>Playback</h2>
+      <div class="row">
+        <div>
+          <div class="label">Equalizer, speed and sleep timer</div>
+          <div class="sub">Open Sound from the player while a song plays.</div>
+        </div>
+        <button class="btn btn-outline btn-sm desktop-only" @click="ui.panel = 'sound'">Open</button>
       </div>
     </section>
 
@@ -79,27 +121,21 @@ const shortcuts = [
       <h2>Storage</h2>
       <div class="row">
         <div>
-          <div class="label">Music on this device</div>
-          <div class="muted sub">
-            {{ plural(library.tracks.length, 'song') }}
+          <div class="label">Downloads on this device</div>
+          <div class="sub">
+            {{ plural(onDeviceCount, 'song') }}
             <template v-if="usage"> · {{ formatBytes(usage.usage) }} used of {{ formatBytes(usage.quota) }} available to Mantify</template>
           </div>
         </div>
+        <button class="btn btn-outline btn-sm" :disabled="!onDeviceCount" @click="freeSpace">Free up space</button>
       </div>
       <div class="row">
         <div>
-          <div class="label">Protect my music</div>
-          <div class="muted sub">Ask the browser not to clear Mantify's songs when space runs low.</div>
+          <div class="label">Protect my downloads</div>
+          <div class="sub">Ask the browser not to clear Mantify's songs when space runs low.</div>
         </div>
         <span v-if="persisted" class="pill good"><Icon name="check" :size="14" /> Protected</span>
-        <button v-else class="btn btn-outline small" @click="askPersist">Protect</button>
-      </div>
-      <div class="row">
-        <div>
-          <div class="label danger-text">Delete all music</div>
-          <div class="muted sub">Removes every song and playlist from Mantify on this device.</div>
-        </div>
-        <button class="btn btn-outline small danger-btn" :disabled="!library.tracks.length && !library.playlists.length" @click="wipe">Delete</button>
+        <button v-else class="btn btn-outline btn-sm" @click="askPersist">Protect</button>
       </div>
     </section>
 
@@ -108,47 +144,62 @@ const shortcuts = [
       <div class="row">
         <div>
           <div class="label">Mantify server</div>
-          <div class="muted sub">
+          <div class="sub">
             <template v-if="!server.checked">Checking…</template>
-            <template v-else-if="server.ok">Connected · yt-dlp {{ server.ytdlp }} · ffmpeg {{ server.ffmpeg ? 'ready' : 'missing' }}</template>
+            <template v-else-if="server.ok">Connected{{ server.ffmpeg ? '' : ' · ffmpeg is missing, so downloads will fail until it is installed' }}</template>
             <template v-else>Not reachable. Start it on your computer with <code>npm start</code>.</template>
           </div>
         </div>
         <span class="pill" :class="server.ok ? (server.ffmpeg ? 'good' : 'warn') : 'bad'">{{ server.ok ? (server.ffmpeg ? 'Online' : 'No ffmpeg') : 'Offline' }}</span>
       </div>
-      <div class="row tip">
-        <Icon name="phone" :size="22" />
-        <div class="muted sub">
-          <strong class="label">Use Mantify on your phone:</strong> connect the phone to the same Wi-Fi as the computer running Mantify, then open the
-          “On your phone” address shown in the server window. In the browser menu, choose <em>Add to Home screen</em> to get an app icon.
+      <div class="row col">
+        <div>
+          <div class="label">Server address</div>
+          <div class="sub">Leave empty to use the address this page was opened from. Change it if your computer's address changed.</div>
         </div>
+        <form class="addr" @submit.prevent="saveAddress">
+          <input v-model="address" class="input filled" placeholder="e.g. https://192.168.1.20:5443" inputmode="url" autocapitalize="off" spellcheck="false" />
+          <button class="btn btn-white btn-sm" type="submit">Save</button>
+        </form>
+      </div>
+      <div v-if="server.urls?.https?.length || server.urls?.http?.length > 1" class="row col">
+        <div>
+          <div class="label"><Icon name="phone" :size="16" /> Use Mantify on your phone</div>
+          <div class="sub">Connect the phone to the same Wi-Fi, open one of these addresses, then choose “Add to Home screen”. First time? Open <code>/phone</code> on the computer's address for the quick setup.</div>
+        </div>
+        <ul class="urls">
+          <li v-for="u in server.urls.https.length ? server.urls.https : server.urls.http.slice(1)" :key="u"><code>{{ u }}</code></li>
+        </ul>
       </div>
     </section>
 
     <section class="group desktop-only">
       <h2>Keyboard shortcuts</h2>
       <div v-for="[k, d] in shortcuts" :key="k" class="row short">
-        <span class="muted">{{ d }}</span>
+        <span class="sub">{{ d }}</span>
         <kbd>{{ k }}</kbd>
       </div>
     </section>
 
-    <p class="about muted">
-      Mantify 1.0 · Only download music you have the right to use. Downloading from YouTube may be against its Terms of Service.
-    </p>
+    <p class="about">Mantify · Only download music you have the right to use.</p>
   </div>
 </template>
 
 <style scoped>
+.settings {
+  padding-top: 32px;
+  max-width: 820px;
+}
+.title {
+  margin: 40px 0 16px;
+}
 .group {
-  max-width: 760px;
-  margin-top: 12px;
-  margin-bottom: 28px;
+  margin: 24px 0 32px;
 }
 .group h2 {
-  font-size: 18px;
-  font-weight: 800;
-  margin-bottom: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 4px;
 }
 .row {
   display: flex;
@@ -156,82 +207,89 @@ const shortcuts = [
   justify-content: space-between;
   gap: 16px;
   padding: 14px 0;
-  border-bottom: 1px solid #1a1a1a;
+}
+.row.col {
+  flex-direction: column;
+  align-items: stretch;
+}
+.row.short {
+  padding: 8px 0;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
 }
 .label {
-  font-weight: 600;
-  color: #fff;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .sub {
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 14px;
   margin-top: 3px;
   line-height: 1.45;
-}
-.sub code {
-  background: #222;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-.small {
-  height: 34px;
-  padding: 0 16px;
-  font-size: 13px;
-}
-.danger-text {
-  color: var(--danger);
-}
-.danger-btn {
-  border-color: var(--danger);
-  color: var(--danger);
 }
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  font-weight: 700;
-  padding: 5px 12px;
+  gap: 6px;
+  padding: 6px 12px;
   border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
   white-space: nowrap;
 }
 .pill.good {
-  background: rgba(181, 123, 255, 0.16);
-  color: #d4b5ff;
+  background: rgba(30, 215, 96, 0.15);
+  color: var(--accent);
 }
 .pill.warn {
-  background: rgba(255, 180, 60, 0.15);
-  color: #ffc46b;
+  background: rgba(255, 196, 0, 0.15);
+  color: #ffd27a;
 }
 .pill.bad {
   background: rgba(255, 92, 108, 0.15);
   color: #ff8a96;
 }
-.tip {
-  justify-content: flex-start;
-  align-items: flex-start;
-  color: var(--accent);
+.addr {
+  display: flex;
+  gap: 8px;
 }
-.short {
-  padding: 10px 0;
+.urls {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+.urls li {
+  margin: 4px 0;
+}
+code,
+kbd {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
 }
 kbd {
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  background: #1f1f1f;
-  border: 1px solid #333;
-  border-bottom-width: 2px;
-  border-radius: 6px;
+  background: #2a2a2a;
+  border-radius: 4px;
   padding: 3px 8px;
+  white-space: nowrap;
 }
 .about {
-  font-size: 12.5px;
-  max-width: 760px;
-  line-height: 1.5;
+  color: var(--dim);
+  font-size: 13px;
+  margin: 32px 0;
 }
 @media (max-width: 899px) {
-  .row {
-    flex-wrap: wrap;
+  .settings {
+    padding-top: calc(56px + var(--safe-t));
+  }
+  .title {
+    margin: 8px 0;
+    font-size: 28px;
   }
 }
 </style>

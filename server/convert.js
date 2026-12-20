@@ -1,9 +1,9 @@
-// YouTube -> MP3. yt-dlp streams the audio straight into ffmpeg, so downloading and
+// Song -> MP3. yt-dlp streams the audio straight into ffmpeg, so downloading and
 // converting happen at the same time. A final quick pass writes clean tags + square cover art.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lastError, friendlyError } from './tools.js';
+import { lastError, friendlyError, finalError, quickAllowed, quickFailed } from './tools.js';
 
 const LIVE_ERROR = 'This is a live stream or has no audio, so it cannot be converted.';
 const DL_TEMPLATE =
@@ -28,12 +28,12 @@ export function splitArtistTitle(rawTitle, fallbackArtist) {
 }
 
 /**
- * The tags written into the file, taken directly from YouTube:
- * the exact YouTube (Music) title, and the artist (songs) or channel name (videos).
+ * The tags written into the file, exactly as the catalog labels the song:
+ * the exact title, and the artist (songs) or channel name (videos), unchanged.
  */
 export function tagsFor(hints) {
   const one = (s) => String(s || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
-  const artist = hints.kind === 'song' ? hints.artist || hints.channel : cleanArtist(hints.channel) || hints.artist;
+  const artist = hints.kind === 'song' ? hints.artist || hints.channel : hints.channel || hints.artist;
   return { title: one(hints.title) || 'Untitled', artist: one(artist) || 'Unknown artist', album: one(hints.album) };
 }
 
@@ -114,12 +114,15 @@ function encodeArgs(input, bitrate, out) {
   ];
 }
 
+// js: let yt-dlp solve the site's JavaScript check too (slower; only when the quick way is refused).
+const ytArgs = (tools, js) => [...tools.baseArgs, ...(js ? tools.jsArgs : [])];
+
 // Mode 1 (fast): yt-dlp -> stdout -> ffmpeg stdin.
-function pipeMode({ tools, url, bitrate, raw, reporter, track }) {
+function pipeMode({ tools, url, bitrate, raw, reporter, track, js }) {
   return new Promise((resolve) => {
     const yt = spawn(
       tools.ytdlp,
-      [...tools.baseArgs, '--no-playlist', '--newline', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', '-', '--', url],
+      [...ytArgs(tools, js), '--no-playlist', '--newline', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', '-', '--', url],
       { windowsHide: true },
     );
     const ff = spawn(tools.ffmpegBin, encodeArgs('pipe:0', bitrate, raw), { windowsHide: true });
@@ -172,13 +175,13 @@ function pipeMode({ tools, url, bitrate, raw, reporter, track }) {
 }
 
 // Mode 2 (fallback): download the audio file first, then convert it.
-async function fileMode({ tools, url, bitrate, outBase, raw, reporter, track }) {
+async function fileMode({ tools, url, bitrate, outBase, raw, reporter, track, js }) {
   const dir = path.dirname(outBase);
   const prefix = `${path.basename(outBase)}.src.`;
   const dl = await new Promise((resolve) => {
     const yt = spawn(
       tools.ytdlp,
-      [...tools.baseArgs, '--no-playlist', '--newline', '--no-part', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', `${outBase}.src.%(ext)s`, '--', url],
+      [...ytArgs(tools, js), '--no-playlist', '--newline', '--no-part', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', `${outBase}.src.%(ext)s`, '--', url],
       { windowsHide: true },
     );
     track(yt);
@@ -264,12 +267,22 @@ export async function convertToMp3({ tools, id, bitrate, outBase, hints, send, t
   const coverPromise = fetchCover(id, hints.cover, `${outBase}.jpg`);
   const reporter = progressReporter(send, hints.duration);
 
-  let result = await pipeMode({ tools, url, bitrate, raw, reporter, track });
+  // Quick way first (starts in a few seconds); the full way only if the service refuses it.
+  let js = !quickAllowed(tools);
+  let result = await pipeMode({ tools, url, bitrate, raw, reporter, track, js });
+  if (!result.ok && !js && result.error !== LIVE_ERROR && !finalError(result.error)) {
+    console.warn('[convert] quick download refused, retrying the full way:', result.error);
+    quickFailed(result.error);
+    send('progress', { phase: 'preparing' });
+    fs.rmSync(raw, { force: true });
+    js = true;
+    result = await pipeMode({ tools, url, bitrate, raw, reporter, track, js });
+  }
   if (!result.ok && result.retry) {
     console.warn('[convert] pipe mode failed, retrying with file mode:', result.error);
     send('progress', { phase: 'preparing' });
     fs.rmSync(raw, { force: true });
-    result = await fileMode({ tools, url, bitrate, outBase, raw, reporter, track });
+    result = await fileMode({ tools, url, bitrate, outBase, raw, reporter, track, js });
   }
   if (!result.ok) {
     fs.rmSync(raw, { force: true });

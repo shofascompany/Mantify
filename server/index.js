@@ -1,4 +1,5 @@
-// Mantify server: YouTube search, MP3 conversion, HTTPS for phones, and the built Vue app.
+// Mantify server: search, streaming (audio + 360p video), MP3 conversion, accounts,
+// HTTPS for phones, and the built Vue app.
 import express from 'express';
 import https from 'node:https';
 import { spawn } from 'node:child_process';
@@ -7,11 +8,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ROOT, resolveTools, runYtDlp, friendlyError } from './tools.js';
-import { searchSongs, searchVideos, suggest, oembed, warmUp } from './youtube.js';
+import { ROOT, resolveTools, runYtDlp, runYtDlpFast, friendlyError, isBotCheck } from './tools.js';
+import { searchSongs, searchVideos, searchPlaylists, suggest, oembed, warmUp } from './youtube.js';
 import { convertToMp3 } from './convert.js';
 import { ensureCerts, lanAddresses } from './certs.js';
 import { phonePage } from './phone-page.js';
+import { createAccounts } from './accounts.js';
+
+// Settings from mantify/.env (e.g. GOOGLE_CLIENT_ID=...). Values already set in the environment win.
+try {
+  process.loadEnvFile(path.join(ROOT, '.env'));
+} catch (e) {
+  if (e.code !== 'ENOENT') console.warn('[mantify] could not read .env:', e.message);
+}
 
 const PORT = Number(process.env.PORT) || 5000;
 const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 5443;
@@ -20,14 +29,16 @@ const DIST = path.join(ROOT, 'dist');
 const TMP = path.join(os.tmpdir(), 'mantify');
 const MAX_ACTIVE = 2; // conversions at the same time (all devices together)
 const FILE_TTL = 30 * 60 * 1000; // converted files are kept 30 minutes
-const BITRATES = [128, 192, 256, 320];
+const BITRATE = 320; // every download is a 320 kbps MP3 (the best MP3 quality)
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const LIST_RE = /^[\w-]{10,64}$/;
+const watchUrl = (id) => `https://www.youtube.com/watch?v=${id}`;
 
 fs.rmSync(TMP, { recursive: true, force: true });
 fs.mkdirSync(TMP, { recursive: true });
 
 const tools = await resolveTools();
-console.log(`[mantify] yt-dlp ${tools.ytdlpVersion}`);
+console.log(`[mantify] downloader ${tools.ytdlpVersion}`);
 if (!tools.ffmpeg) console.warn('[mantify] WARNING: ffmpeg not found. MP3 conversion will fail until it is installed.');
 warmUp();
 
@@ -40,6 +51,7 @@ if (USE_HTTPS) {
   }
 }
 
+const accounts = createAccounts(ROOT, { googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim() });
 const app = express();
 app.disable('x-powered-by');
 
@@ -65,11 +77,12 @@ function extractId(input) {
 }
 
 function extractPlaylist(input) {
+  const s = String(input || '').trim();
+  if (LIST_RE.test(s)) return s;
   try {
-    const u = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`);
-    if (!/(^|\.)youtube\.com$|^youtu\.be$/.test(u.hostname)) return null;
+    const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
     const list = u.searchParams.get('list');
-    return list && /^[\w-]{10,}$/.test(list) ? list : null;
+    return list && LIST_RE.test(list) ? list : null;
   } catch {
     return null;
   }
@@ -91,9 +104,13 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d
 app.use('/api', (req, res, next) => {
   const origin = req.headers.origin;
   if (origin && LOCAL_ORIGIN.test(origin)) {
-    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Expose-Headers': 'Content-Length, Content-Disposition' });
+    res.set({ 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Content-Disposition' });
     if (req.method === 'OPTIONS') {
-      res.set({ 'Access-Control-Allow-Methods': 'GET', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Private-Network': 'true' });
+      res.set({
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE',
+        'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+        'Access-Control-Allow-Private-Network': 'true',
+      });
       return res.sendStatus(204);
     }
   }
@@ -103,26 +120,30 @@ app.use('/api', (req, res, next) => {
 // ---------- API ----------
 app.get('/api/health', (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ ok: true, ytdlp: tools.ytdlpVersion, ffmpeg: Boolean(tools.ffmpeg), urls: urls(), secure: req.secure });
+  res.json({ ok: true, ffmpeg: Boolean(tools.ffmpeg), urls: urls(), secure: req.secure });
 });
 
+app.use('/api/account', accounts.router);
+
 const searchCache = new Map();
+const SEARCHERS = { songs: searchSongs, videos: searchVideos, playlists: searchPlaylists };
 app.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 200);
-  const type = req.query.type === 'videos' ? 'videos' : 'songs';
+  const type = SEARCHERS[req.query.type] ? req.query.type : 'songs';
   if (!q) return res.status(400).json({ error: 'Type something to search for.' });
   const key = `${type}:${q.toLowerCase()}`;
   const hit = searchCache.get(key);
   if (hit && Date.now() - hit.t < 30 * 60 * 1000) return res.json(hit.data);
   try {
-    let results = type === 'songs' ? await searchSongs(q) : await searchVideos(q);
+    let results = await SEARCHERS[type](q);
     if (!results.length && type === 'videos') results = await searchWithYtDlp(q);
     const data = { query: q, type, results };
     searchCache.set(key, { t: Date.now(), data });
-    if (searchCache.size > 300) searchCache.delete(searchCache.keys().next().value);
+    if (searchCache.size > 400) searchCache.delete(searchCache.keys().next().value);
     res.json(data);
   } catch (err) {
     console.error('[search]', type, err.message);
+    if (type === 'playlists') return res.status(502).json({ error: friendlyError(err.message) });
     // Backup: yt-dlp's search is slower but very robust.
     try {
       const results = await searchWithYtDlp(q);
@@ -134,7 +155,7 @@ app.get('/api/search', async (req, res) => {
 });
 
 async function searchWithYtDlp(q) {
-  const out = await runYtDlp(tools, ['--flat-playlist', '-J', `ytsearch20:${q}`], { timeout: 45000 });
+  const out = await runYtDlpFast(tools, ['--flat-playlist', '-J', `ytsearch20:${q}`], { timeout: 45000 });
   return (JSON.parse(out).entries || [])
     .filter((e) => e && ID_RE.test(e.id) && e.duration)
     .map((e) => ({
@@ -165,29 +186,32 @@ app.get('/api/suggest', async (req, res) => {
 });
 
 app.get('/api/info', async (req, res) => {
-  const id = extractId(req.query.url);
-  if (!id) return res.status(400).json({ error: "That doesn't look like a YouTube link." });
+  const id = extractId(req.query.id || req.query.url);
+  if (!id) return res.status(400).json({ error: 'Song not found.' });
   const base = { id, kind: 'video', duration: null, thumbnail: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` };
   try {
     return res.json({ ...base, ...(await oembed(id)) });
   } catch {}
   try {
-    const j = JSON.parse(await runYtDlp(tools, ['-J', '--no-playlist', '--skip-download', '--', `https://www.youtube.com/watch?v=${id}`], { timeout: 60000 }));
+    const j = JSON.parse(await runYtDlpFast(tools, ['-J', '--no-playlist', '--skip-download', '--', watchUrl(id)], { timeout: 60000 }));
     res.json({ ...base, title: j.title, channel: j.channel || j.uploader || '', duration: j.duration ?? null });
   } catch (err) {
     res.status(502).json({ error: friendlyError(err.message) });
   }
 });
 
-// Expands a playlist / album link into its songs.
+// All the songs of a playlist (for "add playlist" without downloading anything).
+const playlistCache = new Map();
 app.get('/api/playlist', async (req, res) => {
-  const list = extractPlaylist(String(req.query.url || ''));
-  if (!list) return res.status(400).json({ error: "That doesn't look like a YouTube playlist link." });
+  const list = extractPlaylist(req.query.id || req.query.url);
+  if (!list) return res.status(400).json({ error: 'Playlist not found.' });
+  const hit = playlistCache.get(list);
+  if (hit && Date.now() - hit.t < 30 * 60 * 1000) return res.json(hit.data);
   try {
-    const out = await runYtDlp(tools, ['--flat-playlist', '-J', '--playlist-end', '200', '--', `https://www.youtube.com/playlist?list=${list}`], { timeout: 90000 });
+    const out = await runYtDlpFast(tools, ['--flat-playlist', '-J', '--playlist-end', '300', '--', `https://www.youtube.com/playlist?list=${list}`], { timeout: 120000 });
     const j = JSON.parse(out);
     const items = (j.entries || [])
-      .filter((e) => e && ID_RE.test(e.id))
+      .filter((e) => e && ID_RE.test(e.id) && !/^\[(private|deleted)/i.test(e.title || ''))
       .map((e) => ({
         id: e.id,
         kind: 'video',
@@ -196,86 +220,157 @@ app.get('/api/playlist', async (req, res) => {
         duration: e.duration ?? null,
         thumbnail: `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`,
       }));
-    res.json({ title: j.title || 'Playlist', items });
+    const data = {
+      id: list,
+      title: j.title || 'Playlist',
+      owner: j.channel || j.uploader || '',
+      description: String(j.description || '').slice(0, 300),
+      thumbnail: items[0] ? `https://i.ytimg.com/vi/${items[0].id}/hqdefault.jpg` : null,
+      items,
+    };
+    playlistCache.set(list, { t: Date.now(), data });
+    if (playlistCache.size > 100) playlistCache.delete(playlistCache.keys().next().value);
+    res.json(data);
   } catch (err) {
     res.status(502).json({ error: friendlyError(err.message) });
   }
 });
 
-// ---------- streaming: listen in Mantify's own player before (or without) downloading ----------
-// yt-dlp finds the audio's direct link once (cached until YouTube expires it); the server then
-// relays the audio to the app with seeking (HTTP Range) support.
-const streams = new Map(); // videoId -> { url, headers, type, expires, http }
-const resolving = new Map();
-
-function resolveStream(id) {
-  const hit = streams.get(id);
-  if (hit && hit.expires > Date.now()) return Promise.resolve(hit);
-  if (resolving.has(id)) return resolving.get(id);
-  const p = runYtDlp(tools, ['-j', '--no-playlist', '-f', 'ba[ext=m4a][protocol^=http]/ba[protocol^=http]/ba', '--', `https://www.youtube.com/watch?v=${id}`], { timeout: 60000 })
-    .then((out) => {
-      const j = JSON.parse(out);
-      if (!j.url) throw new Error('No audio found for this video.');
-      if (j.is_live) throw new Error('Live streams cannot be played here.');
-      const expireParam = Number(new URL(j.url).searchParams.get('expire')) * 1000;
-      const entry = {
-        url: j.url,
-        headers: j.http_headers || {},
-        type: j.ext === 'm4a' || String(j.acodec).startsWith('mp4a') ? 'audio/mp4' : j.ext === 'webm' ? 'audio/webm' : 'audio/mpeg',
-        http: String(j.protocol || 'https').startsWith('http'),
-        expires: (expireParam || Date.now() + 3 * 3600e3) - 10 * 60e3,
-      };
-      streams.set(id, entry);
-      if (streams.size > 300) streams.delete(streams.keys().next().value);
-      return entry;
-    })
-    .finally(() => resolving.delete(id));
-  resolving.set(id, p);
-  return p;
+// ---------- streaming: play in Mantify's own player before (or without) downloading ----------
+// yt-dlp finds the direct media link once (cached until it expires); the server then relays it
+// to the app with seeking (HTTP Range) support. Audio for songs, a 360p MP4 for videos.
+// The quick lookup (no JavaScript check) takes a few seconds; if the service refuses it or the link it
+// gives is refused, that song is looked up the full way from then on.
+// At most two lookups run at once (more only slow each other down). A song someone is waiting to
+// hear goes to the front; songs looked up ahead of time wait their turn.
+const lookups = { active: 0, max: 2, queue: [] };
+function pumpLookups() {
+  while (lookups.active < lookups.max && lookups.queue.length) {
+    const job = lookups.queue.shift();
+    job.started = true;
+    lookups.active++;
+    job
+      .fn()
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        lookups.active--;
+        pumpLookups();
+      });
+  }
+}
+function queueLookup(fn, urgent) {
+  const job = { fn, started: false };
+  job.promise = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
+  if (urgent) lookups.queue.unshift(job);
+  else lookups.queue.push(job);
+  pumpLookups();
+  return job;
+}
+function hurryLookup(job) {
+  const i = lookups.queue.indexOf(job);
+  if (i > 0) lookups.queue.unshift(...lookups.queue.splice(i, 1));
 }
 
-// Warm-up: lets the app prepare the next song in the queue so it starts instantly.
-app.get('/api/prepare/:id', (req, res) => {
-  if (!ID_RE.test(req.params.id)) return res.status(400).end();
-  resolveStream(req.params.id).catch(() => {});
-  res.status(202).end();
+function makeResolver(format, typeOf, { quickFirst = true } = {}) {
+  const cache = new Map();
+  const pending = new Map(); // id -> lookup job
+  const needsFull = new Set();
+  // ahead: looked up in advance (waits behind songs someone is about to hear).
+  const resolve = (id, { full = false, ahead = false } = {}) => {
+    const hit = cache.get(id);
+    if (hit && hit.expires > Date.now()) return Promise.resolve(hit);
+    if (pending.has(id)) {
+      const job = pending.get(id);
+      if (!ahead) hurryLookup(job);
+      return job.promise;
+    }
+    const args = ['-j', '--no-playlist', '-f', format, '--', watchUrl(id)];
+    const quick = quickFirst && !full && !needsFull.has(id);
+    const first = () => (quick ? runYtDlpFast(tools, args, { timeout: 90000 }) : runYtDlp(tools, args, { timeout: 90000, js: true }));
+    // The service's bot check comes and goes (it answers bursts of lookups with it): one more try
+    // the full way after a short pause usually gets through.
+    const lookup = () =>
+      first().catch(async (e) => {
+        if (!isBotCheck(e.message)) throw e;
+        await new Promise((r) => setTimeout(r, 2000));
+        return runYtDlp(tools, args, { timeout: 90000, js: true });
+      });
+    const job = queueLookup(lookup, !ahead);
+    pending.set(id, job);
+    job.promise = job.promise
+      .then((out) => {
+        const j = JSON.parse(out);
+        if (!j.url) throw new Error('Nothing to play was found for this song.');
+        if (j.is_live) throw new Error('Live streams cannot be played here.');
+        const expireParam = Number(new URL(j.url).searchParams.get('expire')) * 1000;
+        const entry = {
+          url: j.url,
+          headers: j.http_headers || {},
+          type: typeOf(j),
+          http: String(j.protocol || 'https').startsWith('http'),
+          expires: (expireParam || Date.now() + 3 * 3600e3) - 10 * 60e3,
+        };
+        cache.set(id, entry);
+        if (cache.size > 300) cache.delete(cache.keys().next().value);
+        return entry;
+      })
+      .finally(() => pending.delete(id));
+    return job.promise;
+  };
+  resolve.forget = (id) => cache.delete(id);
+  // The link from the quick lookup was refused: use the full lookup for this song from now on.
+  resolve.refused = (id) => {
+    cache.delete(id);
+    needsFull.add(id);
+    if (needsFull.size > 2000) needsFull.delete(needsFull.values().next().value);
+  };
+  return resolve;
+}
+
+const resolveAudio = makeResolver('ba[ext=m4a][protocol^=http]/ba[protocol^=http]/ba', (j) =>
+  j.ext === 'm4a' || String(j.acodec).startsWith('mp4a') ? 'audio/mp4' : j.ext === 'webm' ? 'audio/webm' : 'audio/mpeg',
+);
+// Format 18 is the 360p MP4 with picture and sound in one file: it plays and seeks in any browser.
+// The service only offers it after the JavaScript check, so videos skip the quick lookup.
+const resolveVideo = makeResolver('18/b[ext=mp4][height<=480][protocol^=http]/b[protocol^=http]/b', (j) => (j.ext === 'webm' ? 'video/webm' : 'video/mp4'), {
+  quickFirst: false,
 });
 
-app.get('/api/stream/:id', async (req, res) => {
-  const { id } = req.params;
-  if (!ID_RE.test(id)) return res.status(400).json({ error: 'Bad video id' });
+async function relay(req, res, id, resolver, fallback) {
+  if (!ID_RE.test(id)) return res.status(400).json({ error: 'Bad song id' });
   const abort = new AbortController();
   res.on('close', () => abort.abort());
 
   for (let attempt = 0; attempt < 2; attempt++) {
     let s;
     try {
-      s = await resolveStream(id);
+      s = await resolver(id);
     } catch (err) {
       return res.status(502).json({ error: friendlyError(err.message) });
     }
-    if (!s.http) return streamTranscoded(id, res, abort);
+    if (!s.http) return fallback(id, res, abort);
+    // Always ask the media server for a byte range: a request without one is held to about
+    // playback speed, while a ranged one comes at full speed (the app's look-ahead needs that).
+    const wantRange = req.headers.range;
     let up;
     try {
-      up = await fetch(s.url, { headers: { ...s.headers, ...(req.headers.range ? { Range: req.headers.range } : {}) }, signal: abort.signal });
+      up = await fetch(s.url, { headers: { ...s.headers, Range: wantRange || 'bytes=0-' }, signal: abort.signal });
     } catch {
       if (abort.signal.aborted) return;
-      streams.delete(id);
+      resolver.forget(id);
       continue;
     }
     if (up.status === 403 || up.status === 404 || up.status === 410) {
-      // The link expired or was refused: get a fresh one and try again.
-      streams.delete(id);
+      // The link expired or was refused: get a fresh one (the full way) and try again.
+      resolver.refused(id);
       up.body?.cancel().catch(() => {});
       continue;
     }
-    res.status(up.status);
-    res.set({
-      'Content-Type': s.type,
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'no-store',
-    });
-    for (const h of ['content-length', 'content-range']) {
+    // The app asked for the whole file: answer as a normal (200) whole-file reply.
+    const whole = !wantRange && up.status === 206;
+    res.status(whole ? 200 : up.status);
+    res.set({ 'Content-Type': s.type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' });
+    for (const h of whole ? ['content-length'] : ['content-length', 'content-range']) {
       const v = up.headers.get(h);
       if (v) res.set(h, v);
     }
@@ -284,14 +379,23 @@ app.get('/api/stream/:id', async (req, res) => {
       .on('error', () => res.destroy())
       .pipe(res);
   }
-  if (!res.headersSent) res.status(502).json({ error: 'YouTube refused to stream this song. Try downloading it instead.' });
+  if (!res.headersSent) res.status(502).json({ error: 'This song could not be streamed right now. Try again, or download it.' });
+}
+
+// Warm-up: lets the app prepare the next song in the queue so it starts instantly.
+app.get('/api/prepare/:id', (req, res) => {
+  if (!ID_RE.test(req.params.id)) return res.status(400).end();
+  (req.query.video === '1' ? resolveVideo : resolveAudio)(req.params.id, { ahead: true }).catch(() => {});
+  res.status(202).end();
 });
 
-// Rare fallback when YouTube only offers a segmented stream: convert to MP3 on the fly (no seeking).
-function streamTranscoded(id, res, abort) {
-  res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' });
-  const yt = spawn(tools.ytdlp, [...tools.baseArgs, '--no-playlist', '-q', '-f', 'ba/b', '-o', '-', '--', `https://www.youtube.com/watch?v=${id}`], { windowsHide: true });
-  const ff = spawn(tools.ffmpegBin, ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3', 'pipe:1'], { windowsHide: true });
+app.get('/api/stream/:id', (req, res) => relay(req, res, req.params.id, resolveAudio, streamTranscoded));
+app.get('/api/video/:id', (req, res) => relay(req, res, req.params.id, resolveVideo, videoRemuxed));
+
+function pipeline(args, ffArgs, res, abort, type) {
+  res.set({ 'Content-Type': type, 'Cache-Control': 'no-store' });
+  const yt = spawn(tools.ytdlp, [...tools.baseArgs, ...tools.jsArgs, '--no-playlist', '-q', ...args], { windowsHide: true });
+  const ff = spawn(tools.ffmpegBin, ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', ...ffArgs, 'pipe:1'], { windowsHide: true });
   yt.stdout.on('error', () => {});
   ff.stdin.on('error', () => {});
   yt.stdout.pipe(ff.stdin);
@@ -303,7 +407,15 @@ function streamTranscoded(id, res, abort) {
   ff.on('close', () => res.end());
 }
 
-// Same-origin copy of the YouTube thumbnail, so the app can store it as cover art.
+// Rare fallbacks when only a segmented stream is offered (no seeking in these).
+function streamTranscoded(id, res, abort) {
+  pipeline(['-f', 'ba/b', '-o', '-', '--', watchUrl(id)], ['-vn', '-c:a', 'libmp3lame', '-b:a', '192k', '-f', 'mp3'], res, abort, 'audio/mpeg');
+}
+function videoRemuxed(id, res, abort) {
+  pipeline(['-f', 'b[height<=480]/b', '-o', '-', '--', watchUrl(id)], ['-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-f', 'mp4'], res, abort, 'video/mp4');
+}
+
+// Same-origin copy of the cover picture, so the app can store it and read its colours.
 app.get('/api/thumb/:id', async (req, res) => {
   const { id } = req.params;
   if (!ID_RE.test(id)) return res.status(400).end();
@@ -318,6 +430,20 @@ app.get('/api/thumb/:id', async (req, res) => {
   res.status(404).end();
 });
 
+// Same-origin copy of any cover art URL from the music service (for colours / offline covers).
+app.get('/api/art', async (req, res) => {
+  const url = String(req.query.u || '');
+  if (!/^https:\/\/(i\.ytimg\.com|yt3\.googleusercontent\.com|lh3\.googleusercontent\.com|yt3\.ggpht\.com)\//.test(url)) return res.status(400).end();
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return res.status(404).end();
+    res.set({ 'Content-Type': r.headers.get('content-type') || 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
+    res.send(Buffer.from(await r.arrayBuffer()));
+  } catch {
+    res.status(404).end();
+  }
+});
+
 // Slot limiter so several devices converting at once don't overload the computer.
 let active = 0;
 const waiters = [];
@@ -329,7 +455,7 @@ const release = () => {
 };
 
 const files = new Map(); // fileId -> { path, name, tags, timer }
-const converted = new Map(); // `${videoId}:${bitrate}` -> fileId (re-downloads are instant)
+const converted = new Map(); // videoId -> fileId (re-downloads are instant)
 
 function registerFile(fileId, filePath, name, tags, cacheKey) {
   const timer = setTimeout(() => {
@@ -355,10 +481,9 @@ app.get('/api/convert', async (req, res) => {
     res.end();
   };
 
-  const id = extractId(req.query.url);
-  if (!id) return fail("That doesn't look like a YouTube link.");
+  const id = extractId(req.query.id || req.query.url);
+  if (!id) return fail('Song not found.');
   if (!tools.ffmpeg) return fail('ffmpeg is not installed on the server, so MP3 conversion is not possible.');
-  const bitrate = BITRATES.includes(Number(req.query.bitrate)) ? Number(req.query.bitrate) : 320;
   const q = req.query;
   const hints = {
     kind: q.kind === 'song' ? 'song' : 'video',
@@ -369,12 +494,14 @@ app.get('/api/convert', async (req, res) => {
     cover: String(q.cover || ''),
     duration: Number(q.duration) || null,
   };
+  // Logged-in users also get a copy saved in their account.
+  const keep = (mp3) => (q.t && q.key ? accounts.keepFile(String(q.t), String(q.key), mp3) : false);
 
-  const cacheKey = `${id}:${bitrate}`;
-  const cachedId = converted.get(cacheKey);
+  const cachedId = converted.get(id);
   const cached = cachedId && files.get(cachedId);
   if (cached && fs.existsSync(cached.path)) {
-    send('done', { fileId: cachedId, name: cached.name, size: fs.statSync(cached.path).size, meta: { id, ...cached.tags, duration: hints.duration, bitrate }, cached: true });
+    const cloud = keep(cached.path);
+    send('done', { fileId: cachedId, name: cached.name, size: fs.statSync(cached.path).size, meta: { id, ...cached.tags, duration: hints.duration, bitrate: BITRATE }, cloud, cached: true });
     return res.end();
   }
 
@@ -406,7 +533,7 @@ app.get('/api/convert', async (req, res) => {
     const { path: mp3, tags } = await convertToMp3({
       tools,
       id,
-      bitrate,
+      bitrate: BITRATE,
       outBase: path.join(TMP, fileId),
       hints,
       send,
@@ -414,9 +541,10 @@ app.get('/api/convert', async (req, res) => {
     });
     if (closed) return fs.rmSync(mp3, { force: true });
     const name = `${safeName(`${tags.artist} - ${tags.title}`)}.mp3`;
-    registerFile(fileId, mp3, name, tags, cacheKey);
-    console.log(`[convert] ${id} "${tags.artist} - ${tags.title}" ${bitrate}k in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-    send('done', { fileId, name, size: fs.statSync(mp3).size, meta: { id, ...tags, duration: hints.duration, bitrate } });
+    registerFile(fileId, mp3, name, tags, id);
+    const cloud = keep(mp3);
+    console.log(`[convert] ${id} "${tags.artist} - ${tags.title}" ${BITRATE}k in ${((Date.now() - t0) / 1000).toFixed(1)}s${cloud ? ' (saved to account)' : ''}`);
+    send('done', { fileId, name, size: fs.statSync(mp3).size, meta: { id, ...tags, duration: hints.duration, bitrate: BITRATE }, cloud });
     res.end();
   } catch (err) {
     if (!closed) {
@@ -430,7 +558,7 @@ app.get('/api/convert', async (req, res) => {
 
 app.get('/api/file/:fileId', (req, res) => {
   const f = files.get(req.params.fileId);
-  if (!f || !fs.existsSync(f.path)) return res.status(404).json({ error: 'This file has expired. Convert it again.' });
+  if (!f || !fs.existsSync(f.path)) return res.status(404).json({ error: 'This file has expired. Download the song again.' });
   res.download(f.path, f.name);
 });
 
@@ -449,10 +577,6 @@ app.get('/phone', (req, res) => {
 
 // ---------- Vue app ----------
 if (fs.existsSync(DIST)) {
-  app.get('/sw.js', (req, res) => {
-    res.set({ 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
-    res.sendFile(path.join(DIST, 'sw.js'));
-  });
   app.use('/assets', express.static(path.join(DIST, 'assets'), { immutable: true, maxAge: '1y' }));
   app.use(express.static(DIST, { index: false }));
   app.use((req, res, next) => {

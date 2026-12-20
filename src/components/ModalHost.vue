@@ -3,7 +3,7 @@ import { ref, computed, watch, nextTick } from 'vue';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import { ui, closeModal, toast } from '../store/ui.js';
-import { library, addToPlaylist } from '../store/library.js';
+import { library, addToPlaylist, webId } from '../store/library.js';
 import { newPlaylist } from '../store/actions.js';
 import { plural } from '../lib/format.js';
 
@@ -35,20 +35,22 @@ const pickerPlaylists = computed(() => {
   return q ? library.playlists.filter((p) => p.name.toLowerCase().includes(q)) : library.playlists;
 });
 
-const hasAll = (pl) => ui.modal.trackIds.every((id) => pl.trackIds.includes(id));
+// Items are saved tracks or catalog results (songs are streamed until they are downloaded).
+const idOf = (x) => (x.source ? x.id : webId(x.id));
+const hasAll = (pl) => ui.modal.items.length > 0 && ui.modal.items.every((x) => pl.trackIds.includes(idOf(x)));
 
 async function pick(pl) {
-  const ids = ui.modal.trackIds;
+  const items = ui.modal.items;
   closeModal(pl.id);
-  const added = await addToPlaylist(pl.id, ids);
+  const added = await addToPlaylist(pl.id, items);
   toast(added ? `Added to ${pl.name}` : `Already in ${pl.name}`);
 }
 
 async function pickNew() {
-  const ids = ui.modal.trackIds;
+  const items = ui.modal.items;
   closeModal(null);
   await nextTick();
-  await newPlaylist(ids, { navigate: false });
+  await newPlaylist(items, { navigate: false });
 }
 </script>
 
@@ -64,7 +66,7 @@ async function pickNew() {
         <label v-for="f in ui.modal.fields" :key="f.key" class="field">
           <span>{{ f.label }}</span>
           <textarea v-if="f.multiline" v-model="values[f.key]" class="input" :placeholder="f.placeholder" rows="3"></textarea>
-          <input v-else ref="firstInput" v-model="values[f.key]" class="input" :placeholder="f.placeholder" maxlength="120" />
+          <input v-else ref="firstInput" v-model="values[f.key]" class="input" :type="f.type || 'text'" :placeholder="f.placeholder" maxlength="120" />
         </label>
         <footer class="m-foot">
           <button type="button" class="btn btn-ghost" @click="closeModal(null)">Cancel</button>
@@ -122,13 +124,13 @@ async function pickNew() {
   padding: 16px;
 }
 .modal {
-  width: min(480px, 100%);
+  width: min(524px, 100%);
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
-  background: #1a1a1a;
-  border-radius: 12px;
-  padding: 22px 24px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  background: #282828;
+  border-radius: 8px;
+  padding: 24px;
+  box-shadow: 0 4px 60px rgba(0, 0, 0, 0.5);
 }
 .modal.small {
   width: min(400px, 100%);

@@ -1,8 +1,13 @@
-// The audio engine: queue, shuffle, repeat, equalizer, sleep timer, lock-screen controls.
+// The playback engine: queue, shuffle, repeat, equalizer, sleep timer, lock-screen controls,
+// and videos. Songs play through <audio> elements (they keep playing on a locked phone); videos play
+// through a <video> element that the video player screens show. Every control in the app (player
+// bar, full-screen player, video controls, keyboard, lock screen) drives the same playback.
 import { reactive, computed, watch } from 'vue';
-import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, findByYoutubeId } from './library.js';
+import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay } from './library.js';
+import { inCloud, cloudAudioUrl } from './account.js';
 import { toast } from './ui.js';
-import { apiUrl } from './net.js';
+import { apiUrl, canReachServer } from './net.js';
+import { processCover } from '../lib/media.js';
 
 const STORAGE_KEY = 'mantify.player';
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -21,9 +26,41 @@ export const EQ_PRESETS = {
   Loudness: [5, 3, 0, 0, -1, 0, -1, -3, 4, 2],
 };
 
-const audio = new Audio();
-audio.preload = 'auto';
-audio.crossOrigin = 'anonymous'; // lets the equalizer work on streamed songs too
+// ---------- the media elements ----------
+// Two audio elements take turns: one plays, the other holds the next song ready, so the next song
+// starts the instant this one ends (no pause while the player sets itself up again).
+const makeAudio = () => {
+  const a = new Audio();
+  a.preload = 'auto';
+  a.crossOrigin = 'anonymous'; // lets the equalizer work on streamed songs too
+  return a;
+};
+const audioEls = [makeAudio(), makeAudio()];
+let audioEl = audioEls[0]; // the audio element in use
+let spareAudio = audioEls[1]; // the next song waits here (see readySpare)
+let spareKey = null; // which loaded-ahead song spareAudio holds
+// iPhones may refuse to start a second element while locked, so there one element is reused.
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+const videoEl = document.createElement('video');
+videoEl.preload = 'auto';
+videoEl.crossOrigin = 'anonymous';
+videoEl.playsInline = true;
+videoEl.setAttribute('playsinline', '');
+videoEl.setAttribute('webkit-playsinline', '');
+videoEl.className = 'mantify-video';
+
+// The video lives here while no video screen is open (it keeps playing, as sound only).
+const holder = document.createElement('div');
+holder.className = 'video-holder';
+holder.setAttribute('aria-hidden', 'true');
+holder.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;overflow:hidden;opacity:0;pointer-events:none';
+document.body.appendChild(holder);
+holder.appendChild(videoEl);
+
+let el = audioEl; // the element playing now
+const allMedia = [...audioEls, videoEl];
+export const videoElement = videoEl;
 
 // 0.1 s of silence, used to unlock audio on iPhones (see unlock() below).
 const SILENT = (() => {
@@ -37,12 +74,16 @@ const SILENT = (() => {
   for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
   return URL.createObjectURL(new Blob([v.buffer], { type: 'audio/wav' }));
 })();
-const isSilent = () => audio.src === SILENT;
+const isSilent = (m = audioEl) => m.src === SILENT;
 
-let saved = {};
-try {
-  saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-} catch {}
+function loadSaved() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+const saved = loadSaved();
 
 export const player = reactive({
   queue: [], // track ids in play order
@@ -51,185 +92,421 @@ export const player = reactive({
   context: null, // { type, id, name } - "Playing from"
   playing: false,
   loading: false,
+  waiting: false, // buffering
   currentTime: 0,
   duration: 0,
+  buffered: 0, // seconds loaded ahead
   volume: saved.volume ?? 0.8,
   muted: saved.muted ?? false,
   shuffle: saved.shuffle ?? false,
   repeat: saved.repeat ?? 'off', // off | all | one
   speed: saved.speed ?? 1,
+  video: false, // showing the video of the current song
+  source: '', // device | account | stream | video
   sleepAt: null,
   sleepEndOfTrack: false,
   eq: { enabled: saved.eq?.enabled ?? false, preset: saved.eq?.preset ?? 'Flat', gains: saved.eq?.gains ?? [...EQ_PRESETS.Flat] },
 });
 
-// Songs streamed from YouTube that aren't downloaded (yet). Queue ids look like "yt:<videoId>".
-export const streamTracks = reactive(saved.streamTracks || {});
-const isStreamId = (id) => typeof id === 'string' && id.startsWith('yt:');
-
-/** A library song or a streamed YouTube song, by queue id. */
-export function getPlayable(id) {
-  if (isStreamId(id)) return streamTracks[id] || null;
-  return getTrack(id);
-}
-
-export function toStreamTrack(v) {
-  return {
-    id: `yt:${v.id}`,
-    youtubeId: v.id,
-    stream: true,
-    kind: v.kind || 'video',
-    title: v.title || 'YouTube video',
-    artist: v.artist || String(v.channel || '').replace(/\s+-\s+Topic$/i, '') || 'YouTube',
-    channel: v.channel || '',
-    album: v.album || '',
-    duration: v.duration || null,
-    artUrl: v.cover || (v.kind === 'song' ? v.thumbnail : `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`),
-    thumbnail: v.thumbnail || `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`,
-    cover: null,
-    color: null,
-    liked: false,
-  };
-}
-
+export const getPlayable = (id) => getTrack(id);
 export const currentTrack = computed(() => getPlayable(player.queue[player.index]) || null);
-export const upNext = computed(() => player.queue.slice(player.index + 1).map(getPlayable).filter(Boolean));
+export const upNext = computed(() =>
+  player.queue
+    .map((id, i) => ({ i, track: getPlayable(id) }))
+    .slice(player.index + 1)
+    .filter((x) => x.track),
+);
+export const hasVideo = (t) => Boolean(t && t.youtubeId);
 
-audio.volume = player.muted ? 0 : player.volume;
+for (const m of allMedia) m.volume = player.muted ? 0 : player.volume;
 
 // ---------- persistence ----------
 let persistTimer = null;
 function persist() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        queue: player.queue,
-        original: player.original,
-        index: player.index,
-        context: player.context,
-        time: audio.currentTime || 0,
-        volume: player.volume,
-        muted: player.muted,
-        shuffle: player.shuffle,
-        repeat: player.repeat,
-        speed: player.speed,
-        eq: player.eq,
-        streamTracks: Object.fromEntries(player.queue.filter(isStreamId).map((id) => [id, streamTracks[id]]).filter(([, t]) => t)),
-      }),
-    );
+    const extra = {};
+    for (const id of player.queue) {
+      if (transient[id]) extra[id] = { ...transient[id], cover: null };
+    }
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          queue: player.queue,
+          original: player.original,
+          index: player.index,
+          context: player.context,
+          time: el.currentTime || player.currentTime || 0,
+          video: player.video,
+          volume: player.volume,
+          muted: player.muted,
+          shuffle: player.shuffle,
+          repeat: player.repeat,
+          speed: player.speed,
+          eq: player.eq,
+          streamTracks: extra,
+        }),
+      );
+    } catch {}
   }, 400);
 }
-watch(() => [player.queue.length, player.index, player.volume, player.muted, player.shuffle, player.repeat, player.speed, player.eq.enabled, player.eq.preset, player.context], persist, { deep: true });
+watch(() => [player.queue.length, player.index, player.volume, player.muted, player.shuffle, player.repeat, player.speed, player.video, player.eq.enabled, player.eq.preset, player.context], persist, { deep: true });
 
 /** Restores the last queue (paused) once the library is loaded. */
 export function initPlayer() {
-  const queue = (saved.queue || []).filter((id) => getPlayable(id));
+  const s = loadSaved();
+  for (const [id, t] of Object.entries(s.streamTracks || {})) if (!getTrack(id) && t?.id) transient[id] = t;
+  const queue = (s.queue || []).filter((id) => getPlayable(id));
   if (!queue.length) return;
   player.queue = queue;
-  player.original = saved.original ? saved.original.filter((id) => getPlayable(id)) : null;
-  player.context = saved.context || null;
-  const idx = Math.min(Math.max(0, queue.indexOf(saved.queue?.[saved.index])), queue.length - 1);
-  load(idx, { autoplay: false, startAt: saved.time || 0 });
+  player.original = s.original ? s.original.filter((id) => getPlayable(id)) : null;
+  player.context = s.context || null;
+  player.video = false; // videos don't resume by themselves
+  const idx = Math.min(Math.max(0, queue.indexOf(s.queue?.[s.index])), queue.length - 1);
+  load(idx, { autoplay: false, startAt: s.time || 0 });
+}
+
+/** Stops everything and empties the queue (used when logging out). */
+export function resetPlayer() {
+  clearAhead();
+  for (const m of allMedia) {
+    m.pause();
+    m.removeAttribute('src');
+    m.load();
+  }
+  Object.assign(player, { queue: [], original: null, index: -1, context: null, playing: false, loading: false, currentTime: 0, duration: 0, video: false, source: '' });
+  localStorage.removeItem(STORAGE_KEY);
 }
 
 // ---------- loading & playback ----------
 let loadToken = 0;
 let objectUrl = null;
 
-function setSource(src, startAt) {
-  audio.src = src;
-  audio.defaultPlaybackRate = player.speed;
-  audio.playbackRate = player.speed;
+function use(target) {
+  if (el !== target) {
+    const old = el;
+    el = target;
+    old.pause();
+    old.removeAttribute('src');
+    old.load();
+  }
+  el.defaultPlaybackRate = player.speed;
+  el.playbackRate = player.speed;
+  el.volume = player.muted ? 0 : player.volume;
+}
+
+function setSource(target, src, startAt) {
+  use(target);
+  el.src = src;
+  aheadSwitched(src);
+  el.defaultPlaybackRate = player.speed;
+  el.playbackRate = player.speed;
   if (startAt > 0) {
-    audio.addEventListener('loadedmetadata', () => (audio.currentTime = Math.min(startAt, audio.duration - 1 || startAt)), { once: true });
+    const m = el;
+    m.addEventListener('loadedmetadata', () => (m.currentTime = Math.min(startAt, (m.duration || startAt + 1) - 1)), { once: true });
   }
 }
 
-async function load(i, { autoplay = true, startAt = 0 } = {}) {
+/** The next song is already set up in the spare audio element: switch to it (no set-up pause). */
+function swapToSpare(startAt) {
+  const next = spareAudio;
+  spareAudio = audioEl; // the finished element waits for the song after (use() empties it)
+  audioEl = next;
+  spareKey = null;
+  use(audioEl);
+  aheadSwitched(audioEl.src);
+  if (Number.isFinite(audioEl.duration) && audioEl.duration > 0) player.duration = audioEl.duration;
+  if (startAt > 0) {
+    const m = audioEl;
+    const go = () => (m.currentTime = Math.min(startAt, (m.duration || startAt + 1) - 1));
+    if (m.readyState >= 1) go();
+    else m.addEventListener('loadedmetadata', go, { once: true });
+  }
+}
+
+async function load(i, { autoplay = true, startAt = 0, video } = {}) {
   const id = player.queue[i];
-  if (!id) return;
+  const t = getPlayable(id);
+  if (!t) return;
+  if (video !== undefined) player.video = video;
+  if (player.video && !hasVideo(t)) player.video = false;
   player.index = i;
   player.currentTime = startAt;
-  player.duration = getPlayable(id)?.duration || 0;
+  player.duration = t.duration || 0;
+  player.buffered = 0;
   player.loading = true;
+  player.waiting = false;
   const token = ++loadToken;
-
-  // A YouTube song: play the downloaded copy if we have it (works offline), otherwise stream it.
-  let libraryId = id;
-  if (isStreamId(id)) {
-    const local = findByYoutubeId(id.slice(3));
-    if (local) libraryId = local.id;
-    else {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      objectUrl = null;
-      setSource(apiUrl(`/api/stream/${id.slice(3)}`), startAt); // set right away: keeps the tap "gesture" on iPhones
-      updateMediaSession();
-      persist();
-      prepareNext();
-      if (autoplay) await play();
-      return;
-    }
+  if (objectUrl) {
+    URL.revokeObjectURL(objectUrl);
+    objectUrl = null;
   }
 
+  // Sources, best first: the video (if asked for), the file on this device, the copy in your
+  // account, then streaming. URLs are set right away to keep the tap "gesture" on iPhones.
+  if (player.video) {
+    const early = takeAhead(t, true);
+    if (!early && !canReachServer.value) {
+      player.video = false;
+      toast("Videos need a connection. Playing the song instead.");
+    } else {
+      player.source = 'video';
+      setSource(videoEl, early || apiUrl(`/api/video/${t.youtubeId}`), startAt);
+      return started(t, token, autoplay);
+    }
+  }
+  if (!t.downloaded) {
+    // Already loaded in the background while the previous song played: starts with no wait.
+    const early = takeAhead(t, false);
+    if (early) {
+      player.source = inCloud(t.id) ? 'account' : 'stream';
+      const spareReady = spareKey === aheadKey(t, false) && spareAudio.src === early && spareAudio.readyState >= 2 && !spareAudio.error;
+      if (spareReady) swapToSpare(startAt);
+      else setSource(audioEl, early, startAt);
+      return started(t, token, autoplay);
+    }
+    if (inCloud(t.id)) {
+      player.source = 'account';
+      setSource(audioEl, cloudAudioUrl(t.id), startAt);
+      return started(t, token, autoplay);
+    }
+    if (t.youtubeId) {
+      player.source = 'stream';
+      setSource(audioEl, apiUrl(`/api/stream/${t.youtubeId}`), startAt);
+      return started(t, token, autoplay);
+    }
+  }
   let blob = null;
   try {
-    blob = await getAudio(libraryId);
+    blob = await getAudio(t.id);
   } catch {}
   if (token !== loadToken) return;
   if (!blob) {
+    if (t.youtubeId) {
+      // The file was cleared from this device: stream it instead.
+      updateTrack(t.id, { downloaded: false });
+      player.source = 'stream';
+      setSource(audioEl, apiUrl(`/api/stream/${t.youtubeId}`), startAt);
+      return started(t, token, autoplay);
+    }
     player.loading = false;
-    toast("This song's file is missing from storage.");
+    toast("This song's file is missing from this device.");
     return;
   }
-  if (objectUrl) URL.revokeObjectURL(objectUrl);
   objectUrl = URL.createObjectURL(blob);
-  setSource(objectUrl, startAt);
+  player.source = 'device';
+  setSource(audioEl, objectUrl, startAt);
+  return started(t, token, autoplay);
+}
+
+async function started(t, token, autoplay) {
   updateMediaSession();
   persist();
-  prepareNext();
-  if (autoplay) {
-    await play();
-    markPlayed(libraryId);
+  findColor(t);
+  if (!autoplay) return;
+  await play();
+  if (token !== loadToken) return;
+  markPlayed(t.id);
+  recordPlay(t);
+}
+
+// ---------- the next songs load while this one plays (zero wait between songs) ----------
+// Once a song is playing, the next streamed songs (or the next video) are downloaded whole into
+// memory in the background. When the song ends, the next one starts from memory at once. Songs
+// saved on this device need nothing.
+const AHEAD_SONGS = 2;
+const AHEAD_VIDEOS = 1;
+const AHEAD_MAX_BYTES = 80 * 1024 * 1024;
+const ahead = new Map(); // key -> { url, size, ctrl, loading, failed }
+let aheadInUse = null; // the key the playing song came from (kept until the song changes)
+let aheadRun = 0;
+let aheadTimer = null;
+const aheadKey = (t, video) => `${video ? 'v' : 'a'}:${t.id}`;
+
+/** The source to load a track ahead from, or null if it needs none (or can't be). */
+function aheadSrc(t, video) {
+  if (!t?.youtubeId) return null;
+  if (video) return apiUrl(`/api/video/${t.youtubeId}`);
+  if (t.downloaded) return null;
+  return inCloud(t.id) ? cloudAudioUrl(t.id) : apiUrl(`/api/stream/${t.youtubeId}`);
+}
+
+/** The tracks that come next, in the order they will play. */
+function comingUp(count) {
+  const out = [];
+  const n = player.queue.length;
+  for (let k = 1; k < n && out.length < count; k++) {
+    let i = player.index + k;
+    if (i >= n) {
+      if (player.repeat !== 'all') break;
+      i -= n;
+    }
+    if (i === player.index) break;
+    const t = getPlayable(player.queue[i]);
+    if (t) out.push(t);
   }
+  return out;
 }
 
-// Ask the server to get the next streamed song ready, so it starts without delay.
-function prepareNext() {
-  const nextId = player.queue[player.index + 1];
-  if (isStreamId(nextId) && !findByYoutubeId(nextId.slice(3))) fetch(apiUrl(`/api/prepare/${nextId.slice(3)}`)).catch(() => {});
+function dropAhead(key) {
+  const e = ahead.get(key);
+  if (!e) return;
+  if (key === spareKey) clearSpare();
+  e.ctrl?.abort();
+  if (e.url) URL.revokeObjectURL(e.url);
+  ahead.delete(key);
 }
 
-/** Plays YouTube search results in Mantify's player (streamed until downloaded). */
-export function playYouTube(items, startIndex = 0, context = null) {
-  const ids = items.map((v) => {
-    const t = toStreamTrack(v);
-    streamTracks[t.id] = t;
-    return t.id;
-  });
-  playList(ids, startIndex, context || { type: 'youtube', name: 'YouTube' });
+function clearSpare() {
+  spareKey = null;
+  if (!spareAudio.getAttribute('src') || isSilent(spareAudio)) return;
+  spareAudio.removeAttribute('src');
+  spareAudio.load();
+}
+
+/** Puts the very next song (once loaded) into the spare audio element, set up and ready to play. */
+function readySpare() {
+  const t = comingUp(1)[0];
+  const key = t && !player.video && !IOS ? aheadKey(t, false) : null;
+  const url = key ? ahead.get(key)?.url : null;
+  if (!url) {
+    if (spareKey && spareKey !== key) clearSpare();
+    return;
+  }
+  if (spareKey === key && spareAudio.src === url) return;
+  spareAudio.src = url;
+  spareAudio.load();
+  spareKey = key;
+}
+
+/** A ready copy of this track, if one was loaded ahead. A half-loaded one is dropped (it streams). */
+function takeAhead(t, video) {
+  const key = aheadKey(t, video);
+  const e = ahead.get(key);
+  if (!e) return null;
+  if (e.url) return e.url;
+  dropAhead(key); // still loading: streaming it directly is quicker than waiting
+  return null;
+}
+
+/** Called once the player has its new source: frees the copy the previous song played from. */
+function aheadSwitched(src) {
+  let now = null;
+  for (const [key, e] of ahead) if (e.url && e.url === src) now = key;
+  const prev = aheadInUse;
+  aheadInUse = now;
+  if (prev && prev !== now) dropAhead(prev);
+}
+
+async function fetchAhead(key, src) {
+  const old = ahead.get(key);
+  const entry = { url: null, size: 0, ctrl: new AbortController(), loading: null, failed: old?.failed || 0 };
+  ahead.set(key, entry);
+  entry.loading = (async () => {
+    try {
+      const res = await fetch(src, { signal: entry.ctrl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (blob.size < 20000) throw new Error('too small');
+      if (ahead.get(key) !== entry) return; // no longer wanted
+      entry.size = blob.size;
+      entry.url = URL.createObjectURL(blob);
+    } catch {
+      entry.failed++;
+    } finally {
+      entry.loading = null;
+      entry.ctrl = null;
+    }
+  })();
+  await entry.loading;
+}
+
+async function fillAhead() {
+  const run = ++aheadRun;
+  if (!canReachServer.value || navigator.connection?.saveData || player.index < 0) return;
+  const video = player.video;
+  const want = comingUp(video ? AHEAD_VIDEOS : AHEAD_SONGS)
+    .filter((t) => !video || hasVideo(t))
+    .map((t) => ({ key: aheadKey(t, video), src: aheadSrc(t, video), t }))
+    .filter((w) => w.src);
+  for (const key of [...ahead.keys()]) if (key !== aheadInUse && !want.some((w) => w.key === key)) dropAhead(key);
+  readySpare();
+  // One at a time, in play order: the music service answers bursts of lookups with a bot check.
+  let retry = false;
+  for (const w of want) {
+    if (run !== aheadRun) return;
+    const have = ahead.get(w.key);
+    if (have?.url) continue;
+    if (have?.loading) {
+      await have.loading;
+      readySpare();
+      continue;
+    }
+    if (have && have.failed >= 3) continue;
+    const used = [...ahead.values()].reduce((s, e) => s + e.size, 0);
+    if (used > AHEAD_MAX_BYTES) return;
+    await fetchAhead(w.key, w.src);
+    if (!ahead.get(w.key)?.url) retry = true;
+    else if (run === aheadRun) readySpare();
+  }
+  // Something could not be loaded (often a moment's refusal): try again a little later.
+  if (retry && run === aheadRun) fillAheadSoon(20000);
+}
+
+/** Starts (or re-plans) loading ahead a moment from now, once the playing song has its start. */
+function fillAheadSoon(delay = 1500) {
+  clearTimeout(aheadTimer);
+  aheadTimer = setTimeout(fillAhead, delay);
+}
+
+function clearAhead() {
+  aheadRun++;
+  clearTimeout(aheadTimer);
+  aheadInUse = null;
+  for (const key of [...ahead.keys()]) dropAhead(key);
+  clearSpare();
+}
+
+// When the queue changes (songs added, moved, shuffled, repeat) the plan follows, while playing.
+watch(
+  () => [player.queue.slice(player.index, player.index + 4).join(), player.video, player.repeat, player.shuffle],
+  () => player.playing && fillAheadSoon(800),
+);
+
+// Songs that have never been downloaded have no colour yet: take it from their picture.
+const colorTried = new Set();
+async function findColor(t) {
+  if (t.color || !t.youtubeId || colorTried.has(t.id)) return;
+  colorTried.add(t.id);
+  try {
+    const url = t.artUrl && !/i\.ytimg\.com/.test(t.artUrl) ? apiUrl(`/api/art?u=${encodeURIComponent(t.artUrl)}`) : apiUrl(`/api/thumb/${t.youtubeId}`);
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const { color } = await processCover(await res.blob(), 64);
+    if (color) updateTrack(t.id, { color });
+  } catch {}
 }
 
 export async function play() {
-  if (!audio.src || isSilent()) {
+  if (!el.src || isSilent(el)) {
     if (player.queue.length) return load(Math.max(0, player.index));
     return;
   }
   if (player.eq.enabled) applyEq();
   if (eqCtx && eqCtx.state === 'suspended') eqCtx.resume().catch(() => {});
   try {
-    await audio.play();
+    await el.play();
   } catch (e) {
     if (e.name !== 'AbortError') player.playing = false;
   }
 }
 
-export const pause = () => audio.pause();
-export const toggle = () => (audio.paused ? play() : pause());
+export const pause = () => el.pause();
+export const toggle = () => (el.paused ? play() : pause());
 
-/** Plays a list of track ids, starting at startIndex. */
-export function playList(ids, startIndex = 0, context = null) {
+/** Plays a list of track ids, starting at startIndex. options.video: show videos. */
+export function playList(ids, startIndex = 0, context = null, { video = false } = {}) {
   if (!ids.length) return;
   player.context = context;
   if (player.shuffle) {
@@ -237,12 +514,25 @@ export function playList(ids, startIndex = 0, context = null) {
     const rest = ids.filter((_, i) => i !== startIndex);
     player.original = [...ids];
     player.queue = [first, ...shuffled(rest)];
-    load(0);
+    load(0, { video });
   } else {
     player.original = null;
     player.queue = [...ids];
-    load(startIndex);
+    load(startIndex, { video });
   }
+}
+
+/** Track ids for saved songs, playing songs or catalog search results. */
+export const idsFor = (list) => list.map((x) => resolveTrack(x).id);
+
+/** Plays tracks or catalog items (search results are streamed until downloaded). */
+export function playTracks(list, startIndex = 0, context = null, options = {}) {
+  playList(idsFor(list), startIndex, context, options);
+}
+
+/** Plays videos in Mantify's own video player. */
+export function playVideos(list, startIndex = 0, context = null) {
+  playTracks(list, startIndex, context, { video: true });
 }
 
 /** Plays a whole list in random order. */
@@ -263,7 +553,7 @@ export function next() {
 }
 
 export function prev() {
-  if (audio.currentTime > 3 || player.index <= 0) {
+  if (el.currentTime > 3 || player.index <= 0) {
     seek(0);
     return;
   }
@@ -272,32 +562,45 @@ export function prev() {
 
 export function seek(t) {
   if (!Number.isFinite(t)) return;
-  audio.currentTime = Math.max(0, Math.min(t, audio.duration || t));
-  player.currentTime = audio.currentTime;
+  el.currentTime = Math.max(0, Math.min(t, el.duration || t));
+  player.currentTime = el.currentTime;
   updatePosition();
 }
-export const seekBy = (d) => seek(audio.currentTime + d);
+export const seekBy = (d) => seek(el.currentTime + d);
 
 export function setVolume(v) {
   player.volume = Math.max(0, Math.min(1, v));
   player.muted = player.volume === 0;
-  audio.volume = player.volume;
+  for (const m of allMedia) m.volume = player.volume;
 }
 export function toggleMute() {
   player.muted = !player.muted;
   if (!player.muted && player.volume === 0) player.volume = 0.5;
-  audio.volume = player.muted ? 0 : player.volume;
+  for (const m of allMedia) m.volume = player.muted ? 0 : player.volume;
 }
 
 export function setSpeed(s) {
   player.speed = s;
-  audio.defaultPlaybackRate = s;
-  audio.playbackRate = s;
+  for (const m of allMedia) {
+    m.defaultPlaybackRate = s;
+    m.playbackRate = s;
+  }
   updatePosition();
 }
 
 export function cycleRepeat() {
   player.repeat = player.repeat === 'off' ? 'all' : player.repeat === 'all' ? 'one' : 'off';
+}
+
+/** Switches the current song between its video and sound only, keeping the position. */
+export function setVideoMode(on) {
+  const t = currentTrack.value;
+  if (!t) return;
+  if (on && !hasVideo(t)) return toast('This song has no video.');
+  if (on === player.video) return;
+  if (on && !canReachServer.value) return toast('Videos need a connection to the Mantify server.');
+  const at = el.currentTime || player.currentTime;
+  load(player.index, { autoplay: player.playing || on, startAt: at, video: on });
 }
 
 function shuffled(arr) {
@@ -329,13 +632,15 @@ export function toggleShuffle() {
 }
 
 // ---------- queue editing ----------
-export function addToQueue(ids) {
+export function addToQueue(list) {
+  const ids = idsFor(list);
   if (!player.queue.length) return playList(ids, 0, null);
   player.queue.push(...ids);
   if (player.original) player.original.push(...ids);
 }
 
-export function playNext(ids) {
+export function playNext(list) {
+  const ids = idsFor(list);
   if (!player.queue.length) return playList(ids, 0, null);
   player.queue.splice(player.index + 1, 0, ...ids);
   if (player.original) {
@@ -359,7 +664,7 @@ export function clearUpNext() {
   if (player.original) player.original = [...player.queue];
 }
 
-/** Called when a song is deleted from the library. */
+/** Called when a song can no longer be played at all (an imported file was deleted). */
 export function forgetTrack(id) {
   const wasCurrent = player.queue[player.index] === id;
   const before = player.queue.slice(0, player.index).filter((x) => x === id).length;
@@ -367,9 +672,9 @@ export function forgetTrack(id) {
   if (player.original) player.original = player.original.filter((x) => x !== id);
   player.index -= before;
   if (wasCurrent) {
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
+    el.pause();
+    el.removeAttribute('src');
+    el.load();
     if (player.queue.length) load(Math.min(player.index, player.queue.length - 1), { autoplay: player.playing });
     else {
       player.index = -1;
@@ -378,70 +683,143 @@ export function forgetTrack(id) {
   }
 }
 
-// ---------- audio events ----------
+// ---------- video screens ----------
+// Screens that show the video register their box; the newest one shows it.
+const hosts = [];
+function placeVideo() {
+  const target = hosts[hosts.length - 1] || holder;
+  if (videoEl.parentNode !== target) target.appendChild(videoEl); // moving keeps it playing
+}
+export function attachVideo(box) {
+  if (!hosts.includes(box)) hosts.push(box);
+  placeVideo();
+}
+export function detachVideo(box) {
+  const i = hosts.indexOf(box);
+  if (i >= 0) hosts.splice(i, 1);
+  placeVideo();
+}
+
+// ---------- media events ----------
 let lastPersist = 0;
-audio.addEventListener('play', () => {
-  if (isSilent()) return;
-  player.playing = true;
-  setPlaybackState('playing');
-});
-audio.addEventListener('pause', () => {
-  if (isSilent()) return;
-  player.playing = false;
-  setPlaybackState('paused');
-  persist();
-});
-audio.addEventListener('timeupdate', () => {
-  if (isSilent()) return;
-  player.currentTime = audio.currentTime;
-  if (Date.now() - lastPersist > 3000) {
-    lastPersist = Date.now();
+const mine = (e) => e.target === el && !isSilent(el);
+
+function updateBuffered() {
+  const b = el.buffered;
+  const t = el.currentTime;
+  for (let i = 0; i < b.length; i++) {
+    if (b.start(i) <= t + 0.5 && b.end(i) >= t) {
+      player.buffered = b.end(i);
+      return;
+    }
+  }
+  player.buffered = t;
+}
+
+// Reads the server's reason when a stream fails (e.g. the song is unavailable).
+async function explainFailure(src, fallback) {
+  try {
+    if (src.startsWith('/') || src.startsWith('http')) {
+      const r = await fetch(src, { headers: { Range: 'bytes=0-1' } });
+      if (!r.ok) {
+        const j = await r.json().catch(() => null);
+        if (j?.error) return toast(j.error);
+      }
+    }
+  } catch {}
+  toast(fallback);
+}
+
+for (const m of allMedia) {
+  m.addEventListener('play', (e) => {
+    if (!mine(e)) return;
+    player.playing = true;
+    setPlaybackState('playing');
+  });
+  m.addEventListener('playing', (e) => {
+    if (!mine(e)) return;
+    player.waiting = false;
+    player.loading = false;
+    // Now that this song is under way, load the next ones (sooner when this one plays from memory).
+    fillAheadSoon(el.src.startsWith('blob:') ? 300 : 1500);
+  });
+  m.addEventListener('waiting', (e) => mine(e) && (player.waiting = true));
+  m.addEventListener('canplay', (e) => {
+    if (!mine(e)) return;
+    player.waiting = false;
+    player.loading = false;
+  });
+  m.addEventListener('pause', (e) => {
+    if (!mine(e)) return;
+    player.playing = false;
+    setPlaybackState('paused');
     persist();
+  });
+  m.addEventListener('progress', (e) => mine(e) && updateBuffered());
+  m.addEventListener('timeupdate', (e) => {
+    if (!mine(e)) return;
+    player.currentTime = el.currentTime;
+    updateBuffered();
+    if (Date.now() - lastPersist > 3000) {
+      lastPersist = Date.now();
+      persist();
+      updatePosition();
+    }
+  });
+  m.addEventListener('durationchange', (e) => {
+    if (!mine(e) || !Number.isFinite(el.duration)) return;
+    player.duration = el.duration;
+    const t = currentTrack.value;
+    if (t && (!t.duration || Math.abs(t.duration - el.duration) > 1.5)) updateTrack(t.id, { duration: el.duration });
     updatePosition();
-  }
-});
-audio.addEventListener('durationchange', () => {
-  if (isSilent() || !Number.isFinite(audio.duration)) return;
-  player.duration = audio.duration;
-  const t = currentTrack.value;
-  if (t && (!t.duration || Math.abs(t.duration - audio.duration) > 1.5)) updateTrack(t.id, { duration: audio.duration });
-  updatePosition();
-});
-audio.addEventListener('ended', () => {
-  if (isSilent()) return;
-  if (player.sleepEndOfTrack) {
-    cancelSleep();
-    toast('Sleep timer: goodnight 🌙');
-    return;
-  }
-  if (player.repeat === 'one') {
-    audio.currentTime = 0;
-    play();
-  } else if (player.index < player.queue.length - 1) {
-    load(player.index + 1);
-  } else if (player.repeat === 'all' && player.queue.length) {
-    load(0);
-  } else {
-    audio.currentTime = 0;
-    player.currentTime = 0;
-  }
-});
-audio.addEventListener('error', () => {
-  if (!audio.src || isSilent()) return;
-  player.playing = false;
-  toast('This song could not be played.');
-});
+  });
+  m.addEventListener('ended', (e) => {
+    if (!mine(e)) return;
+    if (player.sleepEndOfTrack) {
+      cancelSleep();
+      toast('Sleep timer: goodnight');
+      return;
+    }
+    if (player.repeat === 'one') {
+      el.currentTime = 0;
+      play();
+    } else if (player.index < player.queue.length - 1) {
+      load(player.index + 1);
+    } else if (player.repeat === 'all' && player.queue.length) {
+      load(0);
+    } else {
+      el.currentTime = 0;
+      player.currentTime = 0;
+    }
+  });
+  m.addEventListener('error', (e) => {
+    if (!mine(e) || !el.getAttribute('src')) return;
+    const src = el.currentSrc || el.src;
+    player.playing = false;
+    player.loading = false;
+    player.waiting = false;
+    if (el === videoEl) {
+      // No video right now: carry on with the song.
+      const at = player.currentTime;
+      toast("The video can't be played right now. Playing the song instead.");
+      load(player.index, { autoplay: true, startAt: at, video: false });
+      return;
+    }
+    explainFailure(src, 'This song could not be played.');
+  });
+}
 
 // iPhones only allow sound after a tap; unlock the audio element on the first one.
 function unlock() {
   window.removeEventListener('pointerdown', unlock, true);
-  if (audio.src) return;
-  audio.src = SILENT;
-  audio
-    .play()
-    .then(() => isSilent() && audio.pause())
-    .catch(() => {})
-    .finally(() => isSilent() && audio.removeAttribute('src'));
+  for (const a of audioEls) {
+    if (a.src) continue;
+    a.src = SILENT;
+    a.play()
+      .then(() => isSilent(a) && a.pause())
+      .catch(() => {})
+      .finally(() => isSilent(a) && a.removeAttribute('src'));
+  }
 }
 window.addEventListener('pointerdown', unlock, true);
 
@@ -462,9 +840,9 @@ function setPlaybackState(s) {
   if (ms) ms.playbackState = s;
 }
 function updatePosition() {
-  if (!ms || !ms.setPositionState || !Number.isFinite(audio.duration) || !audio.duration) return;
+  if (!ms || !ms.setPositionState || !Number.isFinite(el.duration) || !el.duration) return;
   try {
-    ms.setPositionState({ duration: audio.duration, playbackRate: audio.playbackRate || 1, position: Math.min(audio.currentTime, audio.duration) });
+    ms.setPositionState({ duration: el.duration, playbackRate: el.playbackRate || 1, position: Math.min(el.currentTime, el.duration) });
   } catch {}
 }
 if (ms) {
@@ -508,17 +886,18 @@ export function cancelSleep(pauseNow = true) {
   if (pauseNow && wasEnd) pause();
 }
 function fadeOutAndStop() {
-  const start = audio.volume;
+  const m = el;
+  const start = m.volume;
   let step = 0;
   const iv = setInterval(() => {
     step++;
-    audio.volume = Math.max(0, start * (1 - step / 25));
+    m.volume = Math.max(0, start * (1 - step / 25));
     if (step >= 25) {
       clearInterval(iv);
       pause();
-      audio.volume = player.muted ? 0 : player.volume;
+      m.volume = player.muted ? 0 : player.volume;
       player.sleepAt = null;
-      toast('Sleep timer: goodnight 🌙');
+      toast('Sleep timer: goodnight');
     }
   }, 200);
 }
@@ -533,7 +912,6 @@ function ensureEqGraph() {
   if (!AC) return false;
   try {
     eqCtx = new AC();
-    const source = eqCtx.createMediaElementSource(audio);
     eqPreamp = eqCtx.createGain();
     eqFilters = EQ_BANDS.map((freq, i) => {
       const f = eqCtx.createBiquadFilter();
@@ -542,7 +920,7 @@ function ensureEqGraph() {
       f.Q.value = 1.1;
       return f;
     });
-    source.connect(eqPreamp);
+    for (const m of allMedia) eqCtx.createMediaElementSource(m).connect(eqPreamp);
     eqFilters.reduce((prevNode, f) => (prevNode.connect(f), f), eqPreamp).connect(eqCtx.destination);
     return true;
   } catch {

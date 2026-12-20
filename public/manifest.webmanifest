@@ -1,7 +1,7 @@
 {
   "name": "Mantify",
   "short_name": "Mantify",
-  "description": "Get music from YouTube as MP3 and play it with playlists.",
+  "description": "Stream music and videos, download songs as MP3 and play them with playlists.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",

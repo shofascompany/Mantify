@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Mantify</string>
+    <string name="title_activity_main">Mantify</string>
+    <string name="package_name">com.mantify.app</string>
+    <string name="custom_url_scheme">com.mantify.app</string>
+    <string name="playback_channel">Now playing</string>
+    <string name="playback_channel_description">The song that is playing, with play, pause, next and previous.</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_next">Next</string>
+    <string name="action_previous">Previous</string>
+</resources>

@@ -62,6 +62,21 @@ export async function processCover(blob, size = 512) {
   }
 }
 
+/** A small square JPEG as a data URL (synced with your account, so it must stay small). */
+export async function imageDataUrl(blob, size = 160, quality = 0.72) {
+  if (!blob) return null;
+  try {
+    const img = await loadImage(blob);
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', quality);
+  } catch {
+    return null;
+  }
+}
+
 /** Reads the duration of an audio blob (seconds), or null. */
 export function audioDuration(blob) {
   return new Promise((resolve) => {

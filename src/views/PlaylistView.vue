@@ -1,130 +1,257 @@
 <script setup>
-import { ref, computed, watchEffect, onBeforeUnmount } from 'vue';
+// A playlist, Liked Songs or Downloads. Songs in a playlist stream until you download them; the
+// Download button downloads the whole playlist (and removes the downloads when tapped again).
+import { ref, computed, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
 import TrackList from '../components/TrackList.vue';
 import PlayButton from '../components/PlayButton.vue';
-import { library, likedTracks, getPlaylist, tracksFor, addToPlaylist, getTrack } from '../store/library.js';
-import { player, playList, shufflePlay, toggle } from '../store/player.js';
-import { ui, toast } from '../store/ui.js';
-import { editPlaylist, openPlaylistMenu, changePlaylistCover } from '../store/actions.js';
+import UserAvatar from '../components/UserAvatar.vue';
+import DownloadButton from '../components/DownloadButton.vue';
+import { library, likedTracks, downloadedTracks, getPlaylist, tracksFor, addToPlaylist, getTrack, trackFromItem, webId } from '../store/library.js';
+import { player, currentTrack, playList, shufflePlay, toggle, toggleShuffle } from '../store/player.js';
+import { downloads, downloadStatus, cancelAll } from '../store/downloads.js';
+import { searchCatalog } from '../store/catalog.js';
+import { canReachServer } from '../store/net.js';
+import { account, isLoggedIn } from '../store/account.js';
+import { toast } from '../store/ui.js';
+import { editPlaylist, openPlaylistMenu, changePlaylistCover, downloadAll, removeAllDownloads, importFromDevice } from '../store/actions.js';
+import { usePageTop } from '../lib/pageTop.js';
 import { plural, formatTotal } from '../lib/format.js';
 
 const props = defineProps({
   id: { type: String, default: null },
-  liked: { type: Boolean, default: false },
+  special: { type: String, default: null }, // liked | downloads
 });
+const router = useRouter();
 
-const pl = computed(() => (props.liked ? null : getPlaylist(props.id)));
-const tracks = computed(() => (props.liked ? likedTracks.value : pl.value ? tracksFor(pl.value.trackIds) : []));
-const name = computed(() => (props.liked ? 'Liked Songs' : pl.value?.name || ''));
-const ctx = computed(() => (props.liked ? { type: 'liked', name: 'Liked Songs' } : { type: 'playlist', id: props.id, name: name.value }));
+const pl = computed(() => (props.special ? null : getPlaylist(props.id)));
+const tracks = computed(() => {
+  if (props.special === 'liked') return likedTracks.value;
+  if (props.special === 'downloads') return downloadedTracks.value;
+  return pl.value ? tracksFor(pl.value.trackIds) : [];
+});
+const name = computed(() => (props.special === 'liked' ? 'Liked Songs' : props.special === 'downloads' ? 'Downloads' : pl.value?.name || ''));
+const ctx = computed(() => (props.special ? { type: props.special, name: name.value } : { type: 'playlist', id: props.id, name: name.value }));
 const total = computed(() => tracks.value.reduce((s, t) => s + (t.duration || 0), 0));
 const color = computed(() => {
-  if (props.liked) return '#4b2a9c';
-  const first = pl.value && pl.value.trackIds.map(getTrack).find((t) => t?.color);
-  return first?.color || '#3a3a5a';
+  if (props.special === 'liked') return '#5038a0';
+  if (props.special === 'downloads') return '#1b6b3f';
+  return tracks.value.find((t) => t.color)?.color || '#535353';
 });
-const playingHere = computed(
-  () => player.playing && player.context?.type === ctx.value.type && (props.liked || player.context.id === props.id),
-);
-
-watchEffect(() => {
-  ui.topTitle = name.value;
-  ui.topColor = color.value;
+const owner = computed(() => {
+  if (pl.value?.owner) return pl.value.owner;
+  return isLoggedIn.value ? account.user.name : 'You';
 });
-onBeforeUnmount(() => {
-  ui.topTitle = '';
-  ui.topColor = null;
-});
+const playingHere = computed(() => player.context?.type === ctx.value.type && (props.special || player.context.id === props.id) && !!currentTrack.value);
 
 function playAll() {
   if (playingHere.value) return toggle();
   if (tracks.value.length) playList(tracks.value.map((t) => t.id), 0, ctx.value);
 }
+function shuffleAll() {
+  if (!tracks.value.length) return;
+  if (playingHere.value) return toggleShuffle();
+  shufflePlay(tracks.value.map((t) => t.id), ctx.value);
+}
+usePageTop(() => ({ title: name.value, color: color.value, play: tracks.value.length ? playAll : null, playing: playingHere.value && player.playing }));
 
-// "Add songs" finder for playlists
+// ---------- downloading the whole list ----------
+const downloadable = computed(() => tracks.value.filter((t) => t.youtubeId || t.inDownloads));
+const doneCount = computed(() => tracks.value.filter((t) => t.downloaded).length);
+const busyCount = computed(() => tracks.value.filter((t) => ['queued', 'working'].includes(downloadStatus(t.id).state)).length);
+const allDone = computed(() => tracks.value.length > 0 && doneCount.value === tracks.value.length);
+const dlPct = computed(() => (tracks.value.length ? doneCount.value / tracks.value.length : 0));
+function toggleDownload() {
+  if (allDone.value || (busyCount.value === 0 && doneCount.value > 0 && doneCount.value === downloadable.value.length)) return removeAllDownloads(tracks.value, `“${name.value}”`);
+  downloadAll(tracks.value);
+}
+const activeJobs = computed(() => downloads.jobs.filter((j) => j.phase !== 'done' && j.phase !== 'error' && j.phase !== 'cancelled').length);
+
+// ---------- find songs to add (catalog + your library) ----------
 const showFinder = ref(false);
 const findQuery = ref('');
-const candidates = computed(() => {
+const findResults = ref([]);
+const finding = ref(false);
+const findError = ref('');
+let findTimer = null;
+let findToken = 0;
+watch(findQuery, (q) => {
+  clearTimeout(findTimer);
+  findError.value = '';
+  if (!q.trim()) {
+    findResults.value = [];
+    finding.value = false;
+    return;
+  }
+  finding.value = true;
+  findTimer = setTimeout(async () => {
+    const mine = ++findToken;
+    try {
+      const r = canReachServer.value ? await searchCatalog('songs', q) : [];
+      if (mine === findToken) findResults.value = r.slice(0, 12);
+    } catch (e) {
+      if (mine === findToken) findError.value = e.message;
+    } finally {
+      if (mine === findToken) finding.value = false;
+    }
+  }, 400);
+});
+const libraryMatches = computed(() => {
   if (!pl.value) return [];
   const q = findQuery.value.trim().toLowerCase();
-  return library.tracks
-    .filter((t) => !pl.value.trackIds.includes(t.id))
-    .filter((t) => !q || `${t.title} ${t.artist}`.toLowerCase().includes(q))
-    .slice(0, 30);
+  if (!q) return [];
+  return library.tracks.filter((t) => !pl.value.trackIds.includes(t.id) && `${t.title} ${t.artist}`.toLowerCase().includes(q)).slice(0, 5);
 });
+const catalogTracks = computed(() => findResults.value.map((r) => getTrack(webId(r.id)) || trackFromItem(r)));
+const inPlaylist = (t) => pl.value?.trackIds.includes(t.id);
 async function add(t) {
-  await addToPlaylist(pl.value.id, [t.id]);
+  await addToPlaylist(pl.value.id, [t]);
   toast(`Added to ${pl.value.name}`);
 }
+watch(
+  () => props.id,
+  () => {
+    findQuery.value = '';
+    showFinder.value = false;
+  },
+);
 </script>
 
 <template>
-  <div v-if="liked || pl" class="page playlist">
+  <div v-if="special || pl" class="page playlist">
     <header class="page-header ph" :style="{ '--tint': color }">
-      <button class="ph-cover" :disabled="liked" :title="liked ? '' : 'Change cover image'" @click="!liked && changePlaylistCover(pl)">
-        <CoverArt :playlist="pl" :liked="liked" />
-        <span v-if="!liked" class="cover-edit"><Icon name="image" :size="28" /><span>Choose photo</span></span>
+      <button v-if="pl" class="ph-cover" title="Choose photo" @click="changePlaylistCover(pl)">
+        <CoverArt :playlist="pl" />
+        <span class="cover-edit"><Icon name="edit" :size="40" /><span>Choose photo</span></span>
       </button>
+      <div v-else class="ph-cover"><CoverArt :liked="special === 'liked'" :downloads="special === 'downloads'" /></div>
+
       <div class="ph-info">
-        <span class="ph-kind">Playlist</span>
-        <h1 class="ph-name" :class="{ long: name.length > 22 }" @click="pl && editPlaylist(pl)">{{ name }}</h1>
-        <p v-if="pl?.description" class="ph-desc muted">{{ pl.description }}</p>
+        <span class="ph-kind desktop-only">{{ pl?.origin ? 'Public playlist' : 'Playlist' }}</span>
+        <h1 class="ph-name" :class="{ long: name.length > 18, xlong: name.length > 36 }" :title="pl ? 'Edit details' : ''" @click="pl && editPlaylist(pl)">{{ name }}</h1>
+        <p v-if="pl?.description" class="ph-desc">{{ pl.description }}</p>
+        <p v-else-if="special === 'downloads'" class="ph-desc">Songs you can play without internet. They're saved on this device{{ isLoggedIn ? ' and in your account' : '' }}.</p>
         <p class="ph-meta">
-          <img src="/icon.svg" alt="" class="ph-logo" />
-          <strong>Mantify</strong>
-          <span class="muted"> · {{ plural(tracks.length, 'song') }}<template v-if="total">, {{ formatTotal(total) }}</template></span>
+          <UserAvatar v-if="!pl?.owner" :size="24" />
+          <img v-else src="/icon.svg" alt="" class="ph-logo" />
+          <strong>{{ owner }}</strong>
+          <span class="dot">•</span>
+          <span>{{ plural(tracks.length, 'song') }}<template v-if="total">, <span class="muted">{{ formatTotal(total) }}</span></template></span>
         </p>
       </div>
     </header>
 
-    <div class="actions">
-      <PlayButton :playing="playingHere" :size="56" :disabled="!tracks.length" @click="playAll" />
-      <button class="icon-btn big" :class="{ active: player.shuffle }" title="Shuffle play" :disabled="!tracks.length" @click="shufflePlay(tracks.map((t) => t.id), ctx)">
-        <Icon name="shuffle" :size="28" />
-      </button>
-      <template v-if="pl">
-        <button class="icon-btn big" :class="{ active: showFinder }" title="Add songs" @click="showFinder = !showFinder"><Icon name="plus" :size="28" /></button>
-        <button class="icon-btn big" title="More options" @click="openPlaylistMenu($event, pl)"><Icon name="more" :size="28" /></button>
-      </template>
-    </div>
-
-    <TrackList v-if="tracks.length" :tracks="tracks" :context="ctx" :playlist-id="pl ? pl.id : null" />
-
-    <div v-else-if="liked" class="empty">
-      <h3>Songs you like will appear here</h3>
-      <p>Save songs by tapping the heart icon.</p>
-      <router-link to="/library" class="btn btn-white">Find songs</router-link>
-    </div>
-
-    <section v-if="pl && (showFinder || !tracks.length)" class="finder">
-      <hr v-if="tracks.length" />
-      <h2 class="section-title">Let's find something for your playlist</h2>
-      <div class="search-field find-input">
-        <Icon name="search" :size="16" />
-        <input v-model="findQuery" class="input" placeholder="Search your songs" />
+    <div class="page-body" :style="{ '--tint': color }">
+      <div class="actions">
+        <PlayButton :playing="playingHere && player.playing" :size="56" :disabled="!tracks.length" @click="playAll" />
+        <button class="icon-btn big" :class="{ active: playingHere && player.shuffle }" :title="`Shuffle ${name}`" :disabled="!tracks.length" @click="shuffleAll">
+          <Icon name="shuffle" :size="28" />
+        </button>
+        <button
+          v-if="tracks.length && special !== 'downloads'"
+          class="icon-btn big dl-toggle"
+          :class="{ done: allDone }"
+          :title="allDone ? 'Remove download' : busyCount ? `Downloading ${doneCount} of ${tracks.length}` : 'Download'"
+          @click="toggleDownload"
+        >
+          <svg v-if="busyCount" class="ring" viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="15" class="ring-bg" />
+            <circle cx="18" cy="18" r="15" class="ring-fg" :style="{ strokeDashoffset: 94.25 * (1 - dlPct) }" />
+          </svg>
+          <Icon :name="allDone ? 'download-done' : busyCount ? 'stop' : 'download-circle'" :size="busyCount ? 14 : 32" />
+        </button>
+        <button v-if="pl" class="icon-btn big" :title="`More options for ${name}`" @click="openPlaylistMenu($event, pl)"><Icon name="more" :size="32" /></button>
+        <span class="grow"></span>
+        <span v-if="busyCount" class="dl-status">Downloading {{ doneCount }} of {{ tracks.length }}</span>
+        <template v-if="special === 'downloads'">
+          <button v-if="activeJobs" class="btn btn-outline btn-sm" @click="cancelAll">Cancel downloads</button>
+          <button class="btn btn-outline btn-sm" @click="importFromDevice"><Icon name="upload" :size="14" /> Import songs</button>
+        </template>
       </div>
-      <div v-for="t in candidates" :key="t.id" class="cand">
-        <CoverArt :track="t" class="cand-cover" />
-        <div class="cand-text">
-          <div class="ellipsis">{{ t.title }}</div>
-          <div class="ellipsis muted">{{ t.artist }}</div>
+
+      <TrackList
+        v-if="tracks.length"
+        :tracks="tracks"
+        :context="ctx"
+        :playlist-id="pl ? pl.id : null"
+        :download-pill="special === 'downloads'"
+      />
+
+      <div v-else class="empty">
+        <template v-if="special === 'liked'">
+          <Icon name="heart" :size="56" class="empty-icon" />
+          <h3>Songs you like will appear here</h3>
+          <p class="muted">Save songs by tapping the plus icon.</p>
+          <button class="btn btn-white" @click="router.push({ name: 'search' })">Find songs</button>
+        </template>
+        <template v-else-if="special === 'downloads'">
+          <Icon name="download-circle" :size="56" class="empty-icon" />
+          <h3>Download songs to listen offline</h3>
+          <p class="muted">Tap Download on any song or playlist. Each song is saved as a 320 kbps MP3.</p>
+          <button class="btn btn-white" @click="router.push({ name: 'search' })">Find songs</button>
+        </template>
+        <template v-else>
+          <h3 class="small-empty">This playlist is empty</h3>
+          <p class="muted">Find songs below and add them. They play straight away; download them whenever you like.</p>
+        </template>
+      </div>
+
+      <!-- add songs -->
+      <section v-if="pl" class="finder">
+        <div v-if="!showFinder && tracks.length" class="finder-toggle">
+          <button class="section-link" @click="showFinder = true">Find more</button>
         </div>
-        <button class="btn btn-outline add" @click="add(t)">Add</button>
-      </div>
-      <p v-if="!library.tracks.length" class="muted">
-        Your library is empty. <router-link to="/youtube" class="accent-text">Get songs from YouTube</router-link> first.
-      </p>
-      <p v-else-if="!candidates.length" class="muted">No more songs to add{{ findQuery ? ' for this search' : '' }}.</p>
-    </section>
+        <template v-if="showFinder || !tracks.length">
+          <div class="finder-head">
+            <div>
+              <h2 class="section-title">Let's find something for your playlist</h2>
+              <div class="search-field finder-field">
+                <Icon name="search" :size="18" />
+                <input v-model="findQuery" class="input filled" placeholder="Search for songs" />
+                <button v-if="findQuery" class="icon-btn clear" aria-label="Clear" @click="findQuery = ''"><Icon name="close" :size="16" /></button>
+              </div>
+            </div>
+            <button v-if="tracks.length" class="icon-btn" aria-label="Close" title="Close" @click="(showFinder = false), (findQuery = '')"><Icon name="close" :size="22" /></button>
+          </div>
+
+          <div v-if="libraryMatches.length" class="find-group">
+            <div class="find-label">In your library</div>
+            <div v-for="t in libraryMatches" :key="t.id" class="find-row">
+              <CoverArt :track="t" class="find-cover" />
+              <div class="find-text">
+                <div class="ellipsis">{{ t.title }}</div>
+                <div class="ellipsis muted small">{{ t.artist }}</div>
+              </div>
+              <button class="btn btn-outline btn-sm" @click="add(t)">Add</button>
+            </div>
+          </div>
+
+          <div v-if="finding" class="find-loading"><span class="spinner"></span></div>
+          <p v-else-if="findError" class="muted">{{ findError }}</p>
+          <p v-else-if="findQuery && !canReachServer" class="muted">Searching needs the Mantify server.</p>
+          <div v-else-if="catalogTracks.length" class="find-group">
+            <div v-for="t in catalogTracks" :key="t.id" class="find-row">
+              <CoverArt :track="t" class="find-cover" />
+              <div class="find-text">
+                <div class="ellipsis"><span v-if="t.explicit" class="explicit">E</span>{{ t.title }}</div>
+                <div class="ellipsis muted small">{{ t.artist }}<template v-if="t.album"> · {{ t.album }}</template></div>
+              </div>
+              <DownloadButton :track="t" :size="20" class="desktop-only" />
+              <button class="btn btn-outline btn-sm" :disabled="inPlaylist(t)" @click="add(t)">{{ inPlaylist(t) ? 'Added' : 'Add' }}</button>
+            </div>
+          </div>
+        </template>
+      </section>
+    </div>
   </div>
 
   <div v-else class="page">
     <div class="empty" style="padding-top: 120px">
-      <h3>Playlist not found</h3>
-      <p>It may have been deleted.</p>
-      <router-link to="/library" class="btn btn-white">Go to Your Library</router-link>
+      <h3>Couldn't find that playlist</h3>
+      <p class="muted">It may have been deleted on another device.</p>
+      <button class="btn btn-white" @click="router.push('/')">Home</button>
     </div>
   </div>
 </template>
@@ -134,19 +261,20 @@ async function add(t) {
   display: flex;
   align-items: flex-end;
   gap: 24px;
-  padding-bottom: 28px;
+  padding-top: 72px;
+  padding-bottom: 24px;
+  min-height: 340px;
 }
 .ph-cover {
   position: relative;
   width: 232px;
   flex: none;
-  border-radius: 8px;
+  border-radius: 4px;
   overflow: hidden;
-  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 4px 60px rgba(0, 0, 0, 0.5);
 }
-.ph-cover:disabled {
-  cursor: default;
-  opacity: 1;
+.ph-cover :deep(.cover) {
+  border-radius: 4px;
 }
 .cover-edit {
   position: absolute;
@@ -156,125 +284,199 @@ async function add(t) {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: rgba(0, 0, 0, 0.6);
-  font-weight: 700;
+  background: rgba(0, 0, 0, 0.7);
   opacity: 0;
   transition: opacity 0.15s;
+  font-size: 15px;
 }
-.ph-cover:not(:disabled):hover .cover-edit {
+.ph-cover:hover .cover-edit {
   opacity: 1;
 }
 .ph-info {
   min-width: 0;
+  flex: 1;
 }
 .ph-kind {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
 }
 .ph-name {
-  font-size: clamp(36px, 6vw, 84px);
+  font-size: clamp(32px, 6vw, 96px);
   font-weight: 900;
   letter-spacing: -0.04em;
-  line-height: 1.02;
+  line-height: 1.05;
   margin: 8px 0 12px;
-  cursor: pointer;
+  cursor: default;
   word-break: break-word;
 }
 .ph-name.long {
-  font-size: clamp(30px, 4vw, 52px);
+  font-size: clamp(32px, 4.5vw, 72px);
+}
+.ph-name.xlong {
+  font-size: clamp(28px, 3vw, 48px);
+}
+.pl .ph-name,
+.ph-cover + .ph-info .ph-name[title] {
+  cursor: pointer;
 }
 .ph-desc {
+  color: rgba(255, 255, 255, 0.7);
   font-size: 14px;
   margin-bottom: 8px;
 }
 .ph-meta {
-  font-size: 14px;
   display: flex;
   align-items: center;
-  gap: 4px;
   flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px;
 }
 .ph-logo {
-  width: 22px;
-  margin-right: 2px;
+  width: 24px;
+  height: 24px;
+}
+.dot {
+  margin: 0 2px;
 }
 .actions {
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin: 4px 0 18px;
+  gap: 24px;
+  padding: 24px 0;
 }
 .icon-btn.big {
-  width: 48px;
-  height: 48px;
+  width: 40px;
+  height: 40px;
+}
+.grow {
+  flex: 1;
+}
+.dl-toggle {
+  position: relative;
+}
+.dl-toggle.done {
+  color: var(--accent);
+}
+.ring {
+  position: absolute;
+  inset: 4px;
+  transform: rotate(-90deg);
+}
+.ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 3;
+}
+.ring-fg {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-dasharray: 94.25;
+  transition: stroke-dashoffset 0.3s;
+}
+.dl-status {
+  color: var(--muted);
+  font-size: 14px;
+}
+.small-empty {
+  font-size: 20px;
 }
 .finder {
-  margin-top: 24px;
-}
-.finder hr {
-  border: 0;
+  margin-top: 32px;
+  padding-top: 24px;
   border-top: 1px solid var(--line);
-  margin-bottom: 28px;
 }
-.find-input {
-  max-width: 380px;
-  margin: 14px 0 12px;
+.finder-toggle {
+  display: flex;
+  justify-content: flex-end;
 }
-.cand {
+.finder-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.finder-field {
+  margin-top: 16px;
+  width: min(380px, 100%);
+}
+.finder-field .clear {
+  position: absolute;
+  right: 4px;
+}
+.find-group {
+  margin-bottom: 16px;
+}
+.find-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  margin: 8px 0;
+}
+.find-row {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 8px;
-  border-radius: 6px;
+  margin: 0 -8px;
+  border-radius: 4px;
 }
-.cand:hover {
-  background: #1a1a1a;
+.find-row:hover {
+  background: rgba(255, 255, 255, 0.1);
 }
-.cand-cover {
+.find-cover {
   width: 40px;
 }
-.cand-text {
+.find-text {
   flex: 1;
   min-width: 0;
-  font-size: 14px;
 }
-.cand-text .muted {
-  font-size: 13px;
+.small {
+  font-size: 14px;
   margin-top: 2px;
 }
-.add {
-  height: 32px;
-  padding: 0 16px;
+.find-loading {
+  display: flex;
+  justify-content: center;
+  padding: 24px;
 }
+
 @media (max-width: 899px) {
   .ph {
     flex-direction: column;
     align-items: center;
     text-align: center;
     gap: 16px;
+    padding-top: calc(56px + var(--safe-t));
+    min-height: 0;
+    padding-bottom: 8px;
   }
   .ph-cover {
-    width: min(60vw, 240px);
+    width: min(60vw, 260px);
   }
   .ph-info {
     width: 100%;
+    text-align: left;
   }
-  .ph-name {
-    font-size: 30px;
-    margin: 4px 0 8px;
-  }
-  .ph-name.long {
+  .ph-name,
+  .ph-name.long,
+  .ph-name.xlong {
     font-size: 24px;
-  }
-  .ph-meta {
-    justify-content: center;
+    letter-spacing: -0.01em;
+    margin: 0 0 8px;
   }
   .actions {
-    gap: 8px;
+    gap: 16px;
+    padding: 12px 0 16px;
   }
-  .actions .play-btn {
-    order: 10;
-    margin-left: auto;
+  .actions :deep(.play-btn) {
+    order: 9;
+  }
+  .grow {
+    order: 5;
+  }
+  .dl-status {
+    display: none;
   }
 }
 </style>

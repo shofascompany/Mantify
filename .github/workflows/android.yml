@@ -1,0 +1,109 @@
+# Builds the Mantify Android app and puts Mantify.apk on the repo's Releases page.
+# Runs when app files change on main, or by hand: Actions > Android APK > Run workflow.
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64    the signing keystore (mantify-release.p12), base64
+#   ANDROID_KEYSTORE_PASSWORD  its password
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'index.html'
+      - 'vite.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.json'
+      - 'android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write # to create releases
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Get the signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::The signing key is missing. Add the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets under Settings > Secrets and variables > Actions, then run this workflow again."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/mantify-release.p12"
+          if ! keytool -list -storetype pkcs12 -keystore "$RUNNER_TEMP/mantify-release.p12" -storepass "$PASSWORD" -alias mantify > /dev/null; then
+            echo "::error::The signing key secrets don't work together. Paste them again exactly as they are in the two .txt files."
+            exit 1
+          fi
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the app
+        run: npm run build
+
+      - name: Copy the app into the Android project
+        run: npx cap sync android
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          MANTIFY_BUILD_NUMBER: ${{ github.run_number }}
+          MANTIFY_KEYSTORE_FILE: ${{ runner.temp }}/mantify-release.p12
+          MANTIFY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Mantify.apk"
+
+      - name: Keep the APK with this run
+        uses: actions/upload-artifact@v5
+        with:
+          name: Mantify-${{ env.VERSION }}
+          path: Mantify.apk
+          if-no-files-found: error
+
+      - name: Publish it on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          **To install:** open this page on your Android phone, tap **Mantify.apk** below, then open the download. The first time, Android asks you to allow installing apps from your browser: allow it. A newer Mantify.apk installs over the old one and keeps your music.
+
+          **To connect:** start the Mantify server on your computer (`npm start` or `start-mantify.bat`) and keep the phone on the same Wi-Fi. In the app, open **Settings > Server address**, type the address the server window shows, for example `http://192.168.1.20:5000`, and tap **Save**.
+          EOF
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            gh release upload "v$VERSION" Mantify.apk --clobber
+          else
+            gh release create "v$VERSION" Mantify.apk \
+              --target "$GITHUB_SHA" \
+              --title "Mantify $VERSION (Android)" \
+              --notes-file notes.md \
+              --latest
+          fi

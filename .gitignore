@@ -5,3 +5,8 @@ cookies.txt
 data/
 certs/
 .env
+# Android signing keys: they live in GitHub secrets, never in the repo
+*.p12
+*.jks
+*.keystore
+ANDROID_KEYSTORE_*.txt

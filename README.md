@@ -23,6 +23,14 @@ The server window prints the addresses:
 
 On the phone, open the browser menu and tap **Add to Home screen** to get a Mantify icon.
 
+## Android app
+
+On your Android phone, download **[Mantify.apk](https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk)** (the newest version; older ones are on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it to install. The first time, Android asks you to allow installing apps from your browser.
+
+The app still needs the Mantify server running on your computer, with the phone on the same Wi-Fi. In the app, open **Settings > Server address**, type the address the server window shows (for example `http://192.168.1.20:5000`) and tap **Save**.
+
+GitHub builds a new APK whenever app files change on `main` (see [.github/workflows/android.yml](.github/workflows/android.yml)). To build one by hand, open the **Actions** tab, choose **Android APK** and click **Run workflow**. Every APK is signed with the key in the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` repository secrets. Keep a backup of that key: Android won't install an update signed with a different key over the old app.
+
 ## Using it
 
 - **Search**: type in the search bar. Results show songs, videos and playlists under the exact names the catalog gives them.

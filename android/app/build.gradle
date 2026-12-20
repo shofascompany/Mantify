@@ -7,14 +7,20 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// Set by the GitHub workflow that builds the downloadable APK (.github/workflows/android.yml).
+// Each build gets a higher version number, and every APK is signed with the same key, so a new
+// APK installs over the old one and keeps the app's data.
+def buildNumber = System.getenv("MANTIFY_BUILD_NUMBER")
+def keystoreFile = System.getenv("MANTIFY_KEYSTORE_FILE")
+
 android {
     namespace = "com.mantify.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.mantify.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode = buildNumber ? buildNumber.toInteger() : 1
+        versionName = buildNumber ? "1.0.${buildNumber}" : "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -22,10 +28,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (keystoreFile) {
+                storeFile = file(keystoreFile)
+                storeType = "pkcs12"
+                storePassword = System.getenv("MANTIFY_KEYSTORE_PASSWORD")
+                keyAlias = "mantify"
+                keyPassword = System.getenv("MANTIFY_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystoreFile) {
+                signingConfig = signingConfigs.release
+            }
         }
     }
 }

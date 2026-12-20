@@ -16,6 +16,7 @@ import { canReachServer } from '../store/net.js';
 import { toast, openMenu } from '../store/ui.js';
 import { playAlbum, saveAlbum, removePlaylist, downloadAll, openItem, playItem, isItemPlaying, openItemMenu, goToArtist } from '../store/actions.js';
 import { usePageTop } from '../lib/pageTop.js';
+import { prepareFirstSongs } from '../lib/intent.js';
 import { colorOf } from '../lib/artColor.js';
 import { plural, formatTotal } from '../lib/format.js';
 
@@ -89,6 +90,7 @@ function more(e) {
     { title: album.value?.title, subtitle: album.value?.label },
   );
 }
+prepareFirstSongs(() => tracks.value);
 usePageTop(() => ({ title: album.value?.title || '', color: color.value, play: tracks.value.length ? playAll : null, playing: playingHere.value && player.playing }));
 </script>
 

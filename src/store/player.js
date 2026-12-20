@@ -3,7 +3,7 @@
 // through a <video> element that the video player screens show. Every control in the app (player
 // bar, full-screen player, video controls, keyboard, lock screen) drives the same playback.
 import { reactive, computed, watch } from 'vue';
-import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay } from './library.js';
+import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
 import { inCloud, cloudAudioUrl } from './account.js';
 import { toast } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
@@ -428,6 +428,42 @@ async function fetchAhead(key, src) {
   await entry.loading;
 }
 
+// ---------- looking songs up before they're chosen ----------
+// The first time a song is played, the server needs a few seconds to find its stream. The app tells
+// it early what is likely to play next: the coming songs in the queue, the top search results, a
+// song you point at or press. Several asked together share one lookup on the server.
+const prepared = new Map(); // 'a:id' / 'v:id' (with ! when urgent) -> when asked
+
+/** The catalog id to look up for a track, catalog item or id, or null if it plays without one. */
+function streamIdOf(x, video) {
+  if (!x) return null;
+  if (typeof x === 'string') return x;
+  if ('youtubeId' in x) {
+    if (!x.youtubeId) return null;
+    return video || !(x.downloaded || inCloud(x.id)) ? x.youtubeId : null;
+  }
+  if (x.kind && x.kind !== 'song' && x.kind !== 'video') return null;
+  const saved = getTrack(webId(x.id));
+  return !video && saved && (saved.downloaded || inCloud(saved.id)) ? null : x.id;
+}
+
+export function prepareStreams(list, { video = false, now = false } = {}) {
+  if (!canReachServer.value || navigator.connection?.saveData) return;
+  const t = Date.now();
+  const ids = [];
+  for (const x of list) {
+    const id = streamIdOf(x, video);
+    const key = `${video ? 'v' : 'a'}${now ? '!' : ''}:${id}`;
+    if (!id || ids.includes(id) || t - (prepared.get(key) || 0) < (now ? 20e3 : 15 * 60e3)) continue;
+    prepared.set(key, t);
+    ids.push(id);
+  }
+  if (prepared.size > 400) for (const k of [...prepared.keys()].slice(0, 200)) prepared.delete(k);
+  if (!ids.length) return;
+  const q = `ids=${ids.slice(0, 6).join(',')}${video ? '&video=1' : ''}${now ? '&now=1' : ''}`;
+  fetch(apiUrl(`/api/prepare?${q}`)).catch(() => {});
+}
+
 async function fillAhead() {
   const run = ++aheadRun;
   if (!canReachServer.value || navigator.connection?.saveData || player.index < 0) return;
@@ -438,6 +474,9 @@ async function fillAhead() {
     .filter((w) => w.src);
   for (const key of [...ahead.keys()]) if (key !== aheadInUse && !want.some((w) => w.key === key)) dropAhead(key);
   readySpare();
+  // The songs after these too, all in one lookup: they're ready the moment their turn comes.
+  const later = comingUp(video ? 2 : 3).filter((t) => !ahead.get(aheadKey(t, video))?.url && (!video || hasVideo(t)));
+  if (later.length > 1) prepareStreams(later, { video });
   // One at a time, in play order: the music service answers bursts of lookups with a bot check.
   let retry = false;
   for (const w of want) {

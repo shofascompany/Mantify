@@ -5,7 +5,7 @@ import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
 import DownloadButton from './DownloadButton.vue';
 import ArtistLinks from './ArtistLinks.vue';
-import { player, currentTrack, playTracks, toggle } from '../store/player.js';
+import { player, currentTrack, playTracks, toggle, prepareStreams } from '../store/player.js';
 import { movePlaylistTrack } from '../store/library.js';
 import { downloadStatus } from '../store/downloads.js';
 import { ui } from '../store/ui.js';
@@ -46,6 +46,8 @@ function rowClick(i, t) {
   selected.value = t.id;
 }
 const dl = (t) => downloadStatus(t.id);
+// Pressing a song (the start of a tap or double-click) starts its lookup before the press ends.
+const pressed = (e, t) => !e.button && !isCurrent(t) && prepareStreams([t], { now: true });
 
 // Drag & drop reordering inside a playlist (desktop)
 const dragFrom = ref(null);
@@ -78,6 +80,7 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
       :class="{ current: isCurrent(t), selected: selected === t.id, over: dragOver === i && dragFrom !== i }"
       :draggable="!!playlistId && !ui.isMobile"
       tabindex="0"
+      @pointerdown="pressed($event, t)"
       @click="rowClick(i, t)"
       @dblclick="play(i)"
       @keydown.enter="play(i)"

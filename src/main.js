@@ -7,6 +7,7 @@ import { initPlayer } from './store/player.js';
 import { initDownloads } from './store/downloads.js';
 import { initAccount } from './store/account.js';
 import { initArtists } from './store/artists.js';
+import { initMixes } from './store/mixes.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
@@ -19,6 +20,7 @@ initLibrary()
     initDownloads();
     initAccount();
     initArtists();
+    initMixes();
   })
   .catch((e) => {
     console.error(e);

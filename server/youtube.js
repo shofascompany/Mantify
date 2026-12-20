@@ -6,6 +6,13 @@ const VIDEOS_ONLY = 'EgIQAQ==';
 const PLAYLISTS_ONLY = 'EgIQAw==';
 const SONGS_ONLY = 'EgWKAQIIAWoKEAkQBRAKEAMQBA==';
 
+// The Android app runs this file too (src/lib/phoneApi.js) and passes its own fetch, which sends the
+// requests out through the app; the server uses the global fetch.
+let request = (...args) => fetch(...args);
+export function useFetch(fn) {
+  request = fn;
+}
+
 async function innertube(host, client, endpoint, body, timeout = 10000) {
   try {
     return await innertubeOnce(host, client, endpoint, body, timeout);
@@ -16,7 +23,7 @@ async function innertube(host, client, endpoint, body, timeout = 10000) {
 }
 
 async function innertubeOnce(host, client, endpoint, body, timeout) {
-  const res = await fetch(`https://${host}/youtubei/v1/${endpoint}?prettyPrint=false`, {
+  const res = await request(`https://${host}/youtubei/v1/${endpoint}?prettyPrint=false`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -400,6 +407,41 @@ export async function getArtist(id) {
   return out;
 }
 
+/** The catalog's moods and genres: [{ id, title, group: 'mood' | 'genre' }] (id opens it with getMood). */
+export async function getMoods() {
+  const j = await innertube('music.youtube.com', MUSIC, 'browse', { browseId: 'FEmusic_moods_and_genres' });
+  const sections = j?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const out = [];
+  for (const s of sections) {
+    const g = s.gridRenderer;
+    if (!g) continue;
+    const group = /genre/i.test(text(g.header?.gridHeaderRenderer?.title)) ? 'genre' : 'mood';
+    for (const i of g.items || []) {
+      const b = i.musicNavigationButtonRenderer;
+      const ep = b?.clickCommand?.browseEndpoint;
+      if (ep?.params && text(b.buttonText)) out.push({ id: ep.params, title: text(b.buttonText), group });
+    }
+  }
+  if (!out.length) throw new Error('Genres and moods could not be loaded.');
+  return out;
+}
+
+/** One mood or genre: its name and shelves of playlists ({ title, items }). */
+export async function getMood(params) {
+  const j = await innertube('music.youtube.com', MUSIC, 'browse', { browseId: 'FEmusic_moods_and_genres_category', params });
+  const sections = j?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents || [];
+  const shelves = [];
+  for (const s of sections) {
+    const c = s.musicCarouselShelfRenderer || s.gridRenderer;
+    if (!c) continue;
+    const title = text(c.header?.musicCarouselShelfBasicHeaderRenderer?.title) || text(c.header?.gridHeaderRenderer?.title);
+    const items = compact((c.contents || c.items || []).map((x) => cardItem(x.musicTwoRowItemRenderer))).filter((x) => x.kind === 'playlist' || x.kind === 'album');
+    if (items.length) shelves.push({ title, items });
+  }
+  if (!shelves.length) throw new Error('Nothing was found for this genre.');
+  return { id: params, title: text(j?.header?.musicHeaderRenderer?.title), shelves };
+}
+
 /** An album, single or EP with all its songs. */
 export async function getAlbum(id) {
   const j = await innertube('music.youtube.com', MUSIC, 'browse', { browseId: id });
@@ -539,7 +581,7 @@ export async function getRadio(videoId) {
 
 /** Search-as-you-type suggestions. */
 export async function suggest(q) {
-  const res = await fetch(`https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&q=${encodeURIComponent(q)}`, {
+  const res = await request(`https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=en&q=${encodeURIComponent(q)}`, {
     headers: { 'user-agent': UA },
     signal: AbortSignal.timeout(7000),
   });
@@ -551,7 +593,7 @@ export async function suggest(q) {
 
 /** Title + channel of one video, quickly. */
 export async function oembed(id) {
-  const res = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`, {
+  const res = await request(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}`, {
     signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) throw new Error(res.status === 401 || res.status === 403 ? 'This video is private or unavailable.' : 'Video not found.');
@@ -561,5 +603,5 @@ export async function oembed(id) {
 
 /** Opens connections early so the first search is quick. */
 export function warmUp() {
-  for (const host of ['www.youtube.com', 'music.youtube.com', 'i.ytimg.com']) fetch(`https://${host}/`, { method: 'HEAD' }).catch(() => {});
+  for (const host of ['www.youtube.com', 'music.youtube.com', 'i.ytimg.com']) request(`https://${host}/`, { method: 'HEAD' }).catch(() => {});
 }

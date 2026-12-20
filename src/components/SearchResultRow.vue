@@ -15,6 +15,7 @@ import { openItem, openItemMenu, isItemPlaying, playItem, likeTrack, saveAlbum, 
 import { toggleFollow } from '../store/artists.js';
 import { getRemotePlaylist } from '../store/catalog.js';
 import { formatTime } from '../lib/format.js';
+import { playIntent } from '../lib/intent.js';
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -26,6 +27,7 @@ const saved = computed(() => (isTrack.value ? getTrack(webId(props.item.id)) : n
 const current = computed(() => isTrack.value && currentTrack.value?.youtubeId === props.item.id);
 const playing = computed(() => isItemPlaying(props.item));
 const title = computed(() => props.item.title || props.item.name || '');
+const intent = playIntent(() => (isTrack.value ? props.item : null));
 
 const added = computed(() => {
   const x = props.item;
@@ -63,6 +65,7 @@ async function add() {
     @click="openItem(item)"
     @keydown.enter="openItem(item)"
     @contextmenu.prevent="openItemMenu($event, item)"
+    v-on="intent"
   >
     <div class="sr-art" :class="{ round: item.kind === 'artist' }">
       <CoverArt v-if="saved" :track="saved" />

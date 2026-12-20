@@ -19,3 +19,18 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Mantify's own native code (plugins found by name, the phone engine). Small, so kept whole.
+-keep class com.mantify.app.** { *; }
+
+# The phone engine's library (youtubedl-android: yt-dlp, Python, ffmpeg, QuickJS) and what it uses.
+# Kept whole: it is set up through Kotlin objects and Jackson, which shrinking can break at run time.
+-keep class com.yausername.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-dontwarn com.fasterxml.jackson.databind.**
+-dontwarn java.beans.**
+-dontwarn org.apache.commons.compress.**
+-dontwarn org.tukaani.xz.**
+-dontwarn com.github.luben.zstd.**
+-dontwarn org.brotli.dec.**
+-dontwarn org.objectweb.asm.**

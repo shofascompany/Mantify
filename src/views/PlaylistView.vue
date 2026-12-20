@@ -18,6 +18,7 @@ import { account, isLoggedIn } from '../store/account.js';
 import { toast } from '../store/ui.js';
 import { editPlaylist, openPlaylistMenu, changePlaylistCover, downloadAll, removeAllDownloads, importFromDevice } from '../store/actions.js';
 import { usePageTop } from '../lib/pageTop.js';
+import { prepareFirstSongs } from '../lib/intent.js';
 import { plural, formatTotal } from '../lib/format.js';
 
 const props = defineProps({
@@ -55,6 +56,7 @@ function shuffleAll() {
   if (playingHere.value) return toggleShuffle();
   shufflePlay(tracks.value.map((t) => t.id), ctx.value);
 }
+prepareFirstSongs(() => tracks.value);
 usePageTop(() => ({ title: name.value, color: color.value, play: tracks.value.length ? playAll : null, playing: playingHere.value && player.playing }));
 
 // ---------- downloading the whole list ----------

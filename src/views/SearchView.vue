@@ -1,6 +1,7 @@
 <script setup>
-// Search: browse tiles when empty. For a search: chips (All, Songs, Videos, Albums, Artists,
-// Playlists), a top result and a list of everything found, named exactly as the catalog labels it.
+// Search: recent searches and the catalog's genres & moods when empty. For a search: chips (All,
+// Songs, Videos, Albums, Artists, Playlists, Genres & Moods), a top result and a list of everything
+// found, named exactly as the catalog labels it.
 // Playing a song or video from here queues similar songs by other musicians after it.
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -13,14 +14,16 @@ import PlayButton from '../components/PlayButton.vue';
 import DownloadButton from '../components/DownloadButton.vue';
 import ArtistLinks from '../components/ArtistLinks.vue';
 import SearchResultRow from '../components/SearchResultRow.vue';
-import { searchState, runSearch, retrySearch, loadSearchTab } from '../store/catalog.js';
+import { searchState, runSearch, retrySearch, loadSearchTab, getGenres } from '../store/catalog.js';
 import { getTrack, trackFromItem, webId } from '../store/library.js';
 import { canReachServer, server } from '../store/net.js';
 import { settings, forgetSearch } from '../store/settings.js';
 import { ui } from '../store/ui.js';
 import { openItem, openItemMenu, openTrackMenu, playItem, isItemPlaying } from '../store/actions.js';
 import { playWithSimilar } from '../store/radio.js';
+import { prepareStreams } from '../store/player.js';
 import { plural } from '../lib/format.js';
+import { playIntent } from '../lib/intent.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -32,6 +35,7 @@ const CHIPS = [
   ['albums', 'Albums'],
   ['artists', 'Artists'],
   ['playlists', 'Playlists'],
+  ['genres', 'Genres & Moods'],
 ];
 const mobileInput = ref(null);
 const mobileFocused = ref(false);
@@ -85,7 +89,31 @@ function pick(t) {
   loadSearchTab(t);
 }
 
-const state = computed(() => searchState[tab.value]);
+// ---------- genres & moods (from the catalog; the fixed tiles search instead when it can't be reached) ----------
+const genres = ref([]);
+watch(
+  canReachServer,
+  (ok) => ok && !genres.value.length && getGenres().then((l) => (genres.value = l)).catch(() => {}),
+  { immediate: true },
+);
+const browseTiles = computed(() =>
+  genres.value.length
+    ? genres.value.map((g, i) => ({ key: g.id, name: g.title, color: TILES[i % TILES.length][1], genre: g }))
+    : TILES.map(([name, color]) => ({ key: name, name, color, genre: null })),
+);
+function openTile(t) {
+  if (!t.genre) return searchFor(t.name);
+  router.push({ name: 'genre', params: { id: t.genre.id }, query: { c: t.color.slice(1), t: t.name } });
+}
+const fold = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N} ]/gu, ' ');
+// Genres & Moods filter: the ones whose name matches what you searched for.
+const genreHits = computed(() => {
+  const words = fold(query.value).split(/\s+/).filter((w) => w.length > 2);
+  return browseTiles.value.filter((t) => t.genre && words.some((w) => fold(t.name).split(/\s+/).some((n) => n.startsWith(w) || w.startsWith(n))));
+});
+
+const NO_STATE = { results: [], loading: false, error: '' };
+const state = computed(() => searchState[tab.value] || NO_STATE);
 const all = computed(() => searchState.all);
 const top = computed(() => all.value.top || all.value.results[0] || null);
 const rows = computed(() => all.value.results.filter((r) => !top.value || r.id !== top.value.id));
@@ -98,6 +126,24 @@ const topPicture = computed(() => {
   const url = x?.cover || x?.thumbnail || null;
   return url && /\/hqdefault\.jpg/.test(url) ? url.replace('hqdefault', 'mqdefault') : url;
 });
+const topIntent = playIntent(() => (topIsTrack.value ? top.value : null));
+
+// While you read the results, the top result and the first songs are looked up on the server
+// (in one go), so whichever you tap starts at once.
+let warmTimer = null;
+watch(
+  () => [query.value, top.value?.id, rows.value.slice(0, 3).map((r) => r.id).join()],
+  () => {
+    clearTimeout(warmTimer);
+    if (!top.value) return;
+    warmTimer = setTimeout(() => {
+      const isSong = (x) => x?.kind === 'song';
+      if (top.value?.kind === 'video') prepareStreams([top.value], { video: true });
+      prepareStreams([top.value, ...rows.value.slice(0, 4)].filter(isSong).slice(0, 3));
+    }, 900);
+  },
+);
+
 const topLabel = computed(() => {
   const x = top.value;
   if (!x) return '';
@@ -187,8 +233,8 @@ function clearMobile() {
       <section class="section">
         <div class="section-head"><h2 class="section-title">Browse all</h2></div>
         <div class="tiles">
-          <button v-for="[name, color] in TILES" :key="name" class="tile" :style="{ background: color }" @click="searchFor(name)">
-            <span class="tile-name">{{ name }}</span>
+          <button v-for="t in browseTiles" :key="t.key" class="tile" :style="{ background: t.color }" @click="openTile(t)">
+            <span class="tile-name">{{ t.name }}</span>
             <span class="tile-art"><Icon name="music" :size="40" /></span>
           </button>
         </div>
@@ -207,6 +253,29 @@ function clearMobile() {
         <button class="btn btn-white" @click="retrySearch(tab)">Try again</button>
       </div>
 
+      <!-- GENRES & MOODS: the ones matching the search, then all of them -->
+      <template v-else-if="tab === 'genres'">
+        <section v-if="genreHits.length" class="section first">
+          <div class="tiles">
+            <button v-for="t in genreHits" :key="t.key" class="tile" :style="{ background: t.color }" @click="openTile(t)">
+              <span class="tile-name">{{ t.name }}</span>
+              <span class="tile-art"><Icon name="music" :size="40" /></span>
+            </button>
+          </div>
+        </section>
+        <p v-else-if="genres.length" class="muted no-genre">No genres or moods match “{{ query }}”.</p>
+        <section v-if="genres.length" class="section">
+          <div class="section-head"><h2 class="section-title">Browse all</h2></div>
+          <div class="tiles">
+            <button v-for="t in browseTiles" :key="t.key" class="tile" :style="{ background: t.color }" @click="openTile(t)">
+              <span class="tile-name">{{ t.name }}</span>
+              <span class="tile-art"><Icon name="music" :size="40" /></span>
+            </button>
+          </div>
+        </section>
+        <div v-else class="empty"><h3>Genres and moods need the Mantify server</h3></div>
+      </template>
+
       <!-- ALL: top result, then everything found -->
       <template v-else-if="tab === 'all'">
         <template v-if="all.loading && !all.results.length">
@@ -221,6 +290,7 @@ function clearMobile() {
             @click="openItem(top)"
             @keydown.enter="openItem(top)"
             @contextmenu.prevent="topIsTrack ? openTrackMenu($event, top, { context }) : openItemMenu($event, top)"
+            v-on="topIntent"
           >
             <CoverArt v-if="topSaved" :track="topSaved" big class="top-art" />
             <CoverArt v-else :src="topPicture" :round="top.kind === 'artist'" class="top-art" :class="{ round: top.kind === 'artist' }" />
@@ -302,6 +372,9 @@ function clearMobile() {
 }
 .top-notice {
   margin-bottom: 16px;
+}
+.no-genre {
+  margin: 16px 0 8px;
 }
 .result-chips {
   margin-bottom: 8px;

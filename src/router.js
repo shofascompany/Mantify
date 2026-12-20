@@ -9,6 +9,8 @@ import SettingsView from './views/SettingsView.vue';
 import AccountView from './views/AccountView.vue';
 import ArtistView from './views/ArtistView.vue';
 import AlbumView from './views/AlbumView.vue';
+import MixView from './views/MixView.vue';
+import GenreView from './views/GenreView.vue';
 import WhatsNewView from './views/WhatsNewView.vue';
 
 export const router = createRouter({
@@ -24,6 +26,8 @@ export const router = createRouter({
     { path: '/artist/:id', name: 'artist', component: ArtistView, props: true },
     { path: '/album/:id', name: 'album', component: AlbumView, props: true },
     { path: '/whats-new', name: 'whats-new', component: WhatsNewView, meta: { title: "What's New" } },
+    { path: '/mix/:id', name: 'mix', component: MixView, props: true },
+    { path: '/genre/:id', name: 'genre', component: GenreView, props: true },
     { path: '/video/:id', name: 'video', component: VideoView, props: true, meta: { keepAlive: true, fullBleed: true } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },
     { path: '/account', name: 'account', component: AccountView, meta: { title: 'Account' } },

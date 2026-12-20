@@ -5,12 +5,13 @@ import Icon from '../components/Icon.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import { settings } from '../store/settings.js';
-import { server, checkServer } from '../store/net.js';
+import { server, checkServer, onPhone } from '../store/net.js';
+import { engine } from '../lib/phoneApi.js';
 import { library, onDeviceCount, removeLocalFile } from '../store/library.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { ui, confirmDialog, toast } from '../store/ui.js';
 import { logout } from '../store/actions.js';
-import { normalizeAddress, scanNetwork, useServer } from '../store/serverSetup.js';
+import { normalizeAddress } from '../store/serverSetup.js';
 import { isNative, APK_URL } from '../lib/native.js';
 import { formatBytes, plural } from '../lib/format.js';
 
@@ -58,27 +59,8 @@ async function saveAddress() {
   settings.apiBase = v;
   if (v) settings.serverPrompted = true;
   await checkServer();
-  if (!v) toast(isNative ? 'Server address cleared' : 'Using this page’s own server');
+  if (!v) toast(isNative ? 'Mantify now runs on this phone' : 'Using this page’s own server');
   else toast(server.ok ? 'Connected to your Mantify server' : `Saved, but no Mantify server answered at ${v}`);
-}
-
-const scanning = ref(false);
-const scanProgress = ref(0);
-async function findOnWifi() {
-  scanning.value = true;
-  scanProgress.value = 0;
-  try {
-    const found = await scanNetwork({ onProgress: (p) => (scanProgress.value = p) });
-    if (found) {
-      address.value = found;
-      await useServer(found);
-      toast(`Connected to your Mantify server (${found.replace(/^https?:\/\//, '')})`);
-    } else {
-      toast("Couldn't find the server on this Wi-Fi. Is Mantify running on your computer?");
-    }
-  } finally {
-    scanning.value = false;
-  }
 }
 
 const shortcuts = [
@@ -98,7 +80,8 @@ const shortcuts = [
   <div class="page settings">
     <h1 class="page-title title">Settings</h1>
 
-    <section class="group">
+    <!-- Accounts live on a Mantify server: not shown when the app runs on its own on a phone. -->
+    <section v-if="!onPhone()" class="group">
       <h2>Account</h2>
       <div class="row">
         <div class="who">
@@ -173,37 +156,45 @@ const shortcuts = [
 
     <section class="group">
       <h2>Server</h2>
-      <div class="row">
+      <div v-if="onPhone()" class="row">
+        <div>
+          <div class="label">Mantify on this phone</div>
+          <div class="sub">
+            <template v-if="!server.checked">Starting…</template>
+            <template v-else-if="server.ok">Searching, playing and downloading all run on this phone, on Wi-Fi or mobile data. No computer needed.</template>
+            <template v-else-if="!server.online">You're offline. Downloaded songs still play.</template>
+            <template v-else>{{ engine.error || 'Starting…' }}</template>
+          </div>
+        </div>
+        <span class="pill" :class="server.ok ? 'good' : 'bad'">{{ server.ok ? 'Ready' : server.online ? 'Starting' : 'Offline' }}</span>
+      </div>
+      <div v-else class="row">
         <div>
           <div class="label">Mantify server</div>
           <div class="sub">
             <template v-if="!server.checked">Checking…</template>
             <template v-else-if="server.ok">Connected{{ server.ffmpeg ? '' : ' · ffmpeg is missing, so downloads will fail until it is installed' }}</template>
-            <template v-else-if="isNative && !settings.apiBase">Not connected yet. Search your Wi-Fi or type the address shown on your computer.</template>
-            <template v-else>Not reachable. Start it on your computer with <code>npm start</code>{{ isNative ? ' and keep this phone on the same Wi-Fi' : '' }}.</template>
+            <template v-else>Not reachable. Start it on your computer with <code>npm start</code>{{ isNative ? ', or clear the address below to run everything on this phone' : '' }}.</template>
           </div>
         </div>
         <span class="pill" :class="server.ok ? (server.ffmpeg ? 'good' : 'warn') : 'bad'">{{ server.ok ? (server.ffmpeg ? 'Online' : 'No ffmpeg') : 'Offline' }}</span>
       </div>
       <div class="row col">
         <div>
-          <div class="label">Server address</div>
+          <div class="label">{{ isNative ? 'Use a computer instead (optional)' : 'Server address' }}</div>
           <div class="sub">
-            {{ isNative ? 'The address shown on your computer when the Mantify server starts, like 192.168.1.20:5000.' : "Leave empty to use the address this page was opened from. Change it if your computer's address changed." }}
+            {{ isNative ? 'Leave this empty to run everything on this phone. To use the Mantify server on a computer instead, type the address it shows, like 192.168.1.20:5000.' : "Leave empty to use the address this page was opened from. Change it if your computer's address changed." }}
           </div>
         </div>
         <form class="addr" @submit.prevent="saveAddress">
           <input v-model="address" class="input filled" :placeholder="isNative ? '192.168.1.20:5000' : 'e.g. https://192.168.1.20:5443'" inputmode="url" autocapitalize="off" spellcheck="false" />
           <button class="btn btn-white btn-sm" type="submit">Save</button>
         </form>
-        <button v-if="isNative" class="btn btn-outline btn-sm scan" :disabled="scanning" @click="findOnWifi">
-          <Icon name="search" :size="14" /> {{ scanning ? `Searching your Wi-Fi… ${Math.round(scanProgress * 100)}%` : 'Search my Wi-Fi' }}
-        </button>
       </div>
       <div v-if="!isNative" class="row">
         <div>
           <div class="label"><Icon name="phone" :size="16" /> Android app</div>
-          <div class="sub">Install Mantify on an Android phone. It plays in the background and on the lock screen, and uses this computer's server.</div>
+          <div class="sub">Install Mantify on an Android phone. It works on its own, on Wi-Fi or mobile data, and plays in the background and on the lock screen.</div>
         </div>
         <a class="btn btn-outline btn-sm" :href="APK_URL" rel="noopener">Get the app</a>
       </div>

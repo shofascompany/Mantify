@@ -20,7 +20,7 @@ defineEmits(['open', 'play', 'menu']);
 <template>
   <div class="mcard" role="button" tabindex="0" @click="$emit('open')" @keydown.enter="$emit('open')" @contextmenu.prevent="$emit('menu', $event)">
     <div class="art">
-      <CoverArt :track="track" :playlist="playlist" :src="src" :liked="liked" :downloads="downloads" :round="round" />
+      <slot name="cover"><CoverArt :track="track" :playlist="playlist" :src="src" :liked="liked" :downloads="downloads" :round="round" /></slot>
       <PlayButton class="hover-btn" :class="{ show: playing }" :playing="playing" :size="48" @click.stop="$emit('play')" />
     </div>
     <div class="t ellipsis" :title="title">{{ title }}</div>

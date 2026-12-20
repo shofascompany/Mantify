@@ -210,6 +210,41 @@ export function runYtDlp(tools, args, { timeout = 60000, js = true } = {}) {
   });
 }
 
+/**
+ * Runs yt-dlp once for several links: yt-dlp's start-up (several seconds on a slow PC) is paid once
+ * instead of once per song. onLine gets each line of output the moment yt-dlp prints it (with -j,
+ * one song's details per line). Resolves with what yt-dlp wrote to stderr once it ends, even when
+ * some links failed.
+ */
+export function runYtDlpLines(tools, args, { timeout = 60000, js = true, onLine } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(tools.ytdlp, [...tools.baseArgs, ...(js ? tools.jsArgs : []), ...args], { windowsHide: true });
+    let buf = '';
+    let err = '';
+    let ended = false;
+    const timer = setTimeout(() => child.kill(), timeout);
+    child.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) onLine(line);
+      }
+    });
+    child.stderr.on('data', (d) => (err += d));
+    const end = (extra = '') => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(timer);
+      if (buf.trim()) onLine(buf.trim());
+      resolve(err + extra);
+    };
+    child.on('error', (e) => end(`\nERROR: ${e.message}`));
+    child.on('close', () => end());
+  });
+}
+
 /** Errors where trying again the slow way cannot help. */
 export const finalError = (message) => /\bprivate\b|video unavailable|has been removed|copyright|not available in your country|does not pass filter|is_live/i.test(String(message));
 

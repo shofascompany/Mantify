@@ -78,9 +78,18 @@ jobs:
           MANTIFY_KEYSTORE_FILE: ${{ runner.temp }}/mantify-release.p12
           MANTIFY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          set -o pipefail
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/Mantify.apk"
+
+      - name: Show why the build failed
+        if: failure()
+        run: |
+          # Puts the errors on the run's summary page (readable without opening the full log).
+          if [ -f "$RUNNER_TEMP/gradle.log" ]; then
+            grep -E "error:|^e: |What went wrong|Could not|FAILED|Missing class" "$RUNNER_TEMP/gradle.log" | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
 
       - name: Keep the APK with this run
         uses: actions/upload-artifact@v5
@@ -96,7 +105,7 @@ jobs:
           cat > notes.md <<'EOF'
           **To install:** open this page on your Android phone, tap **Mantify.apk** below, then open the download. The first time, Android asks you to allow installing apps from your browser: allow it. A newer Mantify.apk installs over the old one and keeps your music.
 
-          **To connect:** start the Mantify server on your computer (`npm start` or `start-mantify.bat`) and keep the phone on the same Wi-Fi. When the app opens, tap **Search my Wi-Fi**, or type the address the server window shows, for example `192.168.1.20:5000`. You can change it later in **Settings > Server address**.
+          **No computer needed:** the app searches, plays and downloads by itself, on Wi-Fi or mobile data. The first start takes a few seconds while it sets itself up.
           EOF
           if gh release view "v$VERSION" > /dev/null 2>&1; then
             gh release upload "v$VERSION" Mantify.apk --clobber

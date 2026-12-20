@@ -1,7 +1,15 @@
 // Connection status (is the device online, can it reach the Mantify server?) and API requests.
 // Playing downloaded music never needs either; searching, streaming and downloading need both.
+// In the Android app the "server" is Mantify's own engine on the phone (src/lib/phoneApi.js), unless
+// the address of a Mantify server on a computer was typed in Settings.
 import { reactive, computed } from 'vue';
 import { settings } from './settings.js';
+import { isNative } from '../lib/native.js';
+import { engine, engineUrl, startEngine, catalog, isCatalogPath, isAccountPath } from '../lib/phoneApi.js';
+
+/** True when this phone does everything itself (the Android app with no computer server set). */
+export const onPhone = () => isNative && !String(settings.apiBase || '').trim();
+const PHONE_NO_ACCOUNTS = 'Accounts need a Mantify server on a computer. Your music is kept on this phone.';
 
 const TOKEN_KEY = 'mantify.token';
 
@@ -26,6 +34,7 @@ export const canReachServer = computed(() => server.online && server.ok);
 
 /** Full address of an API path. withAuth adds the account key (for <audio>/<video> and EventSource). */
 export function apiUrl(path, { withAuth = false } = {}) {
+  if (onPhone()) return engineUrl(path);
   const base = String(settings.apiBase || '').trim().replace(/\/+$/, '');
   let url = base + path;
   if (withAuth && auth.token) url += `${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(auth.token)}`;
@@ -39,6 +48,21 @@ function timeoutSignal(ms) {
   return c.signal;
 }
 
+/** Waits for promise, but gives up when signal fires (a timeout, or the caller cancelling). */
+function withTimeout(promise, signal) {
+  if (!signal) return promise;
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      const e = signal.reason instanceof Error ? signal.reason : new Error('Cancelled');
+      if (e.name === 'TimeoutError') reject(new Error('The music service took too long to answer. Try again.'));
+      else reject(e);
+    };
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 let timer = null;
 let inflight = null;
 export function checkServer() {
@@ -49,6 +73,7 @@ export function checkServer() {
       server.ok = false;
     } else {
       try {
+        if (onPhone()) await startEngine();
         const res = await fetch(apiUrl('/api/health'), { cache: 'no-store', signal: timeoutSignal(6000) });
         const h = await res.json();
         Object.assign(server, { ok: Boolean(h.ok), ffmpeg: h.ffmpeg, urls: h.urls || server.urls });
@@ -79,6 +104,22 @@ document.addEventListener('visibilitychange', () => {
  */
 export async function api(path, { method = 'GET', body, timeout = 30000, auth: withAuth = false, signal } = {}) {
   if (!navigator.onLine) throw new Error("You're offline. Connect to the internet and try again.");
+  if (onPhone()) {
+    if (isAccountPath(path)) {
+      const err = new Error(PHONE_NO_ACCOUNTS);
+      err.status = 503;
+      throw err;
+    }
+    if (isCatalogPath(path)) {
+      // Made on the phone itself (no request to a server).
+      const data = await withTimeout(catalog(path), signal || timeoutSignal(timeout));
+      server.ok = true;
+      return data;
+    }
+    await startEngine().catch(() => {
+      throw new Error(engine.error || 'Mantify’s engine did not start. Close the app and open it again.');
+    });
+  }
   const headers = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (withAuth && auth.token) headers.Authorization = `Bearer ${auth.token}`;

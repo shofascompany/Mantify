@@ -9,6 +9,7 @@ import UserAvatar from './UserAvatar.vue';
 import PlayButton from './PlayButton.vue';
 import { ui } from '../store/ui.js';
 import { isLoggedIn } from '../store/account.js';
+import { onPhone } from '../store/net.js';
 import { unreadCount } from '../store/artists.js';
 
 const route = useRoute();
@@ -38,7 +39,8 @@ const greeting = computed(() => {
 
     <!-- phones: Home / Search / Your Library -->
     <template v-if="isTab">
-      <router-link to="/account" class="mobile-only me" :aria-label="isLoggedIn ? 'Account' : 'Sign in'"><UserAvatar :size="32" /></router-link>
+      <router-link v-if="onPhone()" to="/settings" class="mobile-only me" aria-label="Settings"><UserAvatar :size="32" /></router-link>
+      <router-link v-else to="/account" class="mobile-only me" :aria-label="isLoggedIn ? 'Account' : 'Sign in'"><UserAvatar :size="32" /></router-link>
       <h1 class="mobile-only tab-title">{{ route.name === 'home' ? greeting : TAB_TITLES[route.name] }}</h1>
       <router-link v-if="route.name === 'home'" to="/whats-new" class="mobile-only icon-btn right bell" :aria-label="unreadCount ? `What's New: ${unreadCount} new` : `What's New`">
         <Icon name="bell" :size="22" />

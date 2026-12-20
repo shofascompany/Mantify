@@ -14,6 +14,7 @@ import { canReachServer } from '../store/net.js';
 import { toast } from '../store/ui.js';
 import { saveRemotePlaylist, downloadAll, removePlaylist } from '../store/actions.js';
 import { usePageTop } from '../lib/pageTop.js';
+import { prepareFirstSongs } from '../lib/intent.js';
 import { plural, formatTotal } from '../lib/format.js';
 
 const props = defineProps({ listId: { type: String, required: true } });
@@ -58,6 +59,7 @@ function shuffleAll() {
   if (playingHere.value) return toggleShuffle();
   if (tracks.value.length) shufflePlay(idsFor(remote.value.items), ctx.value);
 }
+prepareFirstSongs(() => tracks.value);
 usePageTop(() => ({ title: remote.value?.title || '', color: color.value, play: tracks.value.length ? playAll : null, playing: playingHere.value && player.playing }));
 
 async function toggleSave() {

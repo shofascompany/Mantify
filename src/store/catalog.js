@@ -125,6 +125,11 @@ function page(key, path, ttl, timeout = 30000) {
   return p;
 }
 
+/** The catalog's genres and moods: [{ id, title, group: 'genre' | 'mood' }] */
+export const getGenres = () => page('genres', '/api/genres', 6 * 3600e3);
+/** One genre or mood: { id, title, shelves: [{ title, items (playlists, albums) }] } */
+export const getGenre = (id) => page(`genre:${id}`, `/api/genre?id=${encodeURIComponent(id)}`, 30 * 60e3);
+
 /** A catalog playlist with all its songs: { id, title, owner, description, thumbnail, items } */
 export async function getRemotePlaylist(listId) {
   const data = await page(`list:${listId}`, `/api/playlist?id=${encodeURIComponent(listId)}`, 30 * 60e3, 130000);

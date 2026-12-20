@@ -27,7 +27,7 @@ On the phone, open the browser menu and tap **Add to Home screen** to get a Mant
 
 On your Android phone, download **[Mantify.apk](https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk)** (the newest version; older ones are on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it to install. The first time, Android asks you to allow installing apps from your browser.
 
-The app still needs the Mantify server running on your computer, with the phone on the same Wi-Fi. The first time you open the app, tap **Search my Wi-Fi** and it finds the server by itself. Or type the address the server window shows (for example `192.168.1.20:5000`) and tap **Connect**. You can change it later in **Settings > Server address**.
+The app works on its own, on Wi-Fi or mobile data: no computer and no Mantify server needed. It carries its own engine (yt-dlp with Python and QuickJS, and ffmpeg, from the [youtubedl-android](https://github.com/yausername/youtubedl-android) library), so searching, playing, videos and 320 kbps MP3 downloads all happen on the phone. The first start takes a few seconds while the engine sets itself up, and it keeps yt-dlp up to date by itself. Accounts need a Mantify server, so in the app your library stays on the phone. To use a computer's Mantify server instead, type its address in **Settings > Use a computer instead**.
 
 Music keeps playing with the screen off, and the notification and lock screen have play, pause, next, previous and a seek bar. Songs you download in the app are saved to **Music/Mantify** on the phone.
 
@@ -44,6 +44,9 @@ GitHub builds a new APK whenever app files change on `main` (see [.github/workfl
 - **What's New**: the bell at the top shows new songs and albums from the artists you follow. Mantify checks for new releases every 30 minutes while it's open, and tells you when something new comes out.
 - **Download**: tap **Download** next to a song. Mantify converts it to a 320 kbps MP3 with its title, artist and cover, saves it to your library and your Downloads folder (you can turn that off in Settings), and, when you're signed in, keeps a copy in your account.
 - **Playlists from the catalog**: open a playlist from search and tap **Save** to add it to Your Library without downloading. Its songs stream. Download them one by one or all at once from inside the playlist.
+- **Made for you** (on Home): Daily Mix 1–4, each built around one of your favourite artists (some of your songs mixed with similar ones, new every day), and Discover Weekly (30 songs new to you, new every Monday). Tap ⊕ on a mix to keep that day's version as a playlist. **Playlists for you** shows catalog playlists featuring the artists you play most. Mixes appear once you've played, liked or followed a few things.
+- **Genres & moods**: Search's **Browse all** tiles (Afrobeats, Chill, Workout…) open the catalog's playlists for that genre or mood. The **Genres & Moods** chip finds them for what you typed.
+- **Quick starts**: Mantify looks songs up before you choose them: the top search results while you read them, a song you point at or press, the first songs of a page you open, and the next songs in the queue (several share one lookup). The first time a song is played anywhere, its lookup still takes a few seconds on a slow PC. After that it starts at once, even after a restart.
 - **No waiting between songs**: while a song plays, Mantify loads the next two songs (or the next video) in the background, so the next one starts the moment the current one ends.
 
 ## Accounts
@@ -84,6 +87,6 @@ npm run dev   # API on :5000 + Vite dev server with hot reload on :2000
 
 - **"The music service is asking this server to sign in (bot check)"**: the service is limiting this connection, usually after many lookups in a short time. It often clears by itself after a few minutes, and Mantify retries once automatically. For heavy use, export your browser cookies for the service (YouTube) to a `cookies.txt` file (Netscape format) in the `mantify` folder and restart. Mantify uses it automatically.
 - **"ffmpeg is missing"**: install it with `winget install Gyan.FFmpeg`, then open a new terminal and restart.
-- **Phone can't connect**: check that both devices are on the same Wi-Fi, and allow Node.js through Windows Firewall. In the Android app, **Search my Wi-Fi** only finds the server while it's running.
+- **Phone can't connect**: check that both devices are on the same Wi-Fi, and allow Node.js through Windows Firewall.
 
 Only download music you have the right to use. Downloading from the catalog may break its Terms of Service.

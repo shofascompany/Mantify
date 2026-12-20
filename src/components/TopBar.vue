@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router';
 import Icon from './Icon.vue';
 import UserAvatar from './UserAvatar.vue';
 import { ui, openMenu } from '../store/ui.js';
-import { server } from '../store/net.js';
+import { server, onPhone } from '../store/net.js';
 import { settings, forgetSearch } from '../store/settings.js';
 import { getSuggestions, searchState } from '../store/catalog.js';
 import { activeDownloads } from '../store/downloads.js';
@@ -183,7 +183,7 @@ function accountMenu(e) {
       <button v-if="isLoggedIn" class="avatar-btn" :title="account.user?.name" aria-label="Account" @click="accountMenu">
         <UserAvatar :size="32" />
       </button>
-      <template v-else>
+      <template v-else-if="!onPhone()">
         <router-link to="/account" class="btn btn-white btn-md">Sign in</router-link>
       </template>
     </div>

@@ -7,14 +7,16 @@ import CoverArt from '../components/CoverArt.vue';
 import MediaCard from '../components/MediaCard.vue';
 import VideoCard from '../components/VideoCard.vue';
 import PlayButton from '../components/PlayButton.vue';
+import MixCover from '../components/MixCover.vue';
 import { library, likedTracks, downloadedTracks, recentlyPlayed, mostPlayed, getTrack, trackFromItem, webId } from '../store/library.js';
 import { player, currentTrack, playList, playTracks, toggle } from '../store/player.js';
 import { searchCatalog, getRemotePlaylist } from '../store/catalog.js';
-import { canReachServer } from '../store/net.js';
+import { canReachServer, onPhone } from '../store/net.js';
 import { isLoggedIn, account } from '../store/account.js';
 import { toast } from '../store/ui.js';
 import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, importFromDevice, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
+import { mixes, madeForYou } from '../store/mixes.js';
 import { plural } from '../lib/format.js';
 
 const router = useRouter();
@@ -53,6 +55,10 @@ function playFromList(list, i, ctx) {
   if (currentTrack.value?.id === list[i].id) return toggle();
   playTracks(list, i, ctx);
 }
+
+// ---------- made for you ----------
+const mixCtx = (m) => ({ type: 'mix', id: m.id, name: m.title });
+const playMix = (m) => (isPlayingCtx(mixCtx(m)) ? toggle() : playTracks(m.items, 0, mixCtx(m)));
 
 // ---------- popular (from the catalog) ----------
 const SHELVES = [
@@ -111,7 +117,7 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
       </div>
     </header>
 
-    <div v-if="!isLoggedIn" class="signin-banner">
+    <div v-if="!isLoggedIn && !onPhone()" class="signin-banner">
       <div>
         <strong>Keep your music on every device</strong>
         <p>Sign in with just your email. Your playlists, Liked Songs and Downloads follow you.</p>
@@ -149,6 +155,23 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
           @play="playFromList(recent, i, { type: 'recent', name: 'Recently played' })"
           @menu="openTrackMenu($event, t)"
         />
+      </div>
+    </section>
+
+    <section v-if="madeForYou.length && filter !== 'videos'" class="section">
+      <div class="section-head"><h2 class="section-title">Made for you</h2></div>
+      <div class="shelf">
+        <MediaCard
+          v-for="m in madeForYou"
+          :key="m.id"
+          :title="m.title"
+          :subtitle="m.description"
+          :playing="isPlayingCtx(mixCtx(m))"
+          @open="router.push(`/mix/${m.id}`)"
+          @play="playMix(m)"
+        >
+          <template #cover><MixCover :mix="m" /></template>
+        </MediaCard>
       </div>
     </section>
 
@@ -208,6 +231,23 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
           @open="router.push(`/artist/${a.id}`)"
           @play="playItem({ kind: 'artist', id: a.id })"
           @menu="openItemMenu($event, { kind: 'artist', id: a.id, name: a.name, thumbnail: a.picture })"
+        />
+      </div>
+    </section>
+
+    <section v-if="mixes.playlists.length && filter !== 'videos'" class="section">
+      <div class="section-head"><h2 class="section-title">Playlists for you</h2></div>
+      <div class="shelf">
+        <MediaCard
+          v-for="p in mixes.playlists"
+          :key="p.id"
+          :title="p.title"
+          :subtitle="`Because you like ${p.reason}`"
+          :src="p.thumbnail"
+          :playing="isRemotePlaying(p)"
+          @open="openItem(p)"
+          @play="isRemotePlaying(p) ? toggle() : playRemote(p)"
+          @menu="openItemMenu($event, p)"
         />
       </div>
     </section>

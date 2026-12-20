@@ -12,7 +12,6 @@ import ContextMenu from './components/ContextMenu.vue';
 import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
-import ConnectServer from './components/ConnectServer.vue';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 import { settings } from './store/settings.js';
@@ -21,9 +20,6 @@ import { App as NativeApp } from '@capacitor/app';
 
 const route = useRoute();
 const router = useRouter();
-
-// Android app: ask for the computer's address once (until it is set or skipped).
-const showConnect = computed(() => isNative && !settings.apiBase && !settings.serverPrompted);
 
 // Android back button: closes what is open first, then goes back, then leaves the app running.
 if (isNative) {
@@ -126,7 +122,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <ContextMenu />
     <ModalHost />
     <ToastHost />
-    <ConnectServer v-if="showConnect" />
   </div>
 </template>
 

@@ -17,6 +17,7 @@ import { playArtist, openItem, playItem, isItemPlaying, openItemMenu, openTrackM
 import { toggleFollow } from '../store/artists.js';
 import { startRadio } from '../store/radio.js';
 import { usePageTop } from '../lib/pageTop.js';
+import { prepareFirstSongs } from '../lib/intent.js';
 import { colorOf } from '../lib/artColor.js';
 
 const props = defineProps({ id: { type: String, required: true } });
@@ -87,6 +88,7 @@ function more(e) {
 // Pages from the catalog play from the popular songs list.
 const songRow = (t, i) => playArtist(props.id, i);
 
+prepareFirstSongs(() => songs.value);
 usePageTop(() => ({ title: page.value?.name || '', color: color.value, play: page.value ? playAll : null, playing: playingHere.value && player.playing }));
 const albumSub = (a) => [a.year, a.label].filter(Boolean).join(' • ');
 </script>

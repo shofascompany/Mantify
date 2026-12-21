@@ -9,6 +9,7 @@ import { toast } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
 import { MantifyMedia } from '../lib/native.js';
+import { engine, startEngine } from '../lib/phoneApi.js';
 
 const STORAGE_KEY = 'mantify.player';
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -261,6 +262,23 @@ async function load(i, { autoplay = true, startAt = 0, video } = {}) {
       setSource(videoEl, early || apiUrl(`/api/video/${t.youtubeId}`), startAt);
       return started(t, token, autoplay);
     }
+  }
+  if (t.source === 'phone') {
+    // A song on this phone: plays straight from its file, with no connection.
+    if (!engine.base) {
+      try {
+        await startEngine();
+      } catch {}
+      if (token !== loadToken) return;
+      if (!engine.base) {
+        player.loading = false;
+        toast("Songs on your phone can't play right now. Close Mantify and open it again.");
+        return;
+      }
+    }
+    player.source = 'phone';
+    setSource(audioEl, apiUrl(`/api/local/${t.mediaId}`), startAt);
+    return started(t, token, autoplay);
   }
   if (!t.downloaded) {
     // Already loaded in the background while the previous song played: starts with no wait.
@@ -525,10 +543,11 @@ watch(
 // Songs that have never been downloaded have no colour yet: take it from their picture.
 const colorTried = new Set();
 async function findColor(t) {
-  if (t.color || !t.youtubeId || colorTried.has(t.id)) return;
+  const phone = t.source === 'phone' && coverUrl(t);
+  if (t.color || (!t.youtubeId && !phone) || colorTried.has(t.id)) return;
   colorTried.add(t.id);
   try {
-    const url = t.artUrl && !/i\.ytimg\.com/.test(t.artUrl) ? apiUrl(`/api/art?u=${encodeURIComponent(t.artUrl)}`) : apiUrl(`/api/thumb/${t.youtubeId}`);
+    const url = phone || (t.artUrl && !/i\.ytimg\.com/.test(t.artUrl) ? apiUrl(`/api/art?u=${encodeURIComponent(t.artUrl)}`) : apiUrl(`/api/thumb/${t.youtubeId}`));
     const res = await fetch(url);
     if (!res.ok) return;
     const { color } = await processCover(await res.blob(), 64);
@@ -937,6 +956,10 @@ async function nativeArtwork(t) {
   try {
     let blob = t.cover instanceof Blob ? t.cover : null;
     if (!blob && t.thumb?.startsWith('data:')) blob = await (await fetch(t.thumb)).blob();
+    if (!blob && t.source === 'phone' && coverUrl(t)) {
+      const res = await fetch(coverUrl(t));
+      if (res.ok) blob = await res.blob();
+    }
     if (!blob && t.youtubeId && canReachServer.value) {
       const url = t.artUrl && !/i\.ytimg\.com/.test(t.artUrl) ? apiUrl(`/api/art?u=${encodeURIComponent(t.artUrl)}`) : apiUrl(`/api/thumb/${t.youtubeId}`);
       const res = await fetch(url);

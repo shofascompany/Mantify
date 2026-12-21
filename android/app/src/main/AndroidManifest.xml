@@ -52,4 +52,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Saving MP3s to the Music folder (only Android 8 and 9 need a permission for that) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- Your songs on this phone: Mantify lists and plays them (Android 13 and newer ask for music only) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 </manifest>

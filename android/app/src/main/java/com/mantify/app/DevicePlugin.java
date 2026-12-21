@@ -34,15 +34,86 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Phone features the web view can't reach by itself:
+ *  - the songs on this phone: asking for access to them, and listing them (LocalMusic);
  *  - saving downloaded MP3s into the phone's Music/Mantify folder (where music players find them),
  *    sent in pieces so big songs don't use much memory;
  *  - the phone's Wi-Fi address, so the app can look for the Mantify server on the same Wi-Fi.
  */
 @CapacitorPlugin(
     name = "MantifyDevice",
-    permissions = { @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }) }
+    permissions = {
+        @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }),
+        @Permission(alias = "music", strings = { Manifest.permission.READ_MEDIA_AUDIO }), // Android 13 and newer
+        @Permission(alias = "musicOld", strings = { Manifest.permission.READ_EXTERNAL_STORAGE }), // Android 8 to 12
+    }
 )
 public class DevicePlugin extends Plugin {
+
+    // ---------- the songs on this phone ----------
+
+    private String musicAlias() {
+        return Build.VERSION.SDK_INT >= 33 ? "music" : "musicOld";
+    }
+
+    private JSObject musicState() {
+        JSObject r = new JSObject();
+        PermissionState s = getPermissionState(musicAlias());
+        r.put("state", s == null ? "prompt" : s.toString());
+        return r;
+    }
+
+    /** -> { state: granted | denied | prompt | prompt-with-rationale } */
+    @PluginMethod
+    public void musicAccess(PluginCall call) {
+        call.resolve(musicState());
+    }
+
+    /** Shows Android's "Allow Mantify to access music and audio?" question. -> { state } */
+    @PluginMethod
+    public void requestMusicAccess(PluginCall call) {
+        if (getPermissionState(musicAlias()) == PermissionState.GRANTED) {
+            call.resolve(musicState());
+            return;
+        }
+        requestPermissionForAlias(musicAlias(), call, "musicPermissionDone");
+    }
+
+    @PermissionCallback
+    private void musicPermissionDone(PluginCall call) {
+        call.resolve(musicState());
+    }
+
+    /** Opens Mantify's page in Android's settings (after "Don't allow" the question can't be shown again). */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            android.content.Intent i = new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(Uri.fromParts("package", getContext().getPackageName(), null));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Could not open the settings.");
+        }
+    }
+
+    /** -> { songs: [{ id, title, artist, album, albumId, duration, added, modified, name, folder, track, year }] } */
+    @PluginMethod
+    public void listMusic(PluginCall call) {
+        if (!LocalMusic.allowed(getContext())) {
+            call.reject("Allow Mantify to use your music first.", "NO_ACCESS");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                JSObject r = new JSObject();
+                r.put("songs", LocalMusic.list(getContext()));
+                call.resolve(r);
+            } catch (Exception e) {
+                call.reject("Could not read the songs on this phone: " + e.getMessage());
+            }
+        }, "mantify-music-scan").start();
+    }
 
     private static final String FOLDER = "Mantify";
 

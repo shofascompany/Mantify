@@ -1,5 +1,6 @@
 <script setup>
-// Home: quick tiles, recently played, your playlists, and shelves of popular music.
+// Home: your playlists first, then what you played recently, then recommendations (a featured mix,
+// your mixes, the songs on your phone, new releases, playlists for you) and shelves of popular music.
 import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -8,15 +9,16 @@ import MediaCard from '../components/MediaCard.vue';
 import VideoCard from '../components/VideoCard.vue';
 import PlayButton from '../components/PlayButton.vue';
 import MixCover from '../components/MixCover.vue';
-import { library, likedTracks, downloadedTracks, recentlyPlayed, mostPlayed, getTrack, trackFromItem, webId } from '../store/library.js';
+import { library, recentlyPlayed, phoneTracks, getTrack, trackFromItem, webId } from '../store/library.js';
 import { player, currentTrack, playList, playTracks, toggle } from '../store/player.js';
 import { searchCatalog, getRemotePlaylist } from '../store/catalog.js';
-import { canReachServer, onPhone } from '../store/net.js';
+import { canReachServer } from '../store/net.js';
 import { isLoggedIn, account } from '../store/account.js';
 import { toast } from '../store/ui.js';
 import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, importFromDevice, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
 import { mixes, madeForYou } from '../store/mixes.js';
+import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 import { plural } from '../lib/format.js';
 
 const router = useRouter();
@@ -27,28 +29,52 @@ const greeting = computed(() => {
   return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 });
 const tint = computed(() => currentTrack.value?.color || recentlyPlayed.value[0]?.color || '#2a2a5a');
-
-// ---------- quick tiles ----------
-const tiles = computed(() => {
-  const list = [
-    { key: 'liked', name: 'Liked Songs', liked: true, ids: likedTracks.value.map((t) => t.id), ctx: { type: 'liked', name: 'Liked Songs' }, to: '/liked' },
-    { key: 'downloads', name: 'Downloads', downloads: true, ids: downloadedTracks.value.map((t) => t.id), ctx: { type: 'downloads', name: 'Downloads' }, to: '/downloads' },
-  ];
-  const pls = [...library.playlists].sort((a, b) => (b.pinned - a.pinned) || b.updatedAt - a.updatedAt);
-  for (const pl of pls.slice(0, 6)) list.push({ key: pl.id, name: pl.name, playlist: pl, ids: pl.trackIds, ctx: { type: 'playlist', id: pl.id, name: pl.name }, to: `/playlist/${pl.id}` });
-  return list.slice(0, 8);
-});
 const isPlayingCtx = (ctx) => player.playing && player.context?.type === ctx.type && (ctx.id == null || player.context.id === ctx.id);
-function playTile(tile) {
-  if (isPlayingCtx(tile.ctx)) return toggle();
-  if (tile.ids.length) playList(tile.ids, 0, tile.ctx);
-  else router.push(tile.to);
+
+// ---------- featured: one of your mixes (a different one each day), else the last song you played ----------
+const featured = computed(() => {
+  const list = madeForYou.value;
+  if (list.length) {
+    const day = Math.floor(Date.now() / 864e5);
+    return { mix: list[day % list.length] };
+  }
+  const t = recentlyPlayed.value[0];
+  return t ? { track: t } : null;
+});
+const featuredPlaying = computed(() => {
+  const f = featured.value;
+  if (!f) return false;
+  return f.mix ? isPlayingCtx(mixCtx(f.mix)) : player.playing && currentTrack.value?.id === f.track.id;
+});
+function openFeatured() {
+  const f = featured.value;
+  if (f?.mix) router.push(`/mix/${f.mix.id}`);
+  else if (f?.track) playFeatured();
+}
+function playFeatured() {
+  const f = featured.value;
+  if (!f) return;
+  if (f.mix) return playMix(f.mix);
+  playFromList(recent.value, 0, { type: 'recent', name: 'Recently played' });
 }
 
 // ---------- your music ----------
 const recent = computed(() => recentlyPlayed.value.slice(0, 12));
-const onRepeat = computed(() => mostPlayed.value.slice(0, 12));
 const yourPlaylists = computed(() => library.playlists.slice(0, 12));
+const fromPhone = computed(() => phoneTracks.value.slice(0, 12));
+const phoneCtx = { type: 'phone', name: 'On this phone' };
+const playFromPhone = (i) => {
+  const t = fromPhone.value[i];
+  if (currentTrack.value?.id === t.id) return toggle();
+  playList(phoneTracks.value.map((x) => x.id), i, phoneCtx);
+};
+// The songs on this phone are hidden until you allow it: a small card offers that (until dismissed).
+const phoneOfferHidden = ref(localStorage.getItem('mantify.phoneOfferHidden') === '1');
+const showPhoneOffer = computed(() => phoneMusic.supported && !phoneOfferHidden.value && !['granted', 'unknown'].includes(phoneMusic.access));
+function hidePhoneOffer() {
+  phoneOfferHidden.value = true;
+  localStorage.setItem('mantify.phoneOfferHidden', '1');
+}
 const newReleases = computed(() => releaseFeed.value.slice(0, 12).map((r) => ({ ...r, kind: 'album' })));
 const isTrackPlaying = (t) => player.playing && currentTrack.value?.id === t.id;
 function playFromList(list, i, ctx) {
@@ -96,7 +122,7 @@ async function playRemote(p) {
 }
 const isRemotePlaying = (p) => player.playing && player.context?.type === 'remote' && player.context.id === p.id;
 
-const nothingYet = computed(() => !library.tracks.length && !library.playlists.length && !recent.value.length);
+const nothingYet = computed(() => !library.tracks.length && !library.playlists.length && !recent.value.length && !showPhoneOffer.value);
 </script>
 
 <template>
@@ -108,21 +134,18 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
         <button class="chip" :class="{ on: filter === 'videos' }" @click="filter = 'videos'">Videos</button>
       </div>
       <h1 class="page-title desktop-only greet">{{ greeting }}{{ isLoggedIn && account.user?.name ? `, ${account.user.name.split(' ')[0]}` : '' }}</h1>
-      <div class="tiles">
-        <div v-for="t in tiles" :key="t.key" class="tile" role="button" tabindex="0" @click="router.push(t.to)" @keydown.enter="router.push(t.to)" @contextmenu.prevent="t.playlist && openPlaylistMenu($event, t.playlist)">
-          <CoverArt :playlist="t.playlist" :liked="t.liked" :downloads="t.downloads" class="tile-cover" />
-          <span class="tile-name">{{ t.name }}</span>
-          <PlayButton v-if="t.ids.length" class="tile-play desktop-only" :class="{ show: isPlayingCtx(t.ctx) }" :playing="isPlayingCtx(t.ctx)" :size="32" @click.stop="playTile(t)" />
-        </div>
-      </div>
+
     </header>
 
-    <div v-if="!isLoggedIn && !onPhone()" class="signin-banner">
-      <div>
-        <strong>Keep your music on every device</strong>
-        <p>Sign in with just your email. Your playlists, Liked Songs and Downloads follow you.</p>
+    <!-- the songs on this phone, until you allow Mantify to show them -->
+    <div v-if="showPhoneOffer && filter !== 'videos'" class="glass-card phone-offer">
+      <span class="po-ic"><Icon name="phone" :size="22" /></span>
+      <div class="po-text">
+        <strong>Play the music on your phone</strong>
+        <p>Every song on this phone, right here in Mantify. No voice notes or chat audio.</p>
       </div>
-      <router-link to="/account" class="btn btn-white btn-md">Sign in</router-link>
+      <button class="btn btn-white btn-sm" @click="allowPhoneMusic">{{ phoneMusic.access === 'denied' ? 'Settings' : 'Allow' }}</button>
+      <button class="icon-btn" aria-label="Not now" @click="hidePhoneOffer"><Icon name="close" :size="16" /></button>
     </div>
 
     <section v-if="nothingYet && filter !== 'videos'" class="section start">
@@ -130,7 +153,7 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
         <Icon name="search" :size="28" />
         <div>
           <h3>Find something to play</h3>
-          <p class="muted">Search for any song, artist or video. Play it straight away, add it to a playlist, or tap Download to keep it.</p>
+          <p class="muted">Search for any song, artist or video. Play it straight away, add it to a playlist, or download it to keep it.</p>
         </div>
         <router-link :to="{ name: 'search' }" class="btn btn-white btn-md">Search</router-link>
       </div>
@@ -140,8 +163,33 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
       </div>
     </section>
 
+    <!-- 1. your playlists -->
+    <section v-if="yourPlaylists.length && filter !== 'videos'" class="section first">
+      <div class="section-head">
+        <h2 class="section-title"><router-link to="/library">Your playlists</router-link></h2>
+        <router-link to="/library" class="section-link">Show all</router-link>
+      </div>
+      <div class="shelf">
+        <MediaCard
+          v-for="pl in yourPlaylists"
+          :key="pl.id"
+          :title="pl.name"
+          :subtitle="`${pl.owner || 'By you'} · ${plural(pl.trackIds.length, 'song')}`"
+          :playlist="pl"
+          :playing="isPlayingCtx({ type: 'playlist', id: pl.id })"
+          @open="router.push(`/playlist/${pl.id}`)"
+          @play="isPlayingCtx({ type: 'playlist', id: pl.id }) ? toggle() : playList(pl.trackIds, 0, { type: 'playlist', id: pl.id, name: pl.name })"
+          @menu="openPlaylistMenu($event, pl)"
+        />
+      </div>
+    </section>
+
+    <!-- 2. recently played -->
     <section v-if="recent.length && filter !== 'videos'" class="section">
-      <div class="section-head"><h2 class="section-title">Recently played</h2></div>
+      <div class="section-head">
+        <h2 class="section-title"><router-link to="/recents">Recently played</router-link></h2>
+        <router-link to="/recents" class="section-link">Show all</router-link>
+      </div>
       <div class="shelf">
         <MediaCard
           v-for="(t, i) in recent"
@@ -155,6 +203,27 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
           @play="playFromList(recent, i, { type: 'recent', name: 'Recently played' })"
           @menu="openTrackMenu($event, t)"
         />
+      </div>
+    </section>
+
+    <!-- 3. recommendations: one of your mixes (a different one each day), then all of them -->
+    <section v-if="featured && filter !== 'videos'" class="section">
+      <div class="section-head"><h2 class="section-title">{{ featured.mix ? 'Picked for you today' : 'Jump back in' }}</h2></div>
+      <div class="hero" :style="{ '--hero': featured.mix ? featured.mix.color : featured.track.color || tint }" role="button" tabindex="0" @click="openFeatured" @keydown.enter="openFeatured">
+        <div class="hero-glow" aria-hidden="true"></div>
+        <div class="hero-art">
+          <MixCover v-if="featured.mix" :mix="featured.mix" />
+          <CoverArt v-else :track="featured.track" big />
+        </div>
+        <div class="hero-text">
+          <span class="hero-kicker">{{ featured.mix ? 'Made for you' : 'Played last' }}</span>
+          <h2 class="hero-title clamp-2">{{ featured.mix ? featured.mix.title : featured.track.title }}</h2>
+          <p class="hero-sub clamp-2">{{ featured.mix ? featured.mix.description : featured.track.artist }}</p>
+          <div class="hero-actions">
+            <PlayButton :playing="featuredPlaying" :size="48" @click.stop="playFeatured" />
+            <span v-if="featured.mix" class="hero-count">{{ plural(featured.mix.items.length, 'song') }}</span>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -175,22 +244,22 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
       </div>
     </section>
 
-    <section v-if="yourPlaylists.length && filter !== 'videos'" class="section">
+    <section v-if="fromPhone.length && filter !== 'videos'" class="section">
       <div class="section-head">
-        <h2 class="section-title"><router-link to="/library">Your playlists</router-link></h2>
-        <router-link to="/library" class="section-link">Show all</router-link>
+        <h2 class="section-title"><router-link to="/phone">From your phone</router-link></h2>
+        <router-link to="/phone" class="section-link">Show all</router-link>
       </div>
       <div class="shelf">
         <MediaCard
-          v-for="pl in yourPlaylists"
-          :key="pl.id"
-          :title="pl.name"
-          :subtitle="`${pl.owner || 'By you'} · ${plural(pl.trackIds.length, 'song')}`"
-          :playlist="pl"
-          :playing="isPlayingCtx({ type: 'playlist', id: pl.id })"
-          @open="router.push(`/playlist/${pl.id}`)"
-          @play="isPlayingCtx({ type: 'playlist', id: pl.id }) ? toggle() : playList(pl.trackIds, 0, { type: 'playlist', id: pl.id, name: pl.name })"
-          @menu="openPlaylistMenu($event, pl)"
+          v-for="(t, i) in fromPhone"
+          :key="t.id"
+          :title="t.title"
+          :subtitle="t.artist"
+          :track="t"
+          :playing="isTrackPlaying(t)"
+          @open="playFromPhone(i)"
+          @play="playFromPhone(i)"
+          @menu="openTrackMenu($event, t)"
         />
       </div>
     </section>
@@ -248,23 +317,6 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
           @open="openItem(p)"
           @play="isRemotePlaying(p) ? toggle() : playRemote(p)"
           @menu="openItemMenu($event, p)"
-        />
-      </div>
-    </section>
-
-    <section v-if="onRepeat.length && filter !== 'videos'" class="section">
-      <div class="section-head"><h2 class="section-title">On repeat</h2></div>
-      <div class="shelf">
-        <MediaCard
-          v-for="(t, i) in onRepeat"
-          :key="t.id"
-          :title="t.title"
-          :subtitle="t.artist"
-          :track="t"
-          :playing="isTrackPlaying(t)"
-          @open="playFromList(onRepeat, i, { type: 'repeat', name: 'On repeat' })"
-          @play="playFromList(onRepeat, i, { type: 'repeat', name: 'On repeat' })"
-          @menu="openTrackMenu($event, t)"
         />
       </div>
     </section>
@@ -333,79 +385,126 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
   margin: 20px 0 16px;
   font-size: 32px;
 }
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-top: 16px;
-}
-.greet + .tiles {
-  margin-top: 0;
-}
-.tile {
+/* featured mix: a frosted card lit by the mix's colour */
+.hero {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 64px;
-  border-radius: 4px;
+  gap: 24px;
+  margin-top: 4px;
+  padding: 20px;
+  border-radius: 16px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
   cursor: pointer;
-  transition: background 0.2s;
-  padding-right: 8px;
+  isolation: isolate;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--hero) 38%, rgba(255, 255, 255, 0.04)), rgba(255, 255, 255, 0.04) 70%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 50px rgba(0, 0, 0, 0.35);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  transition: transform 0.2s, border-color 0.2s;
 }
-.tile:hover {
-  background: rgba(255, 255, 255, 0.2);
+.hero:hover {
+  border-color: rgba(255, 255, 255, 0.18);
 }
-.tile-cover {
-  width: 64px;
-  height: 64px;
-  border-radius: 0;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+.hero:active {
+  transform: scale(0.99);
 }
-.tile-name {
-  flex: 1;
-  min-width: 0;
-  font-weight: 700;
-  font-size: 14px;
-  line-height: 1.3;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+.hero-glow {
+  position: absolute;
+  z-index: -1;
+  width: 70%;
+  aspect-ratio: 1;
+  left: -15%;
+  top: -60%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--hero) 70%, transparent) 0%, transparent 65%);
+  filter: blur(20px);
+  opacity: 0.7;
+  pointer-events: none;
 }
-.tile-play {
-  opacity: 0;
-  transition: opacity 0.2s;
+.hero-art {
+  width: 168px;
   flex: none;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5);
 }
-.tile:hover .tile-play,
-.tile-play.show {
-  opacity: 1;
+.hero-art :deep(.cover) {
+  border-radius: 10px;
 }
-.signin-banner {
+.hero-text {
+  min-width: 0;
+  flex: 1;
+}
+.hero-kicker {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.78);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.hero-title {
+  font-size: clamp(26px, 3.4vw, 44px);
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  margin: 10px 0 6px;
+}
+.hero-sub {
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.hero-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-top: 24px;
-  padding: 16px 20px;
-  border-radius: 8px;
-  background: linear-gradient(90deg, #1f3d2a, #1c2a3d);
+  gap: 14px;
+  margin-top: 14px;
 }
-.signin-banner p {
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 14px;
-  margin-top: 4px;
+.hero-count {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.phone-offer {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 20px;
+  padding: 14px 12px 14px 16px;
+}
+.po-ic {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #e8115b, #f59b23);
+}
+.po-text {
+  flex: 1;
+  min-width: 0;
+}
+.po-text p {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  margin-top: 2px;
 }
 .start-card {
   display: flex;
   align-items: center;
   gap: 20px;
   padding: 24px;
-  border-radius: 8px;
-  background: #1f1f1f;
+  border-radius: 14px;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shine);
 }
 .start-card h3 {
   font-size: 20px;
@@ -432,34 +531,37 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
   margin-top: 32px;
   font-size: 14px;
 }
-@media (max-width: 1200px) {
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 899px) {
   .home-head {
     padding-top: 4px;
-    background: linear-gradient(180deg, color-mix(in srgb, var(--tint) 45%, #000) 0%, #000 100%);
+    background: none; /* the app's soft background colour shows through (App.vue .ambient) */
   }
-  .tiles {
-    gap: 8px;
+  .hero {
+    gap: 16px;
+    padding: 14px;
+    border-radius: 14px;
+    margin-top: 4px;
   }
-  .tile {
-    height: 56px;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.12);
+  .hero-art {
+    width: 118px;
+    border-radius: 8px;
   }
-  .tile-cover {
-    width: 56px;
-    height: 56px;
+  .hero-title {
+    font-size: 22px;
+    margin: 8px 0 4px;
   }
-  .tile-name {
+  .hero-sub {
     font-size: 13px;
   }
-  .signin-banner {
-    flex-direction: column;
-    align-items: flex-start;
+  .hero-kicker {
+    font-size: 10px;
+    padding: 3px 8px;
+  }
+  .hero-actions {
+    margin-top: 10px;
+  }
+  .phone-offer {
+    margin-top: 16px;
   }
   .start-card {
     flex-direction: column;

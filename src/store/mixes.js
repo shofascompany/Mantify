@@ -99,7 +99,9 @@ function taste() {
   };
   for (const t of library.tracks) {
     const days = t.lastPlayedAt ? (now - t.lastPlayedAt) / 864e5 : Infinity;
-    add(t, (t.playCount || 0) * 1.5 + (t.liked ? 4 : 0) + (t.downloaded ? 2 : 0) + (days < 14 ? 3 : days < 60 ? 1 : 0));
+    // The songs kept on your phone say something about your taste too (a little each).
+    const onPhone = t.source === 'phone' && t.artist !== 'Unknown artist' ? 0.4 : 0;
+    add(t, (t.playCount || 0) * 1.5 + (t.liked ? 4 : 0) + (t.downloaded ? 2 : 0) + (days < 14 ? 3 : days < 60 ? 1 : 0) + onPhone);
   }
   history.items.forEach((h, i) => add(h, 3 * (1 - i / 50)));
   for (const f of library.artists) {
@@ -118,7 +120,7 @@ function taste() {
 
 /** How much Mantify knows about your taste (mixes start once there is a little to go on). */
 const tasteSize = () =>
-  library.tracks.filter((t) => t.playCount > 0 || t.liked || t.downloaded).length + history.items.length + library.artists.length * 3;
+  library.tracks.filter((t) => t.playCount > 0 || t.liked || t.downloaded || t.source === 'phone').length + history.items.length + library.artists.length * 3;
 
 function knownSongs() {
   const all = [...library.tracks, ...history.items].filter((t) => t.youtubeId);

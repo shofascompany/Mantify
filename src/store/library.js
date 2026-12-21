@@ -4,9 +4,12 @@
 //
 // Every song has one id. Songs from the catalog use `yt:<videoId>` whether they are downloaded or
 // only streamed, so a song is never listed twice. Songs imported from the device use a random id.
+// The songs already on an Android phone use `phone:<id>` (see phoneMusic.js); they stay on that
+// phone and are never sent to your account.
 import { reactive, computed, toRaw } from 'vue';
 import * as db from '../lib/db.js';
 import { uid } from '../lib/format.js';
+import { engine, engineUrl } from '../lib/phoneApi.js';
 
 const SCHEMA = 2;
 const HISTORY_KEY = 'mantify.history';
@@ -41,6 +44,8 @@ export const downloadedTracks = computed(() =>
   library.tracks.filter((t) => t.inDownloads).sort((a, b) => (b.downloadedAt || b.addedAt) - (a.downloadedAt || a.addedAt)),
 );
 export const onDeviceCount = computed(() => library.tracks.filter((t) => t.downloaded).length);
+/** The songs on this phone, newest first. */
+export const phoneTracks = computed(() => library.tracks.filter((t) => t.source === 'phone'));
 export const mostPlayed = computed(() => library.tracks.filter((t) => t.playCount > 0).sort((a, b) => b.playCount - a.playCount));
 
 // ---------- change notifications (the account sync listens) ----------
@@ -150,7 +155,7 @@ const inAnyPlaylist = (id) => library.playlists.some((p) => p.trackIds.includes(
 /** Removes a song from the library once nothing uses it any more. */
 async function collect(id) {
   const rec = getSaved(id);
-  if (!rec || rec.liked || rec.inDownloads || rec.downloaded || inAnyPlaylist(id)) return;
+  if (!rec || rec.liked || rec.inDownloads || rec.downloaded || rec.source === 'phone' || inAnyPlaylist(id)) return;
   library.tracks.splice(library.tracks.indexOf(rec), 1);
   transient[id] = { ...plain(rec), cover: null };
   library.tombstones[id] = Date.now();
@@ -247,6 +252,79 @@ export async function addDeviceFile({ blob, title, artist, album = '', duration 
   return library.tracks[0];
 }
 
+// ---------- the songs on this phone (Android) ----------
+const PHONE_FIELDS = ['title', 'artist', 'album', 'duration', 'modified', 'folder', 'track', 'year'];
+
+/** A library song for one song of the phone's list (android/.../LocalMusic.java). */
+function phoneTrack(s, fields) {
+  const now = Date.now();
+  return {
+    id: `phone:${s.id}`,
+    mediaId: s.id,
+    youtubeId: null,
+    kind: 'file',
+    ...fields,
+    artists: null,
+    albumId: null,
+    explicit: false,
+    artUrl: null,
+    thumb: null,
+    color: null,
+    source: 'phone',
+    liked: false,
+    likedAt: null,
+    inDownloads: false,
+    downloadedAt: null,
+    addedAt: s.added ? s.added * 1000 : now,
+    updatedAt: now,
+    downloaded: false,
+    cover: null,
+    size: null,
+    bitrate: null,
+    playCount: 0,
+    lastPlayedAt: null,
+  };
+}
+
+/**
+ * Makes the library's phone songs match the phone: adds new songs, refreshes changed ones and
+ * takes out the ones that were deleted. list: [{ id, added, ...fields }] (fields: PHONE_FIELDS).
+ * Returns { added, removed }.
+ */
+export async function setPhoneSongs(list) {
+  const have = new Map();
+  for (const t of library.tracks) if (t.source === 'phone') have.set(t.id, t);
+  const seen = new Set();
+  const put = [];
+  const fresh = [];
+  for (const s of list) {
+    const id = `phone:${s.id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const fields = {};
+    for (const k of PHONE_FIELDS) fields[k] = s[k] ?? null;
+    const old = have.get(id);
+    if (!old) {
+      const t = phoneTrack(s, fields);
+      fresh.push(t);
+      put.push(t);
+    } else if (old.modified !== fields.modified) {
+      Object.assign(old, fields); // the file changed (new tags, for example)
+      put.push(old);
+    }
+  }
+  const gone = [...have.keys()].filter((id) => !seen.has(id));
+  if (fresh.length || gone.length) {
+    const goneSet = new Set(gone);
+    const next = gone.length ? library.tracks.filter((t) => !goneSet.has(t.id)) : [...library.tracks];
+    next.push(...fresh);
+    library.tracks = next.sort((a, b) => b.addedAt - a.addedAt);
+  }
+  for (const id of gone) await db.del('tracks', id);
+  if (put.length) await db.putMany('tracks', put.map(plain));
+  return { added: fresh.length, removed: gone.length };
+}
+
 /** Deletes the file from this device only (the song stays in Downloads / your account). */
 export async function removeLocalFile(id) {
   await db.del('audio', id);
@@ -270,10 +348,17 @@ function forgetCover(id) {
   if (entry) URL.revokeObjectURL(entry.url);
   coverUrls.delete(id);
 }
+/** A phone song's picture, read from its file by the app's engine (none until the engine runs). */
+function phoneArtUrl(raw) {
+  if (!engine.base) return null;
+  return engineUrl(`/api/localart/${raw.mediaId}?v=${raw.modified || 0}`);
+}
+
 /** Best picture for a song: the stored cover, then its small synced thumbnail, then the web picture. */
 export function coverUrl(track) {
   if (!track) return null;
   const raw = toRaw(track);
+  if (raw.source === 'phone' && !raw.thumb) return phoneArtUrl(raw);
   if (raw.cover instanceof Blob) {
     let entry = coverUrls.get(raw.id);
     if (!entry || entry.blob !== raw.cover) {
@@ -290,7 +375,7 @@ export function coverUrl(track) {
 export function bigCoverUrl(track) {
   if (!track) return null;
   const raw = toRaw(track);
-  if (raw.cover instanceof Blob || raw.thumb) return coverUrl(track);
+  if (raw.source === 'phone' || raw.cover instanceof Blob || raw.thumb) return coverUrl(track);
   return raw.artUrl || null;
 }
 
@@ -420,24 +505,25 @@ function loadHistory() {
 export const history = reactive({ items: loadHistory() });
 export function recordPlay(track) {
   if (!track) return;
-  const entry = pick(track, ['id', 'youtubeId', 'kind', 'title', 'artist', 'artists', 'album', 'albumId', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source']);
-  history.items = [entry, ...history.items.filter((h) => h.id !== entry.id)].slice(0, 40);
+  const entry = { ...pick(track, ['id', 'youtubeId', 'kind', 'title', 'artist', 'artists', 'album', 'albumId', 'duration', 'explicit', 'artUrl', 'thumb', 'color', 'source']), at: Date.now() };
+  history.items = [entry, ...history.items.filter((h) => h.id !== entry.id)].slice(0, 100);
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history.items));
   } catch {}
 }
-/** Recently played songs that can still be played (catalog songs, or files still on this device). */
-export const recentlyPlayed = computed(() =>
+/** Recently played songs that can still be played (catalog songs, or files still on this device), with when. */
+export const recentPlays = computed(() =>
   history.items
-    .map((h) => getTrack(h.id) || (h.source === 'web' && h.youtubeId ? { ...trackFromItem({ id: h.youtubeId }), ...h } : null))
-    .filter(Boolean),
+    .map((h) => ({ at: h.at || null, track: getTrack(h.id) || (h.source === 'web' && h.youtubeId ? { ...trackFromItem({ id: h.youtubeId }), ...h } : null) }))
+    .filter((x) => x.track),
 );
+export const recentlyPlayed = computed(() => recentPlays.value.map((x) => x.track));
 
 // ---------- sync with your account ----------
 /** Everything your other devices need to know, without song files or pictures. */
 export function snapshot() {
   const tracks = {};
-  for (const t of library.tracks) tracks[t.id] = pick(t, SYNC_TRACK_FIELDS);
+  for (const t of library.tracks) if (t.source !== 'phone') tracks[t.id] = pick(t, SYNC_TRACK_FIELDS);
   const playlists = {};
   for (const p of library.playlists) playlists[p.id] = pick(p, SYNC_PLAYLIST_FIELDS);
   const artists = {};

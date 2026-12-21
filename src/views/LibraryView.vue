@@ -91,6 +91,7 @@ function createMenu(e) {
         :playlist="x.playlist"
         :liked="x.liked"
         :downloads="x.downloads"
+        :phone="x.phone" :artists="x.artists"
         :src="x.picture || null"
         :round="!!x.round"
         :playing="isPlaying(x)"
@@ -101,7 +102,7 @@ function createMenu(e) {
     </div>
     <div v-else class="rows">
       <router-link v-for="x in items" :key="x.key" :to="x.to" class="row" @contextmenu.prevent="menuFor($event, x)">
-        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :src="x.picture || null" :round="!!x.round" />
+        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :phone="x.phone" :artists="x.artists" :src="x.picture || null" :round="!!x.round" />
         <div class="row-text">
           <div class="row-name ellipsis" :class="{ playing: isPlaying(x) }">{{ x.name }}</div>
           <div class="row-sub ellipsis">

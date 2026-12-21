@@ -7,7 +7,7 @@ import { activeDownloads } from '../store/downloads.js';
 import { newPlaylist, importFromDevice } from '../store/actions.js';
 
 const route = useRoute();
-const libraryRoutes = ['library', 'liked', 'downloads', 'playlist', 'list', 'settings', 'account'];
+const libraryRoutes = ['library', 'liked', 'downloads', 'phone', 'artists', 'playlist', 'list', 'settings', 'account'];
 
 function create(e) {
   openMenu(
@@ -56,8 +56,12 @@ function create(e) {
   padding-bottom: var(--safe-b);
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0%, rgba(0, 0, 0, 0.85) 35%, #000 70%);
-  padding-top: 8px;
+  /* frosted: the page shows through, softly blurred */
+  background: linear-gradient(180deg, rgba(10, 10, 12, 0.5) 0%, rgba(6, 6, 8, 0.82) 100%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 6px;
 }
 .tab {
   display: flex;
@@ -71,6 +75,10 @@ function create(e) {
 }
 .tab.on {
   color: #fff;
+}
+.tab.on > .icon,
+.tab.on .ic {
+  filter: drop-shadow(0 0 10px rgba(30, 215, 96, 0.35));
 }
 .tab:active {
   transform: scale(0.95);

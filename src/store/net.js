@@ -1,14 +1,14 @@
 // Connection status (is the device online, can it reach the Mantify server?) and API requests.
 // Playing downloaded music never needs either; searching, streaming and downloading need both.
-// In the Android app the "server" is Mantify's own engine on the phone (src/lib/phoneApi.js), unless
-// the address of a Mantify server on a computer was typed in Settings.
+// In the Android app the "server" is always Mantify's own engine on the phone (src/lib/phoneApi.js):
+// it works on any connection (Wi-Fi or mobile data) with no computer. An address saved by an older
+// version of the app is ignored.
 import { reactive, computed } from 'vue';
-import { settings } from './settings.js';
 import { isNative } from '../lib/native.js';
 import { engine, engineUrl, startEngine, catalog, isCatalogPath, isAccountPath } from '../lib/phoneApi.js';
 
-/** True when this phone does everything itself (the Android app with no computer server set). */
-export const onPhone = () => isNative && !String(settings.apiBase || '').trim();
+/** True when this phone does everything itself: always, in the Android app. */
+export const onPhone = () => isNative;
 const PHONE_NO_ACCOUNTS = 'Accounts need a Mantify server on a computer. Your music is kept on this phone.';
 
 const TOKEN_KEY = 'mantify.token';
@@ -35,8 +35,8 @@ export const canReachServer = computed(() => server.online && server.ok);
 /** Full address of an API path. withAuth adds the account key (for <audio>/<video> and EventSource). */
 export function apiUrl(path, { withAuth = false } = {}) {
   if (onPhone()) return engineUrl(path);
-  const base = String(settings.apiBase || '').trim().replace(/\/+$/, '');
-  let url = base + path;
+  // Automatic: the web app always talks to the server it was opened from.
+  let url = path;
   if (withAuth && auth.token) url += `${url.includes('?') ? '&' : '?'}t=${encodeURIComponent(auth.token)}`;
   return url;
 }

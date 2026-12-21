@@ -1,7 +1,8 @@
 <script setup>
-// A playlist, Liked Songs or Downloads. Songs in a playlist stream until you download them; the
-// Download button downloads the whole playlist (and removes the downloads when tapped again).
-import { ref, computed, watch } from 'vue';
+// A playlist, Liked Songs, Downloads or the songs on this phone. Songs in a playlist stream until
+// you download them; the Download button downloads the whole playlist (and removes the downloads
+// when tapped again).
+import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
@@ -9,7 +10,8 @@ import TrackList from '../components/TrackList.vue';
 import PlayButton from '../components/PlayButton.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import DownloadButton from '../components/DownloadButton.vue';
-import { library, likedTracks, downloadedTracks, getPlaylist, tracksFor, addToPlaylist, getTrack, trackFromItem, webId } from '../store/library.js';
+import { library, likedTracks, downloadedTracks, phoneTracks, getPlaylist, tracksFor, addToPlaylist, getTrack, trackFromItem, webId } from '../store/library.js';
+import { phoneMusic, allowPhoneMusic, scanPhone } from '../store/phoneMusic.js';
 import { player, currentTrack, playList, shufflePlay, toggle, toggleShuffle } from '../store/player.js';
 import { downloads, downloadStatus, cancelAll } from '../store/downloads.js';
 import { searchCatalog } from '../store/catalog.js';
@@ -23,24 +25,46 @@ import { plural, formatTotal } from '../lib/format.js';
 
 const props = defineProps({
   id: { type: String, default: null },
-  special: { type: String, default: null }, // liked | downloads
+  special: { type: String, default: null }, // liked | downloads | phone
 });
 const router = useRouter();
+const SPECIAL_NAMES = { liked: 'Liked Songs', downloads: 'Downloads', phone: 'On this phone' };
+const SPECIAL_COLORS = { liked: '#5038a0', downloads: '#1b6b3f', phone: '#a8324a' };
 
 const pl = computed(() => (props.special ? null : getPlaylist(props.id)));
-const tracks = computed(() => {
+const allTracks = computed(() => {
   if (props.special === 'liked') return likedTracks.value;
   if (props.special === 'downloads') return downloadedTracks.value;
+  if (props.special === 'phone') return phoneTracks.value;
   return pl.value ? tracksFor(pl.value.trackIds) : [];
 });
-const name = computed(() => (props.special === 'liked' ? 'Liked Songs' : props.special === 'downloads' ? 'Downloads' : pl.value?.name || ''));
-const ctx = computed(() => (props.special ? { type: props.special, name: name.value } : { type: 'playlist', id: props.id, name: name.value }));
-const total = computed(() => tracks.value.reduce((s, t) => s + (t.duration || 0), 0));
-const color = computed(() => {
-  if (props.special === 'liked') return '#5038a0';
-  if (props.special === 'downloads') return '#1b6b3f';
-  return tracks.value.find((t) => t.color)?.color || '#535353';
+// "Find in ..." (long lists): only the songs whose title, artist or album match.
+const filter = ref('');
+const tracks = computed(() => {
+  const q = filter.value.trim().toLowerCase();
+  if (!q) return allTracks.value;
+  return allTracks.value.filter((t) => `${t.title} ${t.artist} ${t.album || ''}`.toLowerCase().includes(q));
 });
+const name = computed(() => SPECIAL_NAMES[props.special] || pl.value?.name || '');
+const ctx = computed(() => (props.special ? { type: props.special, name: name.value } : { type: 'playlist', id: props.id, name: name.value }));
+const total = computed(() => allTracks.value.reduce((s, t) => s + (t.duration || 0), 0));
+const color = computed(() => SPECIAL_COLORS[props.special] || tracks.value.find((t) => t.color)?.color || '#535353');
+
+// Long lists (thousands of songs on a phone) show in steps as you scroll.
+const STEP = 150;
+const shown = ref(STEP);
+const visible = computed(() => (tracks.value.length > shown.value ? tracks.value.slice(0, shown.value) : tracks.value));
+const more = ref(null);
+let io = null;
+watch(more, (el) => {
+  io?.disconnect();
+  if (!el) return;
+  io = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && (shown.value += STEP), { rootMargin: '800px' });
+  io.observe(el);
+});
+onBeforeUnmount(() => io?.disconnect());
+watch([() => props.id, () => props.special, filter], () => (shown.value = STEP));
+const playFrom = (t, i) => playList(tracks.value.map((x) => x.id), i, ctx.value);
 const owner = computed(() => {
   if (pl.value?.owner) return pl.value.owner;
   return isLoggedIn.value ? account.user.name : 'You';
@@ -55,6 +79,10 @@ function shuffleAll() {
   if (!tracks.value.length) return;
   if (playingHere.value) return toggleShuffle();
   shufflePlay(tracks.value.map((t) => t.id), ctx.value);
+}
+async function rescan() {
+  await scanPhone();
+  toast(phoneMusic.error || `${plural(phoneTracks.value.length, 'song')} on this phone`);
 }
 prepareFirstSongs(() => tracks.value);
 usePageTop(() => ({ title: name.value, color: color.value, play: tracks.value.length ? playAll : null, playing: playingHere.value && player.playing }));
@@ -128,19 +156,20 @@ watch(
         <CoverArt :playlist="pl" />
         <span class="cover-edit"><Icon name="edit" :size="40" /><span>Choose photo</span></span>
       </button>
-      <div v-else class="ph-cover"><CoverArt :liked="special === 'liked'" :downloads="special === 'downloads'" /></div>
+      <div v-else class="ph-cover"><CoverArt :liked="special === 'liked'" :downloads="special === 'downloads'" :phone="special === 'phone'" /></div>
 
       <div class="ph-info">
         <span class="ph-kind desktop-only">{{ pl?.origin ? 'Public playlist' : 'Playlist' }}</span>
         <h1 class="ph-name" :class="{ long: name.length > 18, xlong: name.length > 36 }" :title="pl ? 'Edit details' : ''" @click="pl && editPlaylist(pl)">{{ name }}</h1>
         <p v-if="pl?.description" class="ph-desc">{{ pl.description }}</p>
         <p v-else-if="special === 'downloads'" class="ph-desc">Songs you can play without internet. They're saved on this device{{ isLoggedIn ? ' and in your account' : '' }}.</p>
+        <p v-else-if="special === 'phone'" class="ph-desc">The music saved on your phone. It plays without internet, and new songs show up here by themselves.</p>
         <p class="ph-meta">
           <UserAvatar v-if="!pl?.owner" :size="24" />
           <img v-else src="/icon.svg" alt="" class="ph-logo" />
           <strong>{{ owner }}</strong>
           <span class="dot">•</span>
-          <span>{{ plural(tracks.length, 'song') }}<template v-if="total">, <span class="muted">{{ formatTotal(total) }}</span></template></span>
+          <span>{{ plural(allTracks.length, 'song') }}<template v-if="total">, <span class="muted">{{ formatTotal(total) }}</span></template></span>
         </p>
       </div>
     </header>
@@ -152,7 +181,7 @@ watch(
           <Icon name="shuffle" :size="28" />
         </button>
         <button
-          v-if="tracks.length && special !== 'downloads'"
+          v-if="tracks.length && special !== 'downloads' && special !== 'phone'"
           class="icon-btn big dl-toggle"
           :class="{ done: allDone }"
           :title="allDone ? 'Remove download' : busyCount ? `Downloading ${doneCount} of ${tracks.length}` : 'Download'"
@@ -165,6 +194,17 @@ watch(
           <Icon :name="allDone ? 'download-done' : busyCount ? 'stop' : 'download-circle'" :size="busyCount ? 14 : 32" />
         </button>
         <button v-if="pl" class="icon-btn big" :title="`More options for ${name}`" @click="openPlaylistMenu($event, pl)"><Icon name="more" :size="32" /></button>
+        <button
+          v-if="special === 'phone' && phoneMusic.access === 'granted'"
+          class="icon-btn big"
+          :class="{ spinning: phoneMusic.scanning }"
+          title="Look for new songs"
+          aria-label="Look for new songs"
+          :disabled="phoneMusic.scanning"
+          @click="rescan"
+        >
+          <Icon name="refresh" :size="26" />
+        </button>
         <span class="grow"></span>
         <span v-if="busyCount" class="dl-status">Downloading {{ doneCount }} of {{ tracks.length }}</span>
         <template v-if="special === 'downloads'">
@@ -173,15 +213,25 @@ watch(
         </template>
       </div>
 
+      <div v-if="allTracks.length > 20" class="search-field list-find">
+        <Icon name="search" :size="16" />
+        <input v-model="filter" class="input filled" :placeholder="`Find in ${name}`" :aria-label="`Find in ${name}`" />
+        <button v-if="filter" class="icon-btn clear" aria-label="Clear" @click="filter = ''"><Icon name="close" :size="14" /></button>
+      </div>
+
       <TrackList
         v-if="tracks.length"
-        :tracks="tracks"
+        :tracks="visible"
         :context="ctx"
-        :playlist-id="pl ? pl.id : null"
+        :playlist-id="pl && !filter ? pl.id : null"
         :download-pill="special === 'downloads'"
+        :play-with="visible !== allTracks ? playFrom : null"
       />
+      <div v-if="visible.length < tracks.length" ref="more" class="more-rows"><span class="spinner"></span></div>
 
-      <div v-else class="empty">
+      <p v-if="filter && !tracks.length" class="muted no-match">No songs in {{ name }} match “{{ filter }}”.</p>
+
+      <div v-else-if="!tracks.length" class="empty">
         <template v-if="special === 'liked'">
           <Icon name="heart" :size="56" class="empty-icon" />
           <h3>Songs you like will appear here</h3>
@@ -193,6 +243,23 @@ watch(
           <h3>Download songs to listen offline</h3>
           <p class="muted">Tap Download on any song or playlist. Each song is saved as a 320 kbps MP3.</p>
           <button class="btn btn-white" @click="router.push({ name: 'search' })">Find songs</button>
+        </template>
+        <template v-else-if="special === 'phone'">
+          <Icon name="phone" :size="56" class="empty-icon" />
+          <template v-if="phoneMusic.access !== 'granted'">
+            <h3>Play the music on your phone</h3>
+            <p class="muted">Allow Mantify to use your music and every song on this phone shows up here. Voice notes, recordings and chat apps' audio are left out.</p>
+            <button class="btn btn-white" @click="allowPhoneMusic">{{ phoneMusic.access === 'denied' ? 'Open settings' : 'Allow access' }}</button>
+          </template>
+          <template v-else-if="phoneMusic.scanning">
+            <h3>Looking for songs…</h3>
+            <span class="spinner"></span>
+          </template>
+          <template v-else>
+            <h3>No songs on this phone yet</h3>
+            <p class="muted">Songs you copy or download to your phone show up here by themselves.</p>
+            <button class="btn btn-white" @click="rescan">Look again</button>
+          </template>
         </template>
         <template v-else>
           <h3 class="small-empty">This playlist is empty</h3>
@@ -381,6 +448,30 @@ watch(
 }
 .small-empty {
   font-size: 20px;
+}
+.list-find {
+  width: min(320px, 100%);
+  margin: -8px 0 12px;
+}
+.list-find .clear {
+  position: absolute;
+  right: 4px;
+}
+.more-rows {
+  display: flex;
+  justify-content: center;
+  padding: 24px;
+}
+.no-match {
+  padding: 24px 0;
+}
+.spinning :deep(svg) {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .finder {
   margin-top: 32px;

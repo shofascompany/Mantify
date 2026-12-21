@@ -11,6 +11,7 @@ export const ui = reactive({
   menu: null, // { x, y, title, subtitle, items }
   panel: localStorage.getItem(PANEL_KEY) || 'nowplaying', // right side: nowplaying | queue | sound | null
   nowPlaying: false, // full-screen player
+  drawer: false, // phones: the side menu that opens from your picture
   topTitle: '', // shown in the top of the page after scrolling past its header
   topColor: null, // tint of the page header
   topPlay: null, // play button shown next to that title (function)

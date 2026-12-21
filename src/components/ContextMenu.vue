@@ -68,9 +68,12 @@ const showsHeader = (m) => m.title && (ui.isMobile || (!m.track && !m.playlist))
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: 4px;
-  border-radius: 4px;
-  background: #282828;
-  box-shadow: 0 16px 24px rgba(0, 0, 0, 0.3), 0 6px 8px rgba(0, 0, 0, 0.2);
+  border-radius: 10px;
+  background: rgba(40, 40, 46, 0.78);
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 18px 40px rgba(0, 0, 0, 0.45);
   animation: pop 0.12s ease-out;
 }
 .item {
@@ -86,7 +89,7 @@ const showsHeader = (m) => m.title && (ui.isMobile || (!m.track && !m.playlist))
   color: rgba(255, 255, 255, 0.9);
 }
 .item:hover {
-  background: #3e3e3e;
+  background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
 .item.danger {
@@ -136,7 +139,7 @@ hr {
 
 /* phone: bottom sheet */
 .sheet {
-  background: rgba(0, 0, 0, 0.7);
+  background: rgba(0, 0, 0, 0.5);
   animation: fade 0.15s;
 }
 .sheet .menu {
@@ -145,8 +148,9 @@ hr {
   bottom: 0;
   top: auto;
   max-width: none;
-  border-radius: 12px 12px 0 0;
-  background: #242424;
+  border-radius: 20px 20px 0 0;
+  border-width: 1px 0 0;
+  background: linear-gradient(180deg, rgba(44, 44, 50, 0.8), rgba(20, 20, 24, 0.9));
   padding: 0 8px calc(var(--safe-b) + 12px);
   max-height: 85dvh;
   animation: up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -167,7 +171,7 @@ hr {
   background: none;
 }
 .sheet .item:active {
-  background: #333;
+  background: rgba(255, 255, 255, 0.08);
 }
 .menu-header {
   display: flex;
@@ -176,7 +180,7 @@ hr {
   padding: 10px 12px 14px;
 }
 .sheet .menu-header {
-  border-bottom: 1px solid #333;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   margin-bottom: 6px;
 }
 .mh-cover {

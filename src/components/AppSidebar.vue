@@ -86,7 +86,7 @@ function menuFor(e, x) {
         :title="x.name"
         @contextmenu.prevent="menuFor($event, x)"
       >
-        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :src="x.picture || null" :round="!!x.round" />
+        <CoverArt class="row-cover" :playlist="x.playlist" :liked="x.liked" :downloads="x.downloads" :phone="x.phone" :artists="x.artists" :src="x.picture || null" :round="!!x.round" />
         <div class="row-text wide">
           <div class="row-name ellipsis" :class="{ playing: playingFrom(x) }">{{ x.name }}</div>
           <div class="row-sub ellipsis">

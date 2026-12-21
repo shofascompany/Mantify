@@ -1,7 +1,9 @@
 // What "Your Library" lists (the sidebar on a computer, the Library page on phones): Liked Songs,
-// Downloads, your playlists, saved albums and the artists you follow, with the chosen filter and order.
+// Downloads, the songs on this phone (Android), your playlists, saved albums and the artists you
+// follow, with the chosen filter and order.
 import { computed } from 'vue';
-import { library, likedTracks, downloadedTracks, tracksFor } from './library.js';
+import { library, likedTracks, downloadedTracks, phoneTracks, tracksFor } from './library.js';
+import { phoneMusic } from './phoneMusic.js';
 import { settings } from './settings.js';
 import { isLoggedIn, account } from './account.js';
 import { plural } from '../lib/format.js';
@@ -25,6 +27,12 @@ export const libraryItems = computed(() => {
     special.push({ key: 'liked', to: '/liked', name: 'Liked Songs', sub: `Playlist · ${plural(likedTracks.value.length, 'song')}`, liked: true, pinned: true, type: 'liked', ctx: { type: 'liked', name: 'Liked Songs' }, ids: likedTracks.value.map((t) => t.id) });
   if (lists && (f !== 'playlists' || downloadedTracks.value.length))
     special.push({ key: 'downloads', to: '/downloads', name: 'Downloads', sub: `Playlist · ${plural(downloadedTracks.value.length, 'song')}`, downloads: true, pinned: true, type: 'downloads', ctx: { type: 'downloads', name: 'Downloads' }, ids: downloadedTracks.value.map((t) => t.id) });
+  // The songs on this phone play with no connection, so they count as downloaded.
+  if (phoneMusic.supported && lists && (f === 'all' || phoneTracks.value.length)) {
+    const n = phoneTracks.value.length;
+    const sub = n ? `Playlist · ${plural(n, 'song')}` : phoneMusic.access === 'granted' ? 'No songs found yet' : 'Tap to show your music';
+    special.push({ key: 'phone', to: '/phone', name: 'On this phone', sub, phone: true, pinned: true, type: 'phone', ctx: { type: 'phone', name: 'On this phone' }, ids: phoneTracks.value.map((t) => t.id) });
+  }
 
   for (const pl of library.playlists) {
     const album = isAlbum(pl);
@@ -46,7 +54,12 @@ export const libraryItems = computed(() => {
       t: settings.librarySort === 'added' ? pl.createdAt : pl.updatedAt,
     });
   }
-  if (f === 'all' || f === 'artists') {
+  // Every artist you follow sits in one folder (the Artists filter lists them one by one).
+  if (f === 'all' && library.artists.length) {
+    const n = library.artists.length;
+    special.push({ key: 'artists', to: '/artists', name: 'Artists you follow', sub: `Folder · ${plural(n, 'artist')}`, artists: true, pinned: true, type: 'artists', ctx: { type: 'artists', name: 'Artists you follow' }, ids: [] });
+  }
+  if (f === 'artists') {
     for (const a of library.artists) {
       rest.push({ key: `artist:${a.id}`, to: `/artist/${a.id}`, name: a.name, sub: 'Artist', picture: a.picture, round: true, type: 'artist', id: a.id, ctx: { type: 'artist', id: a.id, name: a.name }, ids: [], t: a.followedAt });
     }

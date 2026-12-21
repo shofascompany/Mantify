@@ -89,6 +89,15 @@ final class EngineRoutes implements EngineServer.Handler {
                 return;
             default:
         }
+        // The songs on this phone (LocalMusic): their sound, with seeking, and their cover pictures.
+        if (path.startsWith("/api/local/")) {
+            LocalMusic.serveAudio(engine.app, req, res, path.substring("/api/local/".length()));
+            return;
+        }
+        if (path.startsWith("/api/localart/")) {
+            LocalMusic.serveArt(engine.app, res, path.substring("/api/localart/".length()));
+            return;
+        }
         Matcher m = STREAM.matcher(path);
         if (m.matches()) {
             String what = m.group(1), id = m.group(2);
@@ -394,7 +403,7 @@ final class EngineRoutes implements EngineServer.Handler {
                     if (!m.find()) return;
                     double got = parseDouble(m.group(1)), total = parseDouble(m.group(2));
                     if (total <= 0) total = parseDouble(m.group(3));
-                    if (total > 0) sse.progress("downloading", 0.8 * Math.min(1, got / total));
+                    if (total > 0) sse.progress("downloading", 0.5 * Math.min(1, got / total));
                 };
                 boolean js = !engine.quickAllowed();
                 Engine.Run r = engine.ytdlp(args, js, 15 * 60 * 1000, job, onLine, onLine);
@@ -414,13 +423,14 @@ final class EngineRoutes implements EngineServer.Handler {
                 src = findSource(job);
                 if (src == null) throw new Engine.EngineException("Download failed.");
 
-                // 2. To MP3 (the rest of the bar).
+                // 2. To MP3 (the other half: on a phone, converting takes about as long as downloading).
+                // compression_level 7: the encoder's faster mode; at 320 kbps it sounds the same.
                 final double seconds = duration;
                 Engine.Run enc = engine.ffmpeg(Arrays.asList("-hide_banner", "-loglevel", "error", "-y", "-nostdin", "-i", src.getAbsolutePath(),
-                    "-vn", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", BITRATE + "k", "-progress", "pipe:1", "-f", "mp3", raw.getAbsolutePath()),
+                    "-vn", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", BITRATE + "k", "-compression_level", "7", "-progress", "pipe:1", "-f", "mp3", raw.getAbsolutePath()),
                     15 * 60 * 1000, job, (line) -> {
                         Matcher m = FF_TIME.matcher(line);
-                        if (m.find() && seconds > 0) sse.progress("downloading", 0.8 + 0.2 * Math.min(1, Double.parseDouble(m.group(1)) / 1e6 / seconds));
+                        if (m.find() && seconds > 0) sse.progress("downloading", 0.5 + 0.5 * Math.min(1, Double.parseDouble(m.group(1)) / 1e6 / seconds));
                     });
                 if (sse.closed()) return;
                 if (enc.code != 0 || raw.length() < 8000) throw new Engine.EngineException("Converting to MP3 failed.");

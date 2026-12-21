@@ -45,7 +45,7 @@ function commitSeek(v) {
 function openContext() {
   const c = player.context;
   if (!c) return;
-  const to = { playlist: `/playlist/${c.id}`, liked: '/liked', downloads: '/downloads', remote: `/list/${c.id}`, search: c.id ? { name: 'search', query: { q: c.id } } : null }[c.type];
+  const to = { playlist: `/playlist/${c.id}`, liked: '/liked', downloads: '/downloads', phone: '/phone', mix: `/mix/${c.id}`, remote: `/list/${c.id}`, search: c.id ? { name: 'search', query: { q: c.id } } : null }[c.type];
   if (!to) return;
   ui.nowPlaying = false;
   router.push(to);

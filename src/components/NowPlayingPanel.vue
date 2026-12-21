@@ -28,7 +28,7 @@ const where = computed(() => {
   if (t.value.source === 'web') return 'Streaming · download to play offline';
   return '';
 });
-const sourceLabel = { device: 'Playing from this device', account: 'Playing from your account', stream: 'Streaming', video: 'Video · 360p' };
+const sourceLabel = { device: 'Playing from this device', phone: 'Playing from your phone', account: 'Playing from your account', stream: 'Streaming', video: 'Video · 360p' };
 </script>
 
 <template>

@@ -135,6 +135,9 @@ function coverClick() {
   align-items: center;
   padding: 0 8px;
   height: var(--player-h);
+  background: rgba(0, 0, 0, 0.35);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
 .now {
   display: flex;

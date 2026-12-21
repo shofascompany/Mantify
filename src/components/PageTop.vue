@@ -8,8 +8,6 @@ import Icon from './Icon.vue';
 import UserAvatar from './UserAvatar.vue';
 import PlayButton from './PlayButton.vue';
 import { ui } from '../store/ui.js';
-import { isLoggedIn } from '../store/account.js';
-import { onPhone } from '../store/net.js';
 import { unreadCount } from '../store/artists.js';
 
 const route = useRoute();
@@ -20,6 +18,7 @@ const TAB_TITLES = { home: '', search: 'Search', library: 'Your Library' };
 const isTab = computed(() => route.name in TAB_TITLES);
 const solid = computed(() => Math.min(1, Math.max(0, (scrollTop.value - 80) / 140)));
 const showTitle = computed(() => scrollTop.value > 260);
+const tabSolid = computed(() => Math.min(1, Math.max(0, scrollTop.value / 60)));
 const title = computed(() => ui.topTitle || route.meta.title || '');
 const bg = computed(() => ui.topColor || '#121212');
 
@@ -34,13 +33,12 @@ const greeting = computed(() => {
 </script>
 
 <template>
-  <header class="ptop" :class="{ tab: isTab, overlay: !isTab }" :style="{ '--solid': isTab ? 1 : solid, '--bar-bg': bg }">
+  <header class="ptop" :class="{ tab: isTab, overlay: !isTab }" :style="{ '--solid': isTab ? 1 : solid, '--tab-solid': tabSolid, '--bar-bg': bg }">
     <div class="bar-bg"></div>
 
     <!-- phones: Home / Search / Your Library -->
     <template v-if="isTab">
-      <router-link v-if="onPhone()" to="/settings" class="mobile-only me" aria-label="Settings"><UserAvatar :size="32" /></router-link>
-      <router-link v-else to="/account" class="mobile-only me" :aria-label="isLoggedIn ? 'Account' : 'Sign in'"><UserAvatar :size="32" /></router-link>
+      <button class="mobile-only me" aria-label="Your menu" @click="ui.drawer = true"><UserAvatar :size="32" /></button>
       <h1 class="mobile-only tab-title">{{ route.name === 'home' ? greeting : TAB_TITLES[route.name] }}</h1>
       <router-link v-if="route.name === 'home'" to="/whats-new" class="mobile-only icon-btn right bell" :aria-label="unreadCount ? `What's New: ${unreadCount} new` : `What's New`">
         <Icon name="bell" :size="22" />
@@ -86,7 +84,10 @@ const greeting = computed(() => {
 .bar-bg {
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--bar-bg) 50%, #000);
+  background: color-mix(in srgb, var(--bar-bg) 45%, rgba(0, 0, 0, 0.55));
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   opacity: var(--solid);
   pointer-events: none;
   transition: background 0.3s;
@@ -124,10 +125,11 @@ const greeting = computed(() => {
   }
   .ptop.tab {
     display: flex;
-    background: var(--bg);
   }
+  /* Home / Search / Your Library: clear at the top, frosted once the page scrolls under it */
   .ptop.tab .bar-bg {
-    display: none;
+    background: rgba(8, 8, 10, 0.55);
+    opacity: var(--tab-solid);
   }
   .tab-title {
     font-size: 22px;

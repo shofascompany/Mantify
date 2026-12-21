@@ -10,6 +10,8 @@ defineProps({
   src: { type: String, default: null },
   liked: { type: Boolean, default: false },
   downloads: { type: Boolean, default: false },
+  phone: { type: Boolean, default: false },
+  artists: { type: Boolean, default: false },
   round: { type: Boolean, default: false },
   playing: { type: Boolean, default: false },
   explicit: { type: Boolean, default: false },
@@ -20,7 +22,7 @@ defineEmits(['open', 'play', 'menu']);
 <template>
   <div class="mcard" role="button" tabindex="0" @click="$emit('open')" @keydown.enter="$emit('open')" @contextmenu.prevent="$emit('menu', $event)">
     <div class="art">
-      <slot name="cover"><CoverArt :track="track" :playlist="playlist" :src="src" :liked="liked" :downloads="downloads" :round="round" /></slot>
+      <slot name="cover"><CoverArt :track="track" :playlist="playlist" :src="src" :liked="liked" :downloads="downloads" :phone="phone" :artists="artists" :round="round" /></slot>
       <PlayButton class="hover-btn" :class="{ show: playing }" :playing="playing" :size="48" @click.stop="$emit('play')" />
     </div>
     <div class="t ellipsis" :title="title">{{ title }}</div>
@@ -31,23 +33,25 @@ defineEmits(['open', 'play', 'menu']);
 <style scoped>
 .mcard {
   padding: 12px;
-  border-radius: 6px;
+  border-radius: 12px;
   cursor: pointer;
-  transition: background 0.25s;
+  transition: background 0.25s, box-shadow 0.25s;
   min-width: 0;
 }
 .mcard:hover {
   background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .mcard:active {
-  background: #000;
+  background: rgba(255, 255, 255, 0.04);
 }
 .art {
   position: relative;
   margin-bottom: 8px;
 }
 .art :deep(.cover) {
-  border-radius: 6px;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 .art :deep(.cover.round) {
   border-radius: 50%;
@@ -80,9 +84,16 @@ defineEmits(['open', 'play', 'menu']);
   .mcard {
     padding: 0;
   }
-  .mcard:hover,
+  .mcard:hover {
+    background: none;
+    box-shadow: none;
+  }
   .mcard:active {
     background: none;
+    transform: scale(0.97);
+  }
+  .mcard {
+    transition: transform 0.15s;
   }
   .hover-btn {
     display: none;

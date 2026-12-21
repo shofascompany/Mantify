@@ -73,6 +73,7 @@ A Google button then appears next to the email field. Google and email sign-in w
 - 10-band equalizer with presets (Bass Boost, Vocal, Afrobeats, Rock…)
 - Playback speed (0.5× to 2×) and a sleep timer with fade-out
 - Lock-screen and notification controls on phones
+- On phones, tap your picture (top left) for What's new, Listening history (by day) and Settings
 - Full-screen player with colours taken from the cover art
 - Import MP3s that are already on the device
 - Keyboard shortcuts on PC (Space, arrow keys, M, S, R; F/K/J/L in the video player)

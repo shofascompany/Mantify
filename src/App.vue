@@ -12,6 +12,7 @@ import ContextMenu from './components/ContextMenu.vue';
 import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
+import ProfileDrawer from './components/ProfileDrawer.vue';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 import { settings } from './store/settings.js';
@@ -26,6 +27,7 @@ if (isNative) {
   NativeApp.addListener('backButton', () => {
     if (ui.modal) return closeModal(null);
     if (ui.menu) return closeMenu();
+    if (ui.drawer) return (ui.drawer = false);
     if (ui.nowPlaying) return (ui.nowPlaying = false);
     if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
     if (route.name !== 'home') {
@@ -63,6 +65,9 @@ function onScroll() {
 
 const viewKey = () => (route.meta.keepAlive ? route.name : route.path);
 
+// The soft colour behind the glass: the song playing (or the page's own colour).
+const ambient = computed(() => ({ '--amb': ui.topColor || currentTrack.value?.color || '#1ed760' }));
+
 // Keyboard shortcuts (like the desktop app)
 function onKey(e) {
   if (e.key === 'Escape' && ui.modal) return closeModal(null);
@@ -70,6 +75,7 @@ function onKey(e) {
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
   if (e.key === 'Escape') {
     if (ui.menu) closeMenu();
+    else if (ui.drawer) ui.drawer = false;
     else if (ui.nowPlaying) ui.nowPlaying = false;
     return;
   }
@@ -98,6 +104,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 <template>
   <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed }">
+    <div class="ambient" :style="ambient" aria-hidden="true"></div>
     <TopBar class="top desktop-only" />
     <AppSidebar class="sidebar desktop-only" />
 
@@ -121,6 +128,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     </Transition>
     <ContextMenu />
     <ModalHost />
+    <ProfileDrawer v-if="ui.isMobile" />
     <ToastHost />
   </div>
 </template>
@@ -140,6 +148,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   height: 100dvh;
   overflow: hidden;
   background: var(--bg);
+  isolation: isolate; /* keeps the ambient colour (z-index -1) above the page background */
 }
 .app.with-panel {
   grid-template-columns: 300px minmax(0, 1fr) 360px;
@@ -160,7 +169,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   overflow-y: auto;
   overflow-x: hidden;
   border-radius: var(--radius);
-  background: var(--panel);
+  background: rgba(18, 18, 20, 0.8);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 .panel {
   grid-area: panel;
@@ -198,7 +208,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     position: fixed;
     inset: 0;
     border-radius: 0;
-    background: var(--bg);
+    background: transparent;
+    box-shadow: none;
     padding-bottom: calc(var(--nav-h) + var(--safe-b) + 16px);
   }
   .app.has-track .main {

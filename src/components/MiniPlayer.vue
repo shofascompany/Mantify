@@ -67,8 +67,13 @@ function open() {
   bottom: calc(var(--nav-h) + var(--safe-b) + 4px);
   z-index: 40;
   height: var(--mini-h);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bg) 55%, #121212);
+  border-radius: 12px;
+  /* frosted glass tinted with the song's colour */
+  background: linear-gradient(100deg, color-mix(in srgb, var(--bg) 62%, rgba(20, 20, 24, 0.6)), color-mix(in srgb, var(--bg) 30%, rgba(20, 20, 24, 0.7)));
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 30px rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -79,6 +84,8 @@ function open() {
 }
 .m-cover {
   width: 40px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 .m-text {
   flex: 1;
@@ -112,9 +119,9 @@ function open() {
 }
 .m-progress {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
+  left: 10px;
+  right: 10px;
+  bottom: 1px;
   height: 2px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.25);

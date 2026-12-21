@@ -39,13 +39,15 @@ function runAction(t) {
   display: flex;
   align-items: center;
   gap: 16px;
-  background: #fff;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   color: #000;
   font-weight: 600;
   font-size: 14px;
   padding: 10px 16px;
-  border-radius: 8px;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
 }
 .t-action {
   font-weight: 800;

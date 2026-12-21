@@ -9,8 +9,8 @@ import { canReachServer } from '../store/net.js';
  * returns the page's tracks or catalog songs. */
 export function prepareFirstSongs(get) {
   watch(
-    () => canReachServer.value && (get() || []).slice(0, 2).map((t) => t?.id).join(),
-    (ids) => ids && prepareStreams((get() || []).slice(0, 2)),
+    () => canReachServer.value && (get() || []).slice(0, 6).map((t) => t?.id).join(),
+    (ids) => ids && prepareStreams((get() || []).slice(0, 6)),
     { immediate: true },
   );
 }

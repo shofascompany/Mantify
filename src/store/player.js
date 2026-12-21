@@ -345,7 +345,7 @@ async function started(t, token, autoplay) {
 // Once a song is playing, the next streamed songs (or the next video) are downloaded whole into
 // memory in the background. When the song ends, the next one starts from memory at once. Songs
 // saved on this device need nothing.
-const AHEAD_SONGS = 2;
+const AHEAD_SONGS = 3;
 const AHEAD_VIDEOS = 1;
 const AHEAD_MAX_BYTES = 80 * 1024 * 1024;
 const ahead = new Map(); // key -> { url, size, ctrl, loading, failed }

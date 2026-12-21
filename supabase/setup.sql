@@ -38,9 +38,28 @@ create table if not exists public.listening (
   primary key (user_id, year, device)
 );
 
+-- The account's devices: which one is playing now, and a mailbox for a control sent from another of
+-- your devices (Mantify's "connect"). A device keeps its row fresh while open and runs any command
+-- left for it, then clears it. All rows belong to the one account, so your devices can control each
+-- other (same user_id) but no one else's.
+create table if not exists public.presence (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  device text not null check (char_length(device) between 8 and 64),
+  name text not null default '' check (char_length(name) <= 80),
+  kind text check (kind is null or kind in ('phone', 'tablet', 'computer')),
+  playing boolean not null default false,
+  title text check (title is null or char_length(title) <= 300),
+  artist text check (artist is null or char_length(artist) <= 300),
+  command jsonb check (command is null or pg_column_size(command) <= 2000),
+  command_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, device)
+);
+
 alter table public.profiles enable row level security;
 alter table public.libraries enable row level security;
 alter table public.listening enable row level security;
+alter table public.presence enable row level security;
 
 drop policy if exists "Own profile" on public.profiles;
 create policy "Own profile" on public.profiles for all to authenticated
@@ -54,5 +73,9 @@ drop policy if exists "Own listening" on public.listening;
 create policy "Own listening" on public.listening for all to authenticated
   using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
 
-revoke all on public.profiles, public.libraries, public.listening from anon;
-grant select, insert, update, delete on public.profiles, public.libraries, public.listening to authenticated;
+drop policy if exists "Own presence" on public.presence;
+create policy "Own presence" on public.presence for all to authenticated
+  using ((select auth.uid()) = user_id) with check ((select auth.uid()) = user_id);
+
+revoke all on public.profiles, public.libraries, public.listening, public.presence from anon;
+grant select, insert, update, delete on public.profiles, public.libraries, public.listening, public.presence to authenticated;

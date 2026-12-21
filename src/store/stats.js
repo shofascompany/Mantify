@@ -64,7 +64,7 @@ window.addEventListener('pagehide', () => flush());
 // ---------- one Wrapped for all your devices ----------
 let deviceId = null;
 /** This device's name in the account's listening (random, made once). */
-async function thisDevice() {
+export async function thisDevice() {
   if (deviceId) return deviceId;
   let id = localStorage.getItem('mantify.device') || (await db.getMeta('device').catch(() => null));
   if (!/^[\w-]{8,64}$/.test(id || '')) {

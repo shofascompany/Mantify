@@ -68,6 +68,10 @@ export const ICONS = {
   pip: { d: 'M3 5h18v14H3zM12.5 11.5h6v5h-6z' },
   alert: { d: 'M12 3 2 21h20zM12 10v5M12 18h.01' },
   phone: { d: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2' },
+  computer: { d: 'M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8 20h8M12 16v4' },
+  tablet: { d: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2' },
+  // "Connect to a device": a screen with sound waves from the corner.
+  devices: { d: 'M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-5M3 16a3 3 0 0 1 3 3M3 12a7 7 0 0 1 7 7M3.5 19.5h.01' },
   // Audio output route shown in the player.
   bluetooth: { d: 'M7 7.5 17 16l-5 4V4l5 4-10 8.5' },
   headphones: { d: 'M4 13a8 8 0 0 1 16 0M3.5 13.5a1.5 1.5 0 0 1 1.5 1.5v2.5A1.5 1.5 0 0 1 3.5 19 1.5 1.5 0 0 1 2 17.5V15a1.5 1.5 0 0 1 1.5-1.5zM20.5 13.5A1.5 1.5 0 0 1 22 15v2.5a1.5 1.5 0 0 1-3 0V15a1.5 1.5 0 0 1 1.5-1.5z' },

@@ -8,6 +8,7 @@ import CoverArt from './CoverArt.vue';
 import RangeSlider from './RangeSlider.vue';
 import PlayButton from './PlayButton.vue';
 import AudioOutput from './AudioOutput.vue';
+import DevicePicker from './DevicePicker.vue';
 import { player, currentTrack, toggle, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, hasVideo, setVideoMode } from '../store/player.js';
 import { downloadStatus } from '../store/downloads.js';
 import { ui, togglePanel } from '../store/ui.js';
@@ -120,6 +121,7 @@ function coverClick() {
         <Icon :name="sleeping ? 'moon' : 'sliders'" :size="16" />
       </button>
       <AudioOutput />
+      <DevicePicker :size="16" />
       <button class="icon-btn" :title="player.muted ? 'Unmute' : 'Mute'" @click="toggleMute"><Icon :name="volIcon" :size="16" /></button>
       <div class="vol">
         <RangeSlider :model-value="player.muted ? 0 : player.volume" live label="Volume" @update:model-value="setVolume" />

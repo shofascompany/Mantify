@@ -10,6 +10,7 @@ import { initArtists } from './store/artists.js';
 import { initMixes } from './store/mixes.js';
 import { initPhoneMusic } from './store/phoneMusic.js';
 import { initAudioOutput } from './store/audioOutput.js';
+import { initDevices } from './store/devices.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
@@ -25,6 +26,7 @@ initLibrary()
     initMixes();
     initPhoneMusic();
     initAudioOutput();
+    initDevices();
   })
   .catch((e) => {
     console.error(e);

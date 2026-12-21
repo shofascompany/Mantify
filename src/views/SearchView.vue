@@ -24,7 +24,7 @@ import { openItem, openItemMenu, openTrackMenu, playItem, isItemPlaying } from '
 import { playWithSimilar } from '../store/radio.js';
 import { prepareStreams } from '../store/player.js';
 import { plural } from '../lib/format.js';
-import { playIntent } from '../lib/intent.js';
+import { playIntent, seen as vSeen } from '../lib/intent.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -140,8 +140,8 @@ watch(
     warmTimer = setTimeout(() => {
       const isSong = (x) => x?.kind === 'song';
       if (top.value?.kind === 'video') prepareStreams([top.value], { video: true });
-      prepareStreams([top.value, ...rows.value.slice(0, 4)].filter(isSong).slice(0, 3));
-    }, 900);
+      prepareStreams([top.value, ...rows.value.slice(0, 5)].filter(isSong).slice(0, 5));
+    }, 300);
   },
 );
 
@@ -284,6 +284,7 @@ function clearMobile() {
             class="top-card"
             role="button"
             tabindex="0"
+            v-seen="top && top.kind === 'song' ? top : null"
             @click="openItem(top)"
             @keydown.enter="openItem(top)"
             @contextmenu.prevent="topIsTrack ? openTrackMenu($event, top, { context }) : openItemMenu($event, top)"

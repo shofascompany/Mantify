@@ -152,14 +152,10 @@ export async function newPlaylist(items = [], { navigate = true } = {}) {
   const v = await promptForm({
     title: 'Create playlist',
     confirmText: 'Create',
-    fields: [
-      { key: 'name', label: 'Name', value: '', placeholder: `My Playlist #${library.playlists.length + 1}` },
-      { key: 'description', label: 'Description', value: '', placeholder: 'Add an optional description', multiline: true },
-    ],
+    fields: [{ key: 'name', label: 'Name', value: '', placeholder: `My Playlist #${library.playlists.length + 1}` }],
   });
   if (!v) return null;
   const pl = await createPlaylist(v.name, items);
-  if (v.description.trim()) await updatePlaylist(pl.id, { description: v.description.trim() });
   toast(items.length ? `Added to ${pl.name}` : `Created “${pl.name}”`);
   if (navigate) router.push(`/playlist/${pl.id}`);
   return pl;

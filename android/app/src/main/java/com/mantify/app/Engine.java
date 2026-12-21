@@ -87,8 +87,9 @@ final class Engine {
 
     // Programs share this lock; replacing yt-dlp with a newer one takes it alone.
     private final ReentrantReadWriteLock toolLock = new ReentrantReadWriteLock();
-    // Songs looked up ahead of time take one of two places; songs someone is waiting for go at once.
-    final Semaphore lookAhead = new Semaphore(2, true);
+    // Songs looked up ahead of time share a few places (more on a faster phone), so the next songs are
+    // ready before you reach them; a song someone is waiting for skips the queue and runs at once.
+    final Semaphore lookAhead = new Semaphore(Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() - 2)), true);
     final Semaphore converting = new Semaphore(1, true);
     private final Map<String, Process> running = new ConcurrentHashMap<>();
     private volatile long quickPausedUntil;
@@ -453,35 +454,47 @@ final class Engine {
         });
         private final Map<String, CompletableFuture<Stream>> pending = new ConcurrentHashMap<>();
         private final Set<String> needsFull = Collections.newSetFromMap(new ConcurrentHashMap<>());
+        private final Set<String> promoted = ConcurrentHashMap.newKeySet();
 
         Resolver(String format, boolean isVideo) {
             this.format = format;
             this.isVideo = isVideo;
         }
 
-        /** urgent: someone is waiting to hear it (otherwise it waits for a free look-ahead place). */
+        /** urgent: someone is waiting to hear it now, so it skips the look-ahead queue and runs at once. */
         CompletableFuture<Stream> resolve(String id, boolean urgent) {
             Stream s = cache.get(id);
             if (s != null && s.expires > System.currentTimeMillis()) return CompletableFuture.completedFuture(s);
             CompletableFuture<Stream> f = new CompletableFuture<>();
             CompletableFuture<Stream> waiting = pending.putIfAbsent(id, f);
-            if (waiting != null) return waiting;
+            if (waiting != null) {
+                // It's already being looked up ahead of time. If someone now wants it, run it at once
+                // as well, so it doesn't sit behind the look-ahead queue.
+                if (urgent && promoted.add(id)) runLookup(id, waiting, false);
+                return waiting;
+            }
+            if (urgent) promoted.add(id);
+            runLookup(id, f, !urgent);
+            return f;
+        }
+
+        private void runLookup(String id, CompletableFuture<Stream> f, boolean gated) {
             background.execute(() -> {
                 boolean slot = false;
                 try {
-                    if (!urgent) {
+                    if (gated) {
                         lookAhead.acquire();
                         slot = true;
                     }
-                    f.complete(lookup(id));
+                    if (!f.isDone()) f.complete(lookup(id)); // another, urgent, run may have finished it
                 } catch (Throwable t) {
-                    f.completeExceptionally(t);
+                    if (!f.isDone()) f.completeExceptionally(t);
                 } finally {
                     if (slot) lookAhead.release();
                     pending.remove(id, f);
+                    promoted.remove(id);
                 }
             });
-            return f;
         }
 
         private Stream lookup(String id) throws Exception {

@@ -9,6 +9,7 @@ import RangeSlider from './RangeSlider.vue';
 import PlayButton from './PlayButton.vue';
 import VideoStage from './VideoStage.vue';
 import DownloadButton from './DownloadButton.vue';
+import AudioOutput from './AudioOutput.vue';
 import SidePanel from './SidePanel.vue';
 import GenreTag from './GenreTag.vue';
 import { player, currentTrack, upNext, toggle, next, prev, seek, toggleShuffle, cycleRepeat, hasVideo, setVideoMode } from '../store/player.js';
@@ -138,6 +139,8 @@ function touchEnd() {
 
           <div class="np-tools">
             <DownloadButton :track="t" :size="22" />
+            <span class="grow"></span>
+            <AudioOutput center />
             <span class="grow"></span>
             <button class="icon-btn tool" :class="{ active: sleeping }" :aria-label="sleeping ? 'Sleep timer is on' : 'Sound'" title="Equalizer, speed & sleep timer" @click="sheet = 'sound'">
               <Icon :name="sleeping ? 'moon' : 'sliders'" :size="22" />

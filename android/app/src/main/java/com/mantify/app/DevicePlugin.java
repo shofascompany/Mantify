@@ -3,6 +3,9 @@ package com.mantify.app;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -12,6 +15,8 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
 import com.getcapacitor.JSArray;
@@ -49,6 +54,141 @@ import java.util.concurrent.ConcurrentHashMap;
     }
 )
 public class DevicePlugin extends Plugin {
+
+    // ---------- audio output route (phone speaker / Bluetooth / headphones) ----------
+
+    private AudioDeviceCallback audioCallback;
+
+    @Override
+    public void load() {
+        // Tell the web view whenever the output changes (headphones plugged in, Bluetooth connected...).
+        try {
+            AudioManager am = getContext().getSystemService(AudioManager.class);
+            if (am == null) return;
+            audioCallback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                    notifyListeners("audioOutput", currentOutput());
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+                    notifyListeners("audioOutput", currentOutput());
+                }
+            };
+            am.registerAudioDeviceCallback(audioCallback, new Handler(Looper.getMainLooper()));
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        try {
+            AudioManager am = getContext().getSystemService(AudioManager.class);
+            if (am != null && audioCallback != null) am.unregisterAudioDeviceCallback(audioCallback);
+        } catch (Exception ignored) {}
+    }
+
+    /** -> { type, name }: where the sound is coming out right now. */
+    @PluginMethod
+    public void audioOutput(PluginCall call) {
+        call.resolve(currentOutput());
+    }
+
+    private JSObject currentOutput() {
+        JSObject r = new JSObject();
+        String type = "speaker";
+        String name = "Phone speaker";
+        try {
+            AudioManager am = getContext().getSystemService(AudioManager.class);
+            if (am != null) {
+                AudioDeviceInfo best = null;
+                int bestRank = -1;
+                for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    if (!d.isSink()) continue;
+                    int rank = rankOf(d.getType());
+                    if (rank > bestRank) {
+                        bestRank = rank;
+                        best = d;
+                    }
+                }
+                if (best != null && bestRank > 0) {
+                    type = typeOf(best.getType());
+                    name = labelOf(best, best.getType());
+                }
+            }
+        } catch (Exception ignored) {}
+        r.put("type", type);
+        r.put("name", name);
+        return r;
+    }
+
+    /** Higher wins: the route you actually hear when more than one output is connected. */
+    private int rankOf(int t) {
+        switch (t) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+                return 5;
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return 4;
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return 3;
+            case AudioDeviceInfo.TYPE_HDMI:
+            case AudioDeviceInfo.TYPE_AUX_LINE:
+                return 2;
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
+    private String typeOf(int t) {
+        switch (t) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLE_HEADSET:
+            case AudioDeviceInfo.TYPE_BLE_SPEAKER:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+                return "bluetooth";
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return "usb";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return "headphones";
+            case AudioDeviceInfo.TYPE_HDMI:
+                return "hdmi";
+            default:
+                return "speaker";
+        }
+    }
+
+    private String labelOf(AudioDeviceInfo d, int t) {
+        switch (t) {
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+                return "Phone speaker";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return "Wired headphones";
+            case AudioDeviceInfo.TYPE_HDMI:
+                return "HDMI";
+            default:
+                break;
+        }
+        // Bluetooth or USB: show the device's own name when Android gives one.
+        CharSequence product = d.getProductName();
+        String name = product == null ? "" : product.toString().trim();
+        if (name.isEmpty() || name.equalsIgnoreCase(Build.MODEL)) {
+            String kind = typeOf(t);
+            return kind.equals("bluetooth") ? "Bluetooth device" : kind.equals("usb") ? "USB audio" : "Phone speaker";
+        }
+        return name.length() > 48 ? name.substring(0, 48) : name;
+    }
 
     // ---------- the songs on this phone ----------
 

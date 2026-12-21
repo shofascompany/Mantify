@@ -68,6 +68,11 @@ export const ICONS = {
   pip: { d: 'M3 5h18v14H3zM12.5 11.5h6v5h-6z' },
   alert: { d: 'M12 3 2 21h20zM12 10v5M12 18h.01' },
   phone: { d: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM11 18h2' },
+  // Audio output route shown in the player.
+  bluetooth: { d: 'M7 7.5 17 16l-5 4V4l5 4-10 8.5' },
+  headphones: { d: 'M4 13a8 8 0 0 1 16 0M3.5 13.5a1.5 1.5 0 0 1 1.5 1.5v2.5A1.5 1.5 0 0 1 3.5 19 1.5 1.5 0 0 1 2 17.5V15a1.5 1.5 0 0 1 1.5-1.5zM20.5 13.5A1.5 1.5 0 0 1 22 15v2.5a1.5 1.5 0 0 1-3 0V15a1.5 1.5 0 0 1 1.5-1.5z' },
+  speaker: { d: 'M11 5 6 9H3v6h3l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 6a9 9 0 0 1 0 12' },
+  'audio-usb': { d: 'M12 2v14M9 19a3 3 0 0 0 6 0v-3M9 7l3-3 3 3M7 11h2v3H7zM15 12h2v3h-2z' },
   refresh: { d: 'M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6' },
   grid: { d: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z' },
   list: { d: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' },

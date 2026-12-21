@@ -455,14 +455,82 @@ final class Engine {
         private final Map<String, CompletableFuture<Stream>> pending = new ConcurrentHashMap<>();
         private final Set<String> needsFull = Collections.newSetFromMap(new ConcurrentHashMap<>());
         private final Set<String> promoted = ConcurrentHashMap.newKeySet();
+        private volatile boolean restored;
+        private java.util.concurrent.ScheduledFuture<?> saveTask;
 
         Resolver(String format, boolean isVideo) {
             this.format = format;
             this.isVideo = isVideo;
         }
 
+        // The found links are kept on disk too, so songs looked up in an earlier session (or ahead of
+        // time) start at once after the app is reopened, until the links expire. A stale link just gets
+        // looked up again (relay re-resolves on refusal), so this is always safe.
+        private File store() {
+            return new File(app.getCacheDir(), isVideo ? "mantify-streams-v.json" : "mantify-streams-a.json");
+        }
+
+        private synchronized void restore() {
+            if (restored) return;
+            restored = true;
+            try {
+                File f = store();
+                if (!f.exists()) return;
+                byte[] bytes = java.nio.file.Files.readAllBytes(f.toPath());
+                org.json.JSONArray arr = new org.json.JSONArray(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+                long now = System.currentTimeMillis();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    long expires = o.optLong("expires");
+                    if (expires <= now) continue;
+                    Map<String, String> headers = new HashMap<>();
+                    JSONObject h = o.optJSONObject("headers");
+                    if (h != null) for (Iterator<String> it = h.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        headers.put(k, h.optString(k));
+                    }
+                    cache.put(o.getString("id"), new Stream(o.getString("url"), headers, o.optString("type"), o.optBoolean("http", true), expires));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        private void scheduleSave() {
+            try {
+                if (saveTask != null) saveTask.cancel(false);
+                saveTask = timers.schedule(this::save, 3, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (Exception ignored) {}
+        }
+
+        private void save() {
+            try {
+                org.json.JSONArray arr = new org.json.JSONArray();
+                long now = System.currentTimeMillis();
+                synchronized (cache) {
+                    for (Map.Entry<String, Stream> e : cache.entrySet()) {
+                        Stream s = e.getValue();
+                        if (s.expires <= now) continue;
+                        JSONObject o = new JSONObject();
+                        o.put("id", e.getKey());
+                        o.put("url", s.url);
+                        o.put("type", s.type);
+                        o.put("http", s.http);
+                        o.put("expires", s.expires);
+                        o.put("headers", new JSONObject(s.headers));
+                        arr.put(o);
+                    }
+                }
+                File tmp = new File(store().getAbsolutePath() + ".tmp");
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                    out.write(arr.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(store());
+            } catch (Exception ignored) {}
+        }
+
         /** urgent: someone is waiting to hear it now, so it skips the look-ahead queue and runs at once. */
         CompletableFuture<Stream> resolve(String id, boolean urgent) {
+            restore();
             Stream s = cache.get(id);
             if (s != null && s.expires > System.currentTimeMillis()) return CompletableFuture.completedFuture(s);
             CompletableFuture<Stream> f = new CompletableFuture<>();
@@ -509,6 +577,7 @@ final class Engine {
                 s = once(id, true);
             }
             cache.put(id, s);
+            scheduleSave();
             return s;
         }
 

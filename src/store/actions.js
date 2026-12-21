@@ -358,12 +358,8 @@ export function playItem(item) {
 /** Opening an item: songs play (with similar songs after), videos open in the video player. */
 export function openItem(item) {
   if (!item) return;
-  if (item.kind === 'song') return isItemLoaded(item) ? toggle() : playWithSimilar(item);
-  if (item.kind === 'video') {
-    if (!isItemLoaded(item)) playWithSimilar(item, { video: true });
-    else if (!player.video) setVideoMode(true);
-    return router.push(`/video/${item.id}`);
-  }
+  // Songs and videos start as audio; the video loads only if you switch to it in the player.
+  if (item.kind === 'song' || item.kind === 'video') return isItemLoaded(item) ? toggle() : playWithSimilar(item);
   if (item.kind === 'album') return router.push(`/album/${item.id}`);
   if (item.kind === 'artist') return router.push(`/artist/${item.id}`);
   if (item.kind === 'playlist') return router.push(`/list/${item.id}`);

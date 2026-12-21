@@ -996,10 +996,10 @@ for (const m of allMedia) {
     player.loading = false;
     retriedId = null; // this song is playing: forget earlier failures
     failStreak = 0;
-    // Now that this song is under way, load the next ones (sooner when this one plays from memory),
-    // and get its video ready for a smooth switch.
+    // Now that this song is under way, load the next songs (sooner when this one plays from memory).
+    // The video is NOT loaded here: it loads only if you switch to it, so audio playback uses no extra
+    // data for a video you may never watch.
     fillAheadSoon(el.src.startsWith('blob:') ? 300 : 1500);
-    readyVideoSoon();
   });
   m.addEventListener('waiting', (e) => mine(e) && (player.waiting = true));
   m.addEventListener('canplay', (e) => {

@@ -1,6 +1,7 @@
 <script setup>
 import CoverArt from './CoverArt.vue';
 import PlayButton from './PlayButton.vue';
+import Icon from './Icon.vue';
 
 defineProps({
   title: { type: String, required: true },
@@ -15,14 +16,25 @@ defineProps({
   round: { type: Boolean, default: false },
   playing: { type: Boolean, default: false },
   explicit: { type: Boolean, default: false },
+  follow: { default: null }, // null: no follow button; true/false: show Follow / Following (for artists)
 });
-defineEmits(['open', 'play', 'menu']);
+defineEmits(['open', 'play', 'menu', 'follow']);
 </script>
 
 <template>
   <div class="mcard" role="button" tabindex="0" @click="$emit('open')" @keydown.enter="$emit('open')" @contextmenu.prevent="$emit('menu', $event)">
     <div class="art">
       <slot name="cover"><CoverArt :track="track" :playlist="playlist" :src="src" :liked="liked" :downloads="downloads" :phone="phone" :artists="artists" :round="round" /></slot>
+      <button
+        v-if="follow !== null"
+        class="follow-btn"
+        :class="{ on: follow }"
+        :title="follow ? 'Following' : 'Follow'"
+        :aria-label="follow ? `Unfollow ${title}` : `Follow ${title}`"
+        @click.stop="$emit('follow')"
+      >
+        <Icon :name="follow ? 'check' : 'plus'" :size="16" />
+      </button>
       <PlayButton class="hover-btn" :class="{ show: playing }" :playing="playing" :size="48" @click.stop="$emit('play')" />
     </div>
     <div class="t ellipsis" :title="title">{{ title }}</div>
@@ -63,6 +75,31 @@ defineEmits(['open', 'play', 'menu']);
   opacity: 0;
   transform: translateY(8px);
   transition: opacity 0.25s, transform 0.25s, background 0.12s;
+}
+.follow-btn {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  transition: transform 0.12s, border-color 0.15s, color 0.15s;
+}
+.follow-btn:hover {
+  transform: scale(1.08);
+  border-color: #fff;
+}
+.follow-btn.on {
+  background: var(--accent);
+  color: #000;
+  border-color: var(--accent);
 }
 .mcard:hover .hover-btn,
 .hover-btn.show {

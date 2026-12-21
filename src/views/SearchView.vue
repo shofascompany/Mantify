@@ -16,7 +16,8 @@ import DownloadButton from '../components/DownloadButton.vue';
 import ArtistLinks from '../components/ArtistLinks.vue';
 import SearchResultRow from '../components/SearchResultRow.vue';
 import { searchState, runSearch, retrySearch, loadSearchTab, getGenres } from '../store/catalog.js';
-import { getTrack, trackFromItem, webId } from '../store/library.js';
+import { getTrack, trackFromItem, webId, isFollowing } from '../store/library.js';
+import { toggleFollow } from '../store/artists.js';
 import { canReachServer, server } from '../store/net.js';
 import { settings, forgetSearch } from '../store/settings.js';
 import { ui } from '../store/ui.js';
@@ -352,9 +353,11 @@ function clearMobile() {
             :round="r.kind === 'artist'"
             :explicit="r.explicit"
             :playing="isItemPlaying(r)"
+            :follow="r.kind === 'artist' ? isFollowing(r.id) : null"
             @open="openItem(r)"
             @play="playItem(r)"
             @menu="openItemMenu($event, r)"
+            @follow="toggleFollow({ id: r.id, name: r.name || r.title, picture: r.thumbnail })"
           />
         </div>
         <div v-else class="empty"><h3>No {{ tab }} found for “{{ query }}”</h3><p class="muted">Try other words.</p></div>

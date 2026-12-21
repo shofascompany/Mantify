@@ -90,13 +90,6 @@ async function clearCached() {
         </div>
         <ToggleSwitch v-model="settings.autoplay" label="Autoplay" />
       </div>
-      <div class="row">
-        <div class="grow">
-          <div class="label">Get videos ready</div>
-          <div class="sub">While a song plays, its video loads too, so switching to it is instant. Uses more data.</div>
-        </div>
-        <ToggleSwitch v-model="settings.videoAhead" label="Get videos ready" />
-      </div>
       <button class="row link-row desktop-only" @click="ui.panel = 'sound'">
         <div class="grow">
           <div class="label">Equalizer, speed and sleep timer</div>
@@ -108,13 +101,6 @@ async function clearCached() {
 
     <h2 class="group-title">Downloads</h2>
     <div class="card">
-      <div class="row">
-        <div class="grow">
-          <div class="label">Audio quality</div>
-          <div class="sub">Every download is a 320 kbps MP3 with its cover and names.</div>
-        </div>
-        <span class="pill">320 kbps</span>
-      </div>
       <div class="row">
         <div class="grow">
           <div class="label">Save MP3 copies {{ isNative ? 'to Music' : 'to this device' }}</div>
@@ -135,15 +121,8 @@ async function clearCached() {
     <div class="card">
       <div class="row">
         <div class="grow">
-          <div class="label">Keep songs for instant play</div>
-          <div class="sub">Songs you play are kept on this device, so they start instantly and work offline. The oldest make way for new ones.</div>
-        </div>
-        <ToggleSwitch v-model="settings.autoCache" label="Keep songs for instant play" />
-      </div>
-      <div class="row">
-        <div class="grow">
-          <div class="label">Songs kept</div>
-          <div class="sub">{{ plural(cachedCount, 'song') }} ready to play instantly</div>
+          <div class="label">Songs kept for instant play</div>
+          <div class="sub">Songs you play are kept on this device, so they start instantly and work offline. The oldest make way for new ones. {{ plural(cachedCount, 'song') }} kept.</div>
         </div>
         <button class="btn btn-outline btn-sm" :disabled="!cachedCount" @click="clearCached">Clear</button>
       </div>

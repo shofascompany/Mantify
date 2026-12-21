@@ -14,7 +14,8 @@ import { library, likedTracks, downloadedTracks, phoneTracks, getPlaylist, track
 import { phoneMusic, allowPhoneMusic, scanPhone } from '../store/phoneMusic.js';
 import { player, currentTrack, playList, shufflePlay, toggle, toggleShuffle } from '../store/player.js';
 import { downloads, downloadStatus, cancelAll } from '../store/downloads.js';
-import { searchCatalog } from '../store/catalog.js';
+import { searchCatalog, getSimilar } from '../store/catalog.js';
+import { songKey } from '../store/radio.js';
 import { canReachServer } from '../store/net.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { toast } from '../store/ui.js';
@@ -147,6 +148,93 @@ watch(
     showFinder.value = false;
   },
 );
+
+// ---------- endless recommendations based on what's already in the playlist ----------
+const recItems = ref([]);
+const recAddedIds = ref(new Set());
+const recLoading = ref(false);
+const recDone = ref(false);
+const recMore = ref(null);
+let recSeedIdx = 0;
+let recPool = [];
+const recSeen = new Set();
+let recIo = null;
+
+const recFresh = (x) => {
+  if (!x || !x.id || (x.kind && x.kind !== 'song' && x.kind !== 'video')) return false;
+  const k = songKey(x);
+  return k && !recSeen.has(k);
+};
+
+function resetRecs() {
+  recItems.value = [];
+  recAddedIds.value = new Set();
+  recDone.value = false;
+  recSeedIdx = 0;
+  recPool = [];
+  recSeen.clear();
+  for (const t of allTracks.value) {
+    const k = songKey(t);
+    if (k) recSeen.add(k);
+  }
+}
+
+async function loadMoreRecs() {
+  if (recLoading.value || recDone.value || props.special || !pl.value || !canReachServer.value) return;
+  const seeds = allTracks.value.filter((t) => t.youtubeId);
+  if (!seeds.length) {
+    recDone.value = true;
+    return;
+  }
+  recLoading.value = true;
+  try {
+    // Pull similar songs from the playlist's songs in turn, until there's a fresh batch to show.
+    let guard = 0;
+    while (recPool.filter(recFresh).length < 12 && guard < seeds.length + 2) {
+      const seed = seeds[recSeedIdx % seeds.length];
+      recSeedIdx++;
+      guard++;
+      try {
+        recPool.push(...(await getSimilar(seed.youtubeId)));
+      } catch {}
+    }
+    const batch = [];
+    const leftover = [];
+    for (const x of recPool) {
+      if (batch.length < 20 && recFresh(x)) {
+        recSeen.add(songKey(x));
+        batch.push(x);
+      } else if (recFresh(x)) leftover.push(x);
+    }
+    recPool = leftover;
+    if (batch.length) recItems.value.push(...batch.map((r) => getTrack(webId(r.id)) || trackFromItem(r)));
+    else recDone.value = true;
+  } finally {
+    recLoading.value = false;
+  }
+}
+
+function addRec(t) {
+  addToPlaylist(pl.value.id, [t]);
+  recAddedIds.value = new Set(recAddedIds.value).add(t.id); // stays in the list, marked "Added"
+  toast(`Added to ${name.value}`);
+}
+
+watch(recMore, (el) => {
+  recIo?.disconnect();
+  if (!el) return;
+  recIo = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && loadMoreRecs(), { rootMargin: '700px' });
+  recIo.observe(el);
+});
+watch(
+  () => [props.id, props.special, allTracks.value.length > 0],
+  () => {
+    resetRecs();
+    if (!props.special && pl.value && allTracks.value.length) loadMoreRecs();
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => recIo?.disconnect());
 </script>
 
 <template>
@@ -311,6 +399,26 @@ watch(
             </div>
           </div>
         </template>
+      </section>
+
+      <!-- endless recommendations, based on the songs already in this playlist -->
+      <section v-if="recItems.length" class="recs">
+        <h2 class="section-title">Recommended</h2>
+        <p class="muted small rec-sub">Based on what's in this playlist. Add as many as you like — more keep coming.</p>
+        <div class="find-group">
+          <div v-for="t in recItems" :key="t.id" class="find-row">
+            <CoverArt :track="t" class="find-cover" />
+            <div class="find-text">
+              <div class="ellipsis"><span v-if="t.explicit" class="explicit">E</span>{{ t.title }}</div>
+              <div class="ellipsis muted small">{{ t.artist }}</div>
+            </div>
+            <DownloadButton :track="t" :size="20" class="desktop-only" />
+            <button class="btn btn-outline btn-sm" :disabled="recAddedIds.has(t.id) || inPlaylist(t)" @click="addRec(t)">
+              {{ recAddedIds.has(t.id) || inPlaylist(t) ? 'Added' : 'Add' }}
+            </button>
+          </div>
+        </div>
+        <div ref="recMore" class="more-rows"><span v-if="recLoading" class="spinner"></span></div>
       </section>
     </div>
   </div>
@@ -531,6 +639,14 @@ watch(
   display: flex;
   justify-content: center;
   padding: 24px;
+}
+.recs {
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+.rec-sub {
+  margin: 4px 0 12px;
 }
 
 @media (max-width: 899px) {

@@ -2,13 +2,15 @@
 // and the computer alike, with no Mantify server needed. Supabase signs people in (email and password)
 // and keeps three tables (made by supabase/setup.sql): profiles (name, photo), libraries (playlists,
 // Liked Songs, the Downloads list, followed artists) and listening (each device's plays, for Wrapped).
-// Its address and public key are read from .env when the app is built:
+// Its address and public key come from .env when the app is built, and otherwise from the values
+// baked into supabase.config.js (so the phone app and the web app have accounts with no extra setup):
 //   VITE_SUPABASE_URL=https://<your project>.supabase.co
 //   VITE_SUPABASE_KEY=<the project's publishable (anon) key>
 // The publishable key is meant to be in apps: the tables only let people read and change their own rows.
+import { SUPABASE_URL as BUILT_IN_URL, SUPABASE_KEY as BUILT_IN_KEY } from './supabase.config.js';
 
-const URL_ = String(import.meta.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
-const KEY = String(import.meta.env.VITE_SUPABASE_KEY || '').trim();
+const URL_ = String(import.meta.env.VITE_SUPABASE_URL || BUILT_IN_URL || '').trim().replace(/\/+$/, '');
+const KEY = String(import.meta.env.VITE_SUPABASE_KEY || BUILT_IN_KEY || '').trim();
 
 /** False when this copy of Mantify was built without the Supabase settings (no accounts then). */
 // (http only for a Supabase running on this computer, as `supabase start` makes for testing.)

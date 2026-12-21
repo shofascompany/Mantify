@@ -42,6 +42,11 @@ const audioEls = [makeAudio(), makeAudio()];
 let audioEl = audioEls[0]; // the audio element in use
 let spareAudio = audioEls[1]; // the next song waits here (see readySpare)
 let spareKey = null; // which loaded-ahead song spareAudio holds
+// Spotify-style interruptions: our own "playing" intent. Android pauses the audio when a notification
+// sound or another app grabs the speaker for a moment; we keep this true and carry on. Only a real
+// stop (the user, headphones unplugged, the sleep timer) sets it false, via pause().
+let wantPlaying = false;
+let resumeTimer = null;
 // iPhones may refuse to start a second element while locked, so there one element is reused.
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -176,6 +181,8 @@ export function initPlayer() {
 
 /** Stops everything and empties the queue (used when logging out). */
 export function resetPlayer() {
+  wantPlaying = false;
+  clearTimeout(resumeTimer);
   clearAhead();
   for (const m of allMedia) {
     m.pause();
@@ -601,7 +608,11 @@ export async function play() {
   }
 }
 
-export const pause = () => el.pause();
+export const pause = () => {
+  wantPlaying = false; // a real pause: don't fight it with an auto-resume
+  clearTimeout(resumeTimer);
+  el.pause();
+};
 export const toggle = () => (el.paused ? play() : pause());
 
 /** Plays a list of track ids, starting at startIndex. options.video: show videos. */
@@ -827,6 +838,7 @@ export function forgetTrack(id) {
   if (player.original) player.original = player.original.filter((x) => x !== id);
   player.index -= before;
   if (wasCurrent) {
+    wantPlaying = false;
     el.pause();
     el.removeAttribute('src');
     el.load();
@@ -885,9 +897,43 @@ async function explainFailure(src, fallback) {
   toastError(fallback);
 }
 
+// After an outside interruption (a notification sound, another app's short sound), try to carry on.
+// If something holds the speaker for good (another music app, a phone call), give up and stay paused.
+let resumeStarts = [];
+function resumeAfterInterruption(tries = 0) {
+  clearTimeout(resumeTimer);
+  if (!wantPlaying || !el.paused || !el.src || isSilent(el) || el.ended) return;
+  if (tries === 0) {
+    // If we're being cut off over and over in a short time, stop fighting it and stay paused.
+    const now = Date.now();
+    resumeStarts = resumeStarts.filter((t) => now - t < 10000);
+    resumeStarts.push(now);
+    if (resumeStarts.length > 6) {
+      wantPlaying = false;
+      player.playing = false;
+      setPlaybackState('paused');
+      persist();
+      return;
+    }
+  }
+  el.play().then(
+    () => {},
+    () => {
+      if (wantPlaying && tries < 4) resumeTimer = setTimeout(() => resumeAfterInterruption(tries + 1), 300 + tries * 450);
+      else if (wantPlaying) {
+        wantPlaying = false;
+        player.playing = false;
+        setPlaybackState('paused');
+        persist();
+      }
+    },
+  );
+}
+
 for (const m of allMedia) {
   m.addEventListener('play', (e) => {
     if (!mine(e)) return;
+    wantPlaying = true;
     player.playing = true;
     setPlaybackState('playing');
   });
@@ -908,6 +954,13 @@ for (const m of allMedia) {
   });
   m.addEventListener('pause', (e) => {
     if (!mine(e)) return;
+    // Did we ask for this? If wantPlaying is still true, Android paused us for an outside sound (a
+    // notification, a short clip in another app). Keep going, like Spotify, instead of stopping.
+    const nearEnd = el.ended || (Number.isFinite(el.duration) && el.duration > 0 && el.currentTime >= el.duration - 0.5);
+    if (wantPlaying && el.src && !isSilent(el) && !nearEnd) {
+      resumeAfterInterruption();
+      return;
+    }
     player.playing = false;
     setPlaybackState('paused');
     persist();

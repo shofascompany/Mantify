@@ -52,7 +52,10 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled true
+            // Not shrunk: the engine's library unpacks Python and ffmpeg with commons-compress, which
+            // finds its classes by reflection; shrinking broke that on phones ("could not be set up
+            // (null)"). The programs are tens of MB, so shrinking saved little anyway.
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (keystoreFile) {
                 signingConfig = signingConfigs.release

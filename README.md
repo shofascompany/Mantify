@@ -42,7 +42,7 @@ GitHub builds a new APK whenever app files change on `main` (see [.github/workfl
 - **Smart Shuffle**: tap the shuffle button twice. Mantify mixes recommendations (marked with a sparkle) into the playlist you're shuffling. Tap again to turn it off and remove them.
 - **Artists and albums**: tap an artist's name to open their page: popular songs, discography, videos, playlists they're on and similar artists. **Follow** them and they appear in Your Library.
 - **What's New**: the bell at the top shows new songs and albums from the artists you follow. Mantify checks for new releases every 30 minutes while it's open, and tells you when something new comes out.
-- **Download**: tap **Download** next to a song. Mantify converts it to a 320 kbps MP3 with its title, artist and cover, saves it to your library and your Downloads folder (you can turn that off in Settings), and, when you're signed in, keeps a copy in your account.
+- **Download**: tap **Download** next to a song. Mantify converts it to a 320 kbps MP3 with its title, artist and cover, and saves it to your library and your Downloads folder (you can turn that off in Settings). You need to be logged in to download.
 - **Playlists from the catalog**: open a playlist from search and tap **Save** to add it to Your Library without downloading. Its songs stream. Download them one by one or all at once from inside the playlist.
 - **Made for you** (on Home): Daily Mix 1–4, each built around one of your favourite artists (some of your songs mixed with similar ones, new every day), and Discover Weekly (30 songs new to you, new every Monday). Tap ⊕ on a mix to keep that day's version as a playlist. **Playlists for you** shows catalog playlists featuring the artists you play most. Mixes appear once you've played, liked or followed a few things.
 - **Genres & moods**: Search's **Browse all** tiles (Afrobeats, Chill, Workout…) open the catalog's playlists for that genre or mood. The **Genres & Moods** chip finds them for what you typed.
@@ -51,17 +51,20 @@ GitHub builds a new APK whenever app files change on `main` (see [.github/workfl
 
 ## Accounts
 
-Sign in from the **Sign in** button with just your email address. There's no password: the first time creates the account, after that the same email signs you straight back in. Accounts are stored in `data/mantify.db` (SQLite). Uploaded songs are in `data/users/`.
+Accounts live in a free [Supabase](https://supabase.com) project, so one account works on the PC and every phone: log in anywhere with the same email and password (or Google) and you get the same playlists, Liked Songs, Downloads list, profile and one Wrapped that counts what every device played. Downloaded MP3 files stay on the device that downloaded them.
 
-Because there's no password, anyone who can reach your Mantify server and knows your email can open your account. Keep the server on your home network.
+1. Create a Supabase project. In its **SQL Editor**, run `supabase/setup.sql` once.
+2. Copy `.env.example` to `.env` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_KEY` (the publishable or anon key, never the secret/service_role key), then restart.
+3. In Supabase, under **Authentication > Sign In / Providers > Email**, turn off **Confirm email**, so signing up logs straight in.
+4. For the Android app, add the same two values as the GitHub repository secrets `SUPABASE_URL` and `SUPABASE_KEY`.
 
-### Optional: Sign in with Google
+### Optional: Continue with Google
 
-1. In Google Cloud Console, create an **OAuth client ID** of type *Web application*.
-2. Under **Authorized JavaScript origins**, add `http://localhost:5000` (and `http://localhost:2000` if you use `npm run dev`).
-3. Copy `.env.example` to `.env` and set `GOOGLE_CLIENT_ID=` to your client ID, then restart.
+1. In Google Cloud Console, open (or create) an **OAuth client ID** of type *Web application*. Under **Authorized redirect URIs**, add `https://<your-project>.supabase.co/auth/v1/callback`.
+2. In Supabase, under **Authentication > Sign In / Providers > Google**, switch it on and paste the client ID and client secret.
+3. In Supabase, under **Authentication > URL Configuration > Redirect URLs**, add `com.mantify.app://login-callback` (the Android app), `http://localhost:2000/**` and `http://localhost:5000/**`.
 
-A Google button then appears next to the email field. Google and email sign-in with the same address open the same account. Google only allows its button on `localhost` or a real domain name, not on `192.168.x.x` addresses, so on phones use the email sign-in.
+The **Continue with Google** button then works on the PC and in the Android app (it opens the phone's browser and comes back to Mantify). Google and email with the same address open the same account.
 
 ## Music player features
 

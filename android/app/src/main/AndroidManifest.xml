@@ -22,6 +22,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- "Continue with Google": the browser comes back to Mantify here after logging in. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.mantify.app" android:host="login-callback" />
+            </intent-filter>
+
         </activity>
 
         <!-- Keeps music playing with the screen off and shows the player in the notifications. -->

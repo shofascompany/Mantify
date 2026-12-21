@@ -1,7 +1,7 @@
 <script setup>
 // Mantify Wrapped: your year in music as full-screen stories (tap right for the next one, left
-// for the one before, hold to pause), then a summary card. It comes out every year on 1 December;
-// past years stay here. Built from what you listened to on this device (see stats.js).
+// for the one before, hold to pause), then a summary card. It comes out at the end of November each
+// year and stays through December; past years stay here. Built from your listening (see stats.js).
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -9,7 +9,7 @@ import CoverArt from '../components/CoverArt.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import { account, isLoggedIn } from '../store/account.js';
 import { library, getTrack, createPlaylist, findPlaylistByOrigin } from '../store/library.js';
-import { statsFor, yearsWithListening, buildWrapped, wrappedOpen, WRAPPED_MIN_MINUTES, flush } from '../store/stats.js';
+import { statsFor, yearsWithListening, buildWrapped, wrappedOpen, wrappedOpensOn, WRAPPED_MIN_MINUTES, flush } from '../store/stats.js';
 import { wantGenre } from '../store/genres.js';
 import { playTracks, player } from '../store/player.js';
 import { getArtistPage } from '../store/catalog.js';
@@ -30,7 +30,9 @@ const artistPic = ref(null);
 
 const wrapped = computed(() => (data.value ? buildWrapped(data.value, previous.value) : null));
 const firstName = computed(() => String(account.user?.name || '').split(' ')[0] || 'there');
-const daysToGo = computed(() => Math.max(1, Math.ceil((new Date(thisYear, 11, 1) - now) / 86400000)));
+const opensOn = computed(() => wrappedOpensOn(thisYear));
+const daysToGo = computed(() => Math.max(1, Math.ceil((opensOn.value - now) / 86400000)));
+const opensLabel = computed(() => opensOn.value.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }));
 const soFarMinutes = ref(0);
 
 async function open() {
@@ -450,12 +452,12 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
         </template>
         <template v-else-if="phase === 'signin'">
           <h1>Your Wrapped is waiting</h1>
-          <p>Sign in to get your Mantify Wrapped: your top songs, artists and genres of the year. What you play before signing in still counts.</p>
-          <RouterLink class="pill white" :to="{ path: '/account', query: { next: '/wrapped' } }">Sign in</RouterLink>
+          <p>Log in to get your Mantify Wrapped: your top songs, artists and genres of the year, from every device you use. What you play before logging in still counts.</p>
+          <RouterLink class="pill white" :to="{ path: '/account', query: { next: '/wrapped' } }">Log in</RouterLink>
         </template>
         <template v-else-if="phase === 'soon'">
           <p class="kicker">Mantify Wrapped {{ year }}</p>
-          <h1>Coming 1 December</h1>
+          <h1>Coming {{ opensLabel }}</h1>
           <p>{{ daysToGo }} {{ daysToGo === 1 ? 'day' : 'days' }} to go. Keep listening: everything you play counts toward your Wrapped.</p>
           <p v-if="soFarMinutes" class="so-far"><strong>{{ fmt(soFarMinutes) }}</strong> minutes so far this year</p>
           <div v-if="otherYears.length" class="years">

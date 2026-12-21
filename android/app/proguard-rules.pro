@@ -27,6 +27,10 @@
 # Kept whole: it is set up through Kotlin objects and Jackson, which shrinking can break at run time.
 -keep class com.yausername.** { *; }
 -keep class com.fasterxml.jackson.** { *; }
+# commons-compress makes its zip extra-field classes with Class.newInstance() (ExtraFieldUtils), and
+# the library unzips Python and ffmpeg with it: without these rules, setting up the engine fails.
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.apache.commons.io.** { *; }
 -dontwarn com.fasterxml.jackson.databind.**
 -dontwarn java.beans.**
 -dontwarn org.apache.commons.compress.**

@@ -119,7 +119,7 @@ function accountMenu(e) {
       { label: 'Account', icon: 'user', run: () => router.push('/account') },
       { label: 'Settings', icon: 'settings', run: () => router.push('/settings') },
       { divider: true },
-      { label: 'Sign out', icon: 'logout', run: logout },
+      { label: 'Log out', icon: 'logout', run: logout },
     ],
     { title: account.user?.name, subtitle: account.user?.email },
   );
@@ -184,7 +184,7 @@ function accountMenu(e) {
         <UserAvatar :size="32" />
       </button>
       <template v-else-if="!onPhone()">
-        <router-link to="/account" class="btn btn-white btn-md">Sign in</router-link>
+        <router-link to="/account" class="btn btn-white btn-md">Log in</router-link>
       </template>
     </div>
   </header>

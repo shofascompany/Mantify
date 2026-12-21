@@ -8,7 +8,6 @@ import Icon from './Icon.vue';
 import UserAvatar from './UserAvatar.vue';
 import { ui } from '../store/ui.js';
 import { account, isLoggedIn } from '../store/account.js';
-import { onPhone } from '../store/net.js';
 import { unreadCount } from '../store/artists.js';
 
 const route = useRoute();
@@ -33,11 +32,11 @@ function touchEnd(e) {
   <Transition name="drawer">
     <div v-if="ui.drawer" class="drawer-wrap" @click.self="ui.drawer = false">
       <nav class="drawer" aria-label="Your menu" @touchstart.passive="touchStart" @touchend="touchEnd">
-        <button class="me" @click="go(isLoggedIn || onPhone() ? '/settings' : '/account')">
+        <button class="me" @click="go('/account')">
           <UserAvatar :size="44" />
           <span class="me-text">
             <span class="me-name ellipsis">{{ isLoggedIn ? account.user.name : 'Mantify' }}</span>
-            <span class="me-sub">{{ isLoggedIn ? 'View account' : onPhone() ? 'On this phone' : 'Sign in' }}</span>
+            <span class="me-sub">{{ isLoggedIn ? 'View profile' : 'Log in' }}</span>
           </span>
         </button>
         <div class="line"></div>

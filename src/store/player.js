@@ -4,7 +4,6 @@
 // bar, full-screen player, video controls, keyboard, lock screen) drives the same playback.
 import { reactive, computed, watch } from 'vue';
 import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
-import { inCloud, cloudAudioUrl } from './account.js';
 import { toast, toastError } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
@@ -286,15 +285,10 @@ async function load(i, { autoplay = true, startAt = 0, video } = {}) {
     // Already loaded in the background while the previous song played: starts with no wait.
     const early = takeAhead(t, false);
     if (early) {
-      player.source = inCloud(t.id) ? 'account' : 'stream';
+      player.source = 'stream';
       const spareReady = spareKey === aheadKey(t, false) && spareAudio.src === early && spareAudio.readyState >= 2 && !spareAudio.error;
       if (spareReady) swapToSpare(startAt);
       else setSource(audioEl, early, startAt);
-      return started(t, token, autoplay);
-    }
-    if (inCloud(t.id)) {
-      player.source = 'account';
-      setSource(audioEl, cloudAudioUrl(t.id), startAt);
       return started(t, token, autoplay);
     }
     if (t.youtubeId) {
@@ -355,7 +349,7 @@ function aheadSrc(t, video) {
   if (!t?.youtubeId) return null;
   if (video) return apiUrl(`/api/video/${t.youtubeId}`);
   if (t.downloaded) return null;
-  return inCloud(t.id) ? cloudAudioUrl(t.id) : apiUrl(`/api/stream/${t.youtubeId}`);
+  return apiUrl(`/api/stream/${t.youtubeId}`);
 }
 
 /** The tracks that come next, in the order they will play. */
@@ -494,11 +488,11 @@ function streamIdOf(x, video) {
   if (typeof x === 'string') return x;
   if ('youtubeId' in x) {
     if (!x.youtubeId) return null;
-    return video || !(x.downloaded || inCloud(x.id)) ? x.youtubeId : null;
+    return video || !x.downloaded ? x.youtubeId : null;
   }
   if (x.kind && x.kind !== 'song' && x.kind !== 'video') return null;
   const saved = getTrack(webId(x.id));
-  return !video && saved && (saved.downloaded || inCloud(saved.id)) ? null : x.id;
+  return !video && saved?.downloaded ? null : x.id;
 }
 
 export function prepareStreams(list, { video = false, now = false } = {}) {

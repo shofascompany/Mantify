@@ -10,7 +10,6 @@ import DownloadButton from './DownloadButton.vue';
 import GenreTag from './GenreTag.vue';
 import { player, currentTrack, upNext, hasVideo, setVideoMode, jumpTo } from '../store/player.js';
 import { downloadStatus } from '../store/downloads.js';
-import { inCloud, isLoggedIn } from '../store/account.js';
 import { widePictureUrl } from '../store/library.js';
 import { ui } from '../store/ui.js';
 import { likeTrack, openTrackMenu, openVideo } from '../store/actions.js';
@@ -22,14 +21,13 @@ const showVideo = computed(() => player.video && route.name !== 'video');
 const dl = computed(() => (t.value ? downloadStatus(t.value.id) : { state: 'none' }));
 const where = computed(() => {
   if (!t.value) return '';
-  if (dl.value.state === 'done') return isLoggedIn.value && inCloud(t.value.id) ? 'On this device and in your account' : 'On this device';
+  if (dl.value.state === 'done') return 'On this device';
   if (dl.value.state === 'working' || dl.value.state === 'queued') return dl.value.label;
   if (dl.value.state === 'error') return dl.value.error || 'Download failed';
-  if (isLoggedIn.value && inCloud(t.value.id)) return 'Saved in your account';
   if (t.value.source === 'web') return 'Streaming · download to play offline';
   return '';
 });
-const sourceLabel = { device: 'Playing from this device', phone: 'Playing from your phone', account: 'Playing from your account', stream: 'Streaming', video: 'Video · 360p' };
+const sourceLabel = { device: 'Playing from this device', phone: 'Playing from your phone', stream: 'Streaming', video: 'Video · 360p' };
 </script>
 
 <template>

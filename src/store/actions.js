@@ -29,11 +29,12 @@ import { playWithSimilar, startRadio } from './radio.js';
 import { toggleFollow } from './artists.js';
 import { player, playList, playTracks, playVideos, playNext, addToQueue, forgetTrack, resetPlayer, toggle, hasVideo, currentTrack, setVideoMode } from './player.js';
 import { downloadTracks, downloadStatus, cancelDownload, cancelAll } from './downloads.js';
-import { account, isLoggedIn, sync, endSession, deleteFromCloud } from './account.js';
+import { account, isLoggedIn, sync, endSession } from './account.js';
+import { flush as flushStats, sendNow as sendListening } from './stats.js';
+import { phoneMusic, scanPhone } from './phoneMusic.js';
 import { openMenu, toast, toastError, promptForm, confirmDialog, pickPlaylist } from './ui.js';
 import { saveToDevice, safeFilename, imageDataUrl } from '../lib/media.js';
 import { plural } from '../lib/format.js';
-import { googleSignedOut } from '../lib/google.js';
 
 // ---------- songs ----------
 export async function likeTrack(x) {
@@ -53,7 +54,7 @@ export async function removeDownload(x) {
     // An imported file has no other copy: removing it deletes the song.
     const ok = await confirmDialog({
       title: 'Delete this song?',
-      message: `“${t.title}” was imported from a device, so removing the download deletes it from Mantify${isLoggedIn.value ? ' and your account' : ''}.`,
+      message: `“${t.title}” was imported from a device, so removing the download deletes it from Mantify.`,
       confirmText: 'Delete',
       danger: true,
     });
@@ -63,7 +64,6 @@ export async function removeDownload(x) {
     if (t.liked) await toggleLike(t);
   }
   await removeFromDownloads(t.id);
-  await deleteFromCloud(t.id);
   toast('Removed from Downloads');
 }
 
@@ -200,7 +200,7 @@ export async function changePlaylistCover(pl) {
 export async function removePlaylist(pl) {
   const ok = await confirmDialog({
     title: 'Delete from Your Library?',
-    message: `This will delete “${pl.name}” from Your Library${isLoggedIn.value ? ' and your account' : ''}. Downloaded songs stay in Downloads.`,
+    message: `This will delete “${pl.name}” from Your Library${isLoggedIn.value ? ' on all your devices' : ''}. Downloaded songs stay in Downloads.`,
     confirmText: 'Delete',
     danger: true,
   });
@@ -231,7 +231,6 @@ export async function removeAllDownloads(tracks, name = 'these songs') {
   for (const t of list) {
     cancelDownload(t.id);
     await removeFromDownloads(t.id);
-    await deleteFromCloud(t.id);
   }
   toast(`${plural(list.length, 'song')} removed from Downloads`);
 }
@@ -422,38 +421,29 @@ export function playOrPause(tracks, context, startIndex = 0) {
 
 // ---------- account ----------
 export async function logout() {
-  if (account.user?.local) {
-    // An account kept on this phone: the music stays; downloading waits until you sign in again.
-    const ok = await confirmDialog({
-      title: 'Sign out?',
-      message: 'Your music stays on this phone. You can keep listening; sign in again to download songs.',
-      confirmText: 'Sign out',
-    });
-    if (!ok) return;
-    cancelAll();
-    await endSession();
-    router.push('/');
-    return toast('Signed out');
-  }
   const pending = account.status === 'offline' || account.status === 'error';
   const ok = await confirmDialog({
-    title: 'Sign out?',
+    title: 'Log out?',
     message:
-      'Your playlists, Liked Songs and Downloads are saved in your account. They will be removed from this device until you sign in again with the same email.' +
+      'Your playlists, Liked Songs, Downloads list and Wrapped are saved in your account and come back when you log in again, on this device or any other. Songs downloaded on this device are removed from it.' +
       (pending ? ' Some changes have not reached your account yet and will be lost.' : ''),
-    confirmText: 'Sign out',
+    confirmText: 'Log out',
   });
   if (!ok) return;
   try {
     await sync();
+    // What was played here goes to the account first, so Wrapped has it on every device.
+    await flushStats();
+    await sendListening();
   } catch {}
   cancelAll();
   resetPlayer();
   await endSession();
-  googleSignedOut();
   await clearLibrary();
+  // The songs on the phone itself are not the account's: they come straight back.
+  if (phoneMusic.access === 'granted') scanPhone();
   router.push('/');
-  toast('Signed out');
+  toast('Logged out');
 }
 
 export { tracksFor, getTrack };

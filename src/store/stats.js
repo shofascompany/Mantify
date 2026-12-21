@@ -1,14 +1,19 @@
 // Listening stats for Mantify Wrapped: how long you listened, to which songs and artists, on which
 // days and at what times, kept per account and per year on this device (they work offline too).
 // A song counts as played after 30 seconds, like the play counts in big music apps.
+// One Wrapped for all your devices: each device sends its own year to your account (the "listening"
+// table on Supabase, one row per device), and Wrapped adds up every device logged in to the account.
+// What the other devices played is kept here too, so Wrapped works offline as well.
 import { reactive, watch } from 'vue';
 import * as db from '../lib/db.js';
 import { account } from './account.js';
 import { history, library } from './library.js';
 import { genreOf } from './genres.js';
+import { supabase, accountsReady } from '../lib/supabase.js';
 
 const COUNT_AFTER = 30; // seconds of listening before a song counts as played
 const SAVE_EVERY = 15000;
+const SEND_EVERY = 120000; // how often this device's listening goes to the account (and when the app is hidden)
 
 export const stats = reactive({ owner: '', loaded: {} }); // loaded: year -> data (for the owner)
 
@@ -37,6 +42,7 @@ let saveTimer = null;
 function markDirty(owner, year) {
   dirty.add(`${owner}:${year}`);
   if (!saveTimer) saveTimer = setTimeout(flush, SAVE_EVERY);
+  if (owner !== 'guest') willSend(owner, year);
 }
 export async function flush() {
   clearTimeout(saveTimer);
@@ -48,29 +54,139 @@ export async function flush() {
     if (data) await db.setMeta(metaKey(k.slice(0, i), Number(k.slice(i + 1))), JSON.parse(JSON.stringify(data))).catch(() => {});
   }
 }
-document.addEventListener('visibilitychange', () => document.hidden && flush());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  flush();
+  sendNow();
+});
 window.addEventListener('pagehide', () => flush());
 
-/** The years this account has listening for (newest first). */
-export async function yearsWithListening() {
-  const owner = ownerKey();
-  const now = new Date().getFullYear();
-  const out = [];
-  for (let y = now; y >= now - 10; y--) {
-    const d = await read(owner, y);
-    if (d.ms > 0 || d.plays > 0) out.push(y);
+// ---------- one Wrapped for all your devices ----------
+let deviceId = null;
+/** This device's name in the account's listening (random, made once). */
+async function thisDevice() {
+  if (deviceId) return deviceId;
+  let id = localStorage.getItem('mantify.device') || (await db.getMeta('device').catch(() => null));
+  if (!/^[\w-]{8,64}$/.test(id || '')) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    id = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  localStorage.setItem('mantify.device', id);
+  await db.setMeta('device', id).catch(() => {});
+  return (deviceId = id);
+}
+
+const toSend = new Set(); // 'owner|year' changed since they were last sent
+let sendTimer = null;
+function willSend(owner, year) {
+  toSend.add(`${owner}|${year}`);
+  if (!sendTimer) sendTimer = setTimeout(sendNow, SEND_EVERY);
+}
+
+/** Sends this device's changed years to the account (kept for later when offline). */
+let sending = null;
+export function sendNow() {
+  clearTimeout(sendTimer);
+  sendTimer = null;
+  if (sending) return sending;
+  sending = (async () => {
+    const me = account.user;
+    if (!me || !accountsReady || !navigator.onLine || !toSend.size) return;
+    const owner = ownerKey();
+    try {
+      const sb = await supabase();
+      const device = await thisDevice();
+      for (const k of [...toSend]) {
+        const i = k.lastIndexOf('|');
+        if (k.slice(0, i) !== owner) continue; // another account's: sent when it logs in again
+        const year = Number(k.slice(i + 1));
+        const d = await read(owner, year);
+        const { error } = await sb.from('listening').upsert({ user_id: me.id, year, device, data: JSON.parse(JSON.stringify(d)), updated_at: new Date().toISOString() });
+        if (error || account.user?.id !== me.id) break; // try again later
+        toSend.delete(k);
+      }
+    } catch {}
+  })().finally(() => {
+    sending = null;
+    if (toSend.size && account.user && !sendTimer) sendTimer = setTimeout(sendNow, SEND_EVERY);
+  });
+  return sending;
+}
+window.addEventListener('online', () => account.user && toSend.size && sendNow());
+
+const othersKey = (owner, year) => `stats-others:${owner}:${year}`;
+
+/** What the account's other devices played in a year (from the account; the last copy when offline). */
+async function otherDevices(owner, year) {
+  if (owner === 'guest' || !account.user || !accountsReady) return [];
+  const saved = await db.getMeta(othersKey(owner, year)).catch(() => null);
+  if (!navigator.onLine) return Array.isArray(saved) ? saved : [];
+  try {
+    const sb = await supabase();
+    const device = await thisDevice();
+    const { data, error } = await sb.from('listening').select('data').eq('user_id', account.user.id).eq('year', year).neq('device', device);
+    if (error) throw error;
+    const rows = data.map((r) => r.data).filter((x) => x && typeof x === 'object');
+    await db.setMeta(othersKey(owner, year), rows).catch(() => {});
+    return rows;
+  } catch {
+    return Array.isArray(saved) ? saved : [];
+  }
+}
+
+/** The years the account's other devices have listening for. */
+async function otherYears(owner) {
+  if (owner === 'guest' || !account.user || !accountsReady) return [];
+  const saved = await db.getMeta(`stats-years:${owner}`).catch(() => null);
+  if (!navigator.onLine) return Array.isArray(saved) ? saved : [];
+  try {
+    const sb = await supabase();
+    const { data, error } = await sb.from('listening').select('year').eq('user_id', account.user.id);
+    if (error) throw error;
+    const years = [...new Set(data.map((r) => Number(r.year)).filter(Number.isFinite))];
+    await db.setMeta(`stats-years:${owner}`, years).catch(() => {});
+    return years;
+  } catch {
+    return Array.isArray(saved) ? saved : [];
+  }
+}
+
+/** A copy of a year's stats with what other devices sent added in (never saved: each device keeps its own). */
+function combined(mine, others, year) {
+  if (!others.length) return mine;
+  const out = JSON.parse(JSON.stringify(mine));
+  for (const o of others) {
+    const d = { ...blank(year), ...o, year };
+    if (!Array.isArray(d.hours) || d.hours.length !== 24) d.hours = Array(24).fill(0);
+    if (!Array.isArray(d.months) || d.months.length !== 12) d.months = Array(12).fill(0);
+    for (const k of ['songs', 'artists', 'days']) if (!d[k] || typeof d[k] !== 'object') d[k] = {};
+    mergeInto(out, d);
   }
   return out;
 }
 
-/** This account's stats for a year (loaded on first use). */
+/** The years this account has listening for, on any of its devices (newest first). */
+export async function yearsWithListening() {
+  const owner = ownerKey();
+  const now = new Date().getFullYear();
+  const out = new Set();
+  for (let y = now; y >= now - 10; y--) {
+    const d = await read(owner, y);
+    if (d.ms > 0 || d.plays > 0) out.add(y);
+  }
+  for (const y of await otherYears(owner)) if (y <= now && y >= now - 10) out.add(y);
+  return [...out].sort((a, b) => b - a);
+}
+
+/** This account's stats for a year, all its devices together (loaded on first use). */
 export async function statsFor(year) {
   const owner = ownerKey();
   const d = await read(owner, year);
   if (year === new Date().getFullYear() && !d.seeded) seedFromLibrary(d, owner);
+  const all = combined(d, await otherDevices(owner, year), year);
   stats.owner = owner;
-  stats.loaded[year] = d;
-  return d;
+  stats.loaded[year] = all;
+  return all;
 }
 
 // ---------- counting ----------
@@ -178,23 +294,43 @@ function seedFromLibrary(d, owner) {
   markDirty(owner, year);
 }
 
-// When someone signs in on this device for the first time, what they listened to as a guest becomes theirs.
+/** Queues every year this device has for the logged-in account, to be sent to the account. */
+async function sendAllYears() {
+  if (!account.user) return;
+  const owner = ownerKey();
+  const now = new Date().getFullYear();
+  for (let y = now; y >= now - 10; y--) {
+    const d = await read(owner, y);
+    if (d.ms > 0 || d.plays > 0) toSend.add(`${owner}|${y}`);
+  }
+  return sendNow();
+}
+
+// Logging in on this device: what was played here as a guest becomes the account's (the first time),
+// and this device's listening goes to the account, so every device's Wrapped includes it.
 watch(
   () => account.user?.email || '',
   async (email, before) => {
     commit();
-    if (!email || before) return;
-    const owner = ownerKey();
-    const year = new Date().getFullYear();
-    const guest = await read('guest', year);
-    if (!guest.ms && !guest.plays) return;
-    const mine = await read(owner, year);
-    mergeInto(mine, guest);
-    cache.set(`guest:${year}`, blank(year));
-    markDirty(owner, year);
-    markDirty('guest', year);
+    if (!email) return;
+    if (!before) {
+      const owner = ownerKey();
+      const year = new Date().getFullYear();
+      const guest = await read('guest', year);
+      if (guest.ms || guest.plays) {
+        const mine = await read(owner, year);
+        mergeInto(mine, guest);
+        cache.set(`guest:${year}`, blank(year));
+        markDirty(owner, year);
+        markDirty('guest', year);
+        await flush();
+      }
+    }
+    sendAllYears();
   },
 );
+// Already logged in when the app starts: send what may not have gone out last time.
+if (account.user) setTimeout(sendAllYears, 15000);
 
 function mergeInto(a, b) {
   a.ms += b.ms;
@@ -203,7 +339,7 @@ function mergeInto(a, b) {
   a.lastAt = Math.max(a.lastAt || 0, b.lastAt || 0) || null;
   for (const [id, s] of Object.entries(b.songs)) {
     const m = a.songs[id];
-    a.songs[id] = m ? { ...s, ...m, ms: m.ms + s.ms, n: m.n + s.n, first: Math.min(m.first || Infinity, s.first || Infinity) } : s;
+    a.songs[id] = m ? { ...s, ...m, ms: m.ms + s.ms, n: m.n + s.n, first: Math.min(m.first || Infinity, s.first || Infinity), last: Math.max(m.last || 0, s.last || 0) || undefined } : s;
   }
   for (const [name, x] of Object.entries(b.artists)) {
     const m = a.artists[name];
@@ -217,10 +353,22 @@ function mergeInto(a, b) {
 // ---------- the Wrapped itself ----------
 export const WRAPPED_MIN_MINUTES = 20;
 
-/** Wrapped for the year comes out on 1 December; past years are always there. */
+// Wrapped comes out at the end of November (the 24th) and stays all December; past years are always
+// there. Change WRAPPED_FROM_MONTH / WRAPPED_FROM_DAY to move the date.
+const WRAPPED_FROM_MONTH = 10; // November (0 = January)
+const WRAPPED_FROM_DAY = 24;
+
+/** The day this year's Wrapped opens. */
+export function wrappedOpensOn(year) {
+  return new Date(year, WRAPPED_FROM_MONTH, WRAPPED_FROM_DAY);
+}
+
+/** True once a year's Wrapped is available (late November through December, and all past years). */
 export function wrappedOpen(year, now = new Date()) {
   const y = now.getFullYear();
-  return year < y || (year === y && now.getMonth() === 11);
+  if (year < y) return true;
+  if (year > y) return false;
+  return now >= wrappedOpensOn(y);
 }
 
 const PERSONALITIES = [

@@ -1,6 +1,9 @@
 // Made for you: playlists Mantify puts together from what you listen to.
-// - Daily Mix 1-4: each one built around one of your favourite artists: some of your own songs by
-//   them and by similar artists, mixed with recommended songs. New every day.
+// - Three new mixes every day, each named after what is in it: the style most of its songs share
+//   ("Afrobeats Mix", "Smooth R&B", "Gospel Mix"...), else its main artist ("Burna Boy Mix"). Two are
+//   built around favourite artists (different ones from day to day) and one around a song you played
+//   lately. Each mixes some of your own songs with recommended ones. The mixes of the last 7 days
+//   stay (Home shows them under "Earlier mixes"), so three are added every day.
 // - Discover Weekly: 30 songs you haven't played, mostly by artists new to you. New every Monday.
 // - Playlists for you: catalog playlists featuring the artists you play most. New every day.
 // Your taste comes from this device: how often you play songs, and what you like, download and follow.
@@ -10,11 +13,33 @@ import { getSimilar, getArtistPage } from './catalog.js';
 import { canReachServer } from './net.js';
 import { toast } from './ui.js';
 import { artistNames, songKey, diversify } from './radio.js';
+import { genreOf, wantGenre } from './genres.js';
 
 const KEY = 'mantify.mixes';
-const DAILY_COLORS = ['#e8115b', '#1e9b4f', '#2d6ee0', '#d97a0b', '#af2896', '#148a8a'];
+const COLORS = ['#e8115b', '#1e9b4f', '#2d6ee0', '#d97a0b', '#af2896', '#148a8a', '#8d67ab', '#e1118c', '#477d95'];
 const MIX_SIZE = 30;
+const PER_DAY = 3; // new mixes a day
+const KEEP_DAYS = 7; // how long a day's mixes stay
+const MIX_ID = /^mix-\d{4}-\d{2}-\d{2}-\d+$/;
 
+// ---------- days ----------
+const dayString = (d = new Date()) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD, local time
+const dayNumber = (day) => Math.round(Date.parse(`${day}T12:00:00Z`) / 864e5);
+const daysBetween = (from, to) => dayNumber(to) - dayNumber(from);
+function mondayString() {
+  const d = new Date();
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return dayString(d);
+}
+/** "Today", "Yesterday", or the weekday a mix was made. */
+export function mixDayLabel(day) {
+  const ago = daysBetween(day, dayString());
+  if (ago <= 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  return new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long' });
+}
+
+// ---------- kept on this device ----------
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || 'null');
@@ -23,32 +48,35 @@ function load() {
     return {};
   }
 }
+/** The daily mixes still worth keeping (the old "Daily Mix 1-4" ones go). Newest first. */
+const keepDaily = (list, today = dayString()) =>
+  (Array.isArray(list) ? list : []).filter((m) => m && MIX_ID.test(m.id) && Array.isArray(m.items) && daysBetween(m.made, today) < KEEP_DAYS);
+
 const saved = load();
 export const mixes = reactive({
-  day: saved.day || '', // the day the daily ones were made (YYYY-MM-DD)
   week: saved.week || '', // the Monday of the week Discover Weekly was made
-  daily: Array.isArray(saved.daily) ? saved.daily : [],
+  daily: keepDaily(saved.daily), // every day's mixes, newest first
   discover: saved.discover || null,
   playlists: Array.isArray(saved.playlists) ? saved.playlists : [],
   building: false,
 });
 function persist() {
   try {
-    const { day, week, daily, discover, playlists } = mixes;
-    localStorage.setItem(KEY, JSON.stringify({ day, week, daily, discover, playlists }));
+    const { week, daily, discover, playlists } = mixes;
+    localStorage.setItem(KEY, JSON.stringify({ week, daily, discover, playlists }));
   } catch {}
 }
 
-const dayString = (d = new Date()) => d.toLocaleDateString('en-CA'); // YYYY-MM-DD, local time
-function mondayString() {
-  const d = new Date();
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return dayString(d);
-}
-
-/** All the made-for-you playlists, in the order Home shows them. */
-export const madeForYou = computed(() => [...mixes.daily, mixes.discover].filter(Boolean));
-export const mixById = (id) => madeForYou.value.find((m) => m.id === id) || null;
+/** The newest day's mixes. */
+export const todaysMixes = computed(() => {
+  const day = mixes.daily[0]?.made;
+  return day ? mixes.daily.filter((m) => m.made === day) : [];
+});
+/** The "Made for you" row: the newest mixes, then Discover Weekly. */
+export const madeForYou = computed(() => [...todaysMixes.value, mixes.discover].filter(Boolean));
+/** The mixes of the days before, newest first. */
+export const earlierMixes = computed(() => mixes.daily.filter((m) => !todaysMixes.value.includes(m)));
+export const mixById = (id) => [...mixes.daily, mixes.discover].find((m) => m?.id === id) || null;
 
 // ---------- your taste ----------
 /** A track of yours as a catalog item (what the mixes keep, so they still play if the track goes). */
@@ -129,6 +157,79 @@ function knownSongs() {
 
 const coverOf = (x) => (x ? x.cover || (x.artUrl && /^https?:/.test(x.artUrl) ? x.artUrl : null) || x.thumbnail || null : null);
 
+// ---------- names from what is inside ----------
+// A style (from the songs' genres) and the names a mix of that style can get.
+const STYLES = [
+  { re: /amapiano/i, names: ['Amapiano Mix', 'Amapiano Groove'] },
+  { re: /bongo/i, names: ['Bongo Flava Mix', 'Bongo Flava Vibes'] },
+  { re: /afro|highlife|naija/i, names: ['Afrobeats Mix', 'Afro Vibes', 'Afrobeats Heat'] },
+  { re: /african/i, names: ['African Mix', 'African Vibes'] },
+  { re: /k-?pop/i, names: ['K-Pop Mix', 'K-Pop Hits'] },
+  { re: /hip.?hop|rap|trap|drill|grime/i, names: ['Hip-Hop Mix', 'Rap Heat', 'Hip-Hop Bangers'] },
+  { re: /r&b|rnb|soul|funk/i, names: ['R&B Mix', 'Smooth R&B', 'R&B Feels'] },
+  { re: /reggae|dancehall/i, names: ['Dancehall Mix', 'Reggae Vibes'] },
+  { re: /gospel|christian|worship|praise|inspirational/i, names: ['Gospel Mix', 'Praise & Worship'] },
+  { re: /latin|reggaeton|urbano|salsa|bachata/i, names: ['Latin Mix', 'Reggaeton Vibes'] },
+  { re: /dance|electronic|house|edm|techno|trance/i, names: ['Dance Mix', 'Dance Floor'] },
+  { re: /metal|punk/i, names: ['Heavy Rock Mix', 'Heavy Hitters'] },
+  { re: /alternative|indie/i, names: ['Indie Mix', 'Alternative Mix'] },
+  { re: /rock/i, names: ['Rock Mix', 'Rock Anthems'] },
+  { re: /country/i, names: ['Country Mix', 'Country Roads'] },
+  { re: /jazz/i, names: ['Jazz Mix', 'Late Night Jazz'] },
+  { re: /blues/i, names: ['Blues Mix'] },
+  { re: /classical|piano|orchestral/i, names: ['Classical Mix', 'Classical Calm'] },
+  { re: /soundtrack|anime|film|game/i, names: ['Soundtrack Mix'] },
+  { re: /folk|acoustic|singer.?songwriter/i, names: ['Acoustic Mix', 'Folk & Acoustic'] },
+  { re: /pop/i, names: ['Pop Mix', 'Pop Hits', 'Feel-Good Pop'] },
+];
+const styleOf = (genre) => (genre ? STYLES.find((s) => s.re.test(genre)) || null : null);
+
+/** artist key -> the genre their songs are known to have (the most common one). */
+function artistGenres() {
+  const count = new Map();
+  for (const t of [...library.tracks, ...history.items]) {
+    const g = genreOf(t);
+    const key = artistNames(t)[0];
+    if (!g || !key) continue;
+    const m = count.get(key) || new Map();
+    m.set(g, (m.get(g) || 0) + 1);
+    count.set(key, m);
+  }
+  return new Map([...count].map(([k, m]) => [k, [...m].sort((a, b) => b[1] - a[1])[0][0]]));
+}
+
+/** The style most of a mix's songs share (else its lead artist's), or null. */
+function styleOfMix(items, leadKey, byArtist) {
+  const count = new Map();
+  let known = 0;
+  for (const x of items) {
+    const style = styleOf(genreOf(x) || byArtist.get(artistNames(x)[0]));
+    if (!style) continue;
+    known++;
+    count.set(style, (count.get(style) || 0) + 1);
+  }
+  const [best] = [...count].sort((a, b) => b[1] - a[1]);
+  if (best && best[1] >= 3 && best[1] / known >= 0.4) return best[0];
+  return styleOf(byArtist.get(leadKey));
+}
+
+/**
+ * A mix's name. Each style names one mix a day; the next mix of the same style is named after its
+ * artist. Names used the last two days are avoided, so the same name doesn't come back every day.
+ */
+function nameFor({ style, lead, second, n, dayNo, today, lately }) {
+  const options = [];
+  if (style && !today.styles.has(style)) {
+    const k = (dayNo + n) % style.names.length;
+    options.push(...style.names.slice(k), ...style.names.slice(0, k));
+  }
+  options.push(`${lead} Mix`);
+  if (second) options.push(`${lead} & ${second}`);
+  options.push(`${lead} Radio`);
+  const free = (o) => !today.names.has(o.toLowerCase());
+  return options.find((o) => free(o) && !lately.has(o.toLowerCase())) || options.find(free) || `${lead} Mix ${n + 1}`;
+}
+
 // ---------- building the mixes ----------
 let radios = new Map(); // one build's recommendations, by seed song
 const radioFor = (id) => {
@@ -157,10 +258,12 @@ function mainArtists(items, first) {
   return [first, ...[...count].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([n]) => n)];
 }
 
-function dailyMix(a, seedId, rec, n, top, day) {
+/** One mix around artist `a`: their recommendations (`rec`, from `seed`) with every third song yours. */
+function makeMix({ a, seed, rec, n, top, day, dayNo, byArtist, today, lately }) {
+  const seedId = seed.youtubeId || seed.id;
   // Your songs by this artist, and by the similar artists this mix brings in.
   const recArtists = new Set(rec.flatMap(artistNames));
-  const yours = a.songs.slice(0, 6);
+  const yours = [...(seed.youtubeId ? [seed] : []), ...a.songs].filter((t, i, all) => all.findIndex((x) => x.youtubeId === t.youtubeId) === i).slice(0, 6);
   const alsoYours = top.filter((b) => b.key !== a.key && recArtists.has(b.key)).flatMap((b) => b.songs.slice(0, 2));
   const familiar = [];
   for (const t of [...yours, ...alsoYours]) if (familiar.length < 10 && !familiar.some((f) => f.youtubeId === t.youtubeId)) familiar.push(t);
@@ -169,7 +272,6 @@ function dailyMix(a, seedId, rec, n, top, day) {
     avoidSongs: familiar.map(songKey),
     max: MIX_SIZE - familiar.length,
   });
-  // Every third song is one of yours.
   const items = [];
   let f = 0;
   let r = 0;
@@ -178,32 +280,65 @@ function dailyMix(a, seedId, rec, n, top, day) {
     else items.push(fresh[r++]);
   }
   const names = mainArtists(items, a.name);
+  const style = styleOfMix(items, a.key, byArtist);
+  const title = nameFor({ style, lead: a.name, second: names[1], n, dayNo, today, lately });
+  today.names.add(title.toLowerCase());
+  if (style && style.names.includes(title)) today.styles.add(style);
+  // Ask for the genres of a few of its songs, so later mixes are named better.
+  items.filter((x) => !genreOf(x)).slice(0, 3).forEach(wantGenre);
   return {
-    id: `daily-${n + 1}`,
-    title: `Daily Mix ${n + 1}`,
+    id: `mix-${day}-${n + 1}`,
+    title,
     description: `${names.join(', ')} and more`,
-    color: DAILY_COLORS[n % DAILY_COLORS.length],
-    picture: a.picture || coverOf(rec.find((x) => x.id === seedId)) || coverOf(rec[0]),
+    color: COLORS[(dayNo * PER_DAY + n) % COLORS.length],
+    picture: a.picture || coverOf(seed) || coverOf(rec.find((x) => x.id === seedId)) || coverOf(rec[0]),
     artistKeys: names.map((x) => artistNames({ artist: x })[0]).filter(Boolean),
+    seedKey: a.key,
     made: day,
     items,
   };
 }
 
-async function buildDaily(top, day) {
-  const daily = [];
-  for (const a of top.slice(0, 10)) {
-    if (daily.length >= 4) break;
-    // An artist who is already a big part of another mix doesn't get a mix of their own.
-    if (daily.some((m) => m.artistKeys.includes(a.key))) continue;
-    const seed = a.songs[0] || (await topSongOf(a));
+/** The artist of a song you played lately, as a mix's lead (with that song as the seed). */
+function recentLead(top, skip) {
+  for (const h of history.items.slice(0, 20)) {
+    const key = artistNames(h)[0];
+    if (!key || !h.youtubeId || skip.has(key)) continue;
+    const a = top.find((x) => x.key === key) || { key, name: displayName(h, 0, key), id: h.artists?.[0]?.id || null, picture: null, songs: [h] };
+    return { a, seed: h };
+  }
+  return null;
+}
+
+/** Today's three mixes: two favourite artists (not the ones of the last two days), then a song played lately. */
+async function buildToday(top, day) {
+  const dayNo = dayNumber(day);
+  const lately = mixes.daily.filter((m) => m.made !== day && daysBetween(m.made, day) <= 2);
+  const usedLately = new Set(lately.map((m) => m.seedKey).filter(Boolean));
+  const favourites = top.slice(0, 12);
+  const fresh = favourites.filter((a) => !usedLately.has(a.key));
+  const stale = favourites.filter((a) => usedLately.has(a.key));
+  const recent = recentLead(top, new Set([...usedLately, ...fresh.slice(0, 2).map((a) => a.key)]));
+  const queue = [...fresh.slice(0, 2).map((a) => ({ a })), ...(recent ? [recent] : []), ...fresh.slice(2).map((a) => ({ a })), ...stale.map((a) => ({ a }))];
+
+  const byArtist = artistGenres();
+  const today = { names: new Set(['discover weekly']), styles: new Set() };
+  const latelyNames = new Set(lately.map((m) => m.title.toLowerCase()));
+  const made = [];
+  for (const c of queue) {
+    if (made.length >= PER_DAY) break;
+    // An artist who is already a big part of another mix doesn't lead one of their own.
+    if (made.some((m) => m.artistKeys.includes(c.a.key))) continue;
+    // A different one of their songs from day to day, so the mix is different too.
+    const pool = c.a.songs.slice(0, 4);
+    const seed = c.seed || (pool.length ? pool[dayNo % pool.length] : await topSongOf(c.a));
     const seedId = seed?.youtubeId || seed?.id;
     if (!seedId) continue;
     const rec = await radioFor(seedId);
     if (rec.length < 10) continue;
-    daily.push(dailyMix(a, seedId, rec, daily.length, top, day));
+    made.push(makeMix({ a: c.a, seed, rec, n: made.length, top, day, dayNo, byArtist, today, lately: latelyNames }));
   }
-  return daily;
+  return made;
 }
 
 async function buildDiscover(top, week) {
@@ -241,12 +376,12 @@ async function buildPlaylists(top) {
   return out.slice(0, 12);
 }
 
-/** Makes (or remakes) the playlists that are due: the daily ones once a day, Discover Weekly weekly. */
+/** Makes the playlists that are due: three new mixes a day, Discover Weekly every week. */
 export async function buildMixes({ force = false } = {}) {
   if (mixes.building || !canReachServer.value || tasteSize() < 3) return;
   const day = dayString();
   const week = mondayString();
-  const needDaily = force || mixes.day !== day || !mixes.daily.length;
+  const needDaily = force || !mixes.daily.some((m) => m.made === day);
   const needWeekly = force || mixes.week !== week || !mixes.discover;
   if (!needDaily && !needWeekly) return;
   const top = taste();
@@ -255,11 +390,8 @@ export async function buildMixes({ force = false } = {}) {
   radios = new Map();
   try {
     if (needDaily) {
-      const daily = await buildDaily(top, day);
-      if (daily.length) {
-        mixes.daily = daily;
-        mixes.day = day;
-      }
+      const made = await buildToday(top, day);
+      if (made.length) mixes.daily = [...made, ...keepDaily(mixes.daily.filter((m) => m.made !== day), day)];
       const playlists = await buildPlaylists(top);
       if (playlists.length) mixes.playlists = playlists;
     }
@@ -281,10 +413,10 @@ export async function buildMixes({ force = false } = {}) {
 const originOf = (mix) => `mix:${mix.id}:${mix.made}`;
 export const savedMix = (mix) => (mix ? findPlaylistByOrigin(originOf(mix)) : null);
 
-/** Keeps today's version of a mix in Your Library as a playlist of your own. */
+/** Keeps a mix in Your Library as a playlist of your own. */
 export async function saveMix(mix) {
   if (savedMix(mix)) return savedMix(mix);
-  const name = mix.id === 'discover' ? `Discover Weekly (${mix.made})` : `${mix.title} (${mix.made})`;
+  const name = `${mix.title} (${mix.made})`;
   const pl = await createPlaylist(name, mix.items, { owner: 'Mantify', origin: { type: 'mix', id: originOf(mix) }, description: mix.description });
   toast(`Added “${name}” to Your Library`);
   return pl;
@@ -306,6 +438,6 @@ export function initMixes() {
     () => !mixes.daily.length && tasteSize() >= 3,
     (ready) => ready && soon(15000),
   );
-  // A new day (the app left open overnight).
+  // A new day (the app left open overnight): three new mixes.
   setInterval(() => soon(1000), 30 * 60e3);
 }

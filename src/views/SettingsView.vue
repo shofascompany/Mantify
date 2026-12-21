@@ -59,9 +59,9 @@ async function lookAgain() {
       <UserAvatar :size="56" />
       <div class="grow">
         <div class="p-name">You're listening as a guest</div>
-        <div class="sub">Sign in to download songs and to get your Wrapped.</div>
+        <div class="sub">Log in to download songs, get your Wrapped and keep your music on all your devices.</div>
       </div>
-      <button class="btn btn-white btn-sm" @click="router.push('/account')">Sign in</button>
+      <button class="btn btn-white btn-sm" @click="router.push('/account')">Log in</button>
     </div>
 
     <h2 class="group-title">Playback</h2>
@@ -172,7 +172,7 @@ async function lookAgain() {
       </div>
     </div>
 
-    <button v-if="isLoggedIn" class="btn btn-outline signout" @click="logout"><Icon name="logout" :size="16" /> Sign out</button>
+    <button v-if="isLoggedIn" class="btn btn-outline signout" @click="logout"><Icon name="logout" :size="16" /> Log out</button>
   </div>
 </template>
 

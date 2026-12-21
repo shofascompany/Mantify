@@ -70,8 +70,11 @@ final class Engine {
     final ExecutorService background;
     final ScheduledExecutorService timers;
 
-    private final CountDownLatch ready = new CountDownLatch(1);
+    // Counted down when setting up has finished (well or not); a new one for each try.
+    private volatile CountDownLatch ready = new CountDownLatch(1);
     private volatile String initError;
+    private volatile long failedAt;
+    private static final long RETRY_AFTER_MS = 15000;
     private volatile String version = "";
     private boolean started;
     private EngineServer server;
@@ -119,14 +122,39 @@ final class Engine {
         }
         if (!started) {
             started = true;
-            background.execute(this::init);
+            setUp();
+        } else {
+            retryIfFailed();
         }
         return server;
     }
 
     // ---------- setting up ----------
 
-    private void init() {
+    private synchronized void setUp() {
+        CountDownLatch latch = new CountDownLatch(1);
+        ready = latch; // before clearing the error: awaitReady relies on this order
+        initError = null;
+        background.execute(() -> init(latch));
+    }
+
+    /** Setting up failed (no space left, an interrupted unpacking...): try again, at most every 15 s. */
+    private synchronized void retryIfFailed() {
+        if (initError != null && ready.getCount() == 0 && System.currentTimeMillis() - failedAt > RETRY_AFTER_MS) setUp();
+    }
+
+    /** What went wrong, for the error message: the first cause that says something, else its kind. */
+    static String describe(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause() == c ? null : c.getCause()) {
+            String m = c.getMessage();
+            if (m != null && !m.trim().isEmpty() && !m.equals("failed to initialize")) return m.trim();
+        }
+        Throwable root = t;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        return root.getClass().getSimpleName();
+    }
+
+    private void init(CountDownLatch latch) {
         try {
             deleteTree(work);
             //noinspection ResultOfMethodCallIgnored
@@ -155,9 +183,10 @@ final class Engine {
             if (v.code != 0) throw new IOException(lastError(v.err).isEmpty() ? "yt-dlp would not start" : lastError(v.err));
             version = v.out.trim();
         } catch (Throwable t) {
-            initError = "Mantify's engine could not be set up on this phone (" + t.getMessage() + ").";
+            failedAt = System.currentTimeMillis();
+            initError = "Mantify's engine could not be set up on this phone (" + describe(t) + "). Close Mantify and open it again.";
         } finally {
-            ready.countDown();
+            latch.countDown();
         }
         if (initError == null) {
             try {
@@ -179,8 +208,17 @@ final class Engine {
     }
 
     private void awaitReady() throws EngineException, InterruptedException {
-        if (!ready.await(5, TimeUnit.MINUTES)) throw new EngineException("Mantify's engine is still setting up. Try again in a moment.");
-        if (initError != null) throw new EngineException(initError);
+        retryIfFailed();
+        long until = System.currentTimeMillis() + 5 * 60 * 1000;
+        while (true) {
+            CountDownLatch latch = ready;
+            if (!latch.await(Math.max(0, until - System.currentTimeMillis()), TimeUnit.MILLISECONDS))
+                throw new EngineException("Mantify's engine is still setting up. Try again in a moment.");
+            String error = initError;
+            if (latch != ready) continue; // a new try started meanwhile: wait for that one
+            if (error != null) throw new EngineException(error);
+            return;
+        }
     }
 
     // YouTube changes often, so keep yt-dlp fresh (at most once every 2 days), like the server does.

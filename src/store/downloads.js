@@ -1,13 +1,14 @@
-// Downloads: one tap on Download and the song is converted to a 320 kbps MP3 on the server, then
-// saved on this device (Mantify + the phone's Downloads folder) and, when logged in, in your
-// account. Songs already in your account are copied from there instead (no converting).
+// Downloads: one tap on Download and the song is converted to a 320 kbps MP3 (by the Mantify server
+// on a computer, or by the engine inside the Android app), then saved on this device (Mantify + the
+// phone's Downloads folder). The Downloads list itself is in your account, so your other devices
+// show the same songs, ready to download there with one tap.
 // Songs are done one by one, in order; the queue waits while offline and survives reloads.
 import { reactive, computed, watch } from 'vue';
 import { getTrack, saveTrack, storeDownload } from './library.js';
-import { inCloud, cloudAudioUrl, markInCloud, isLoggedIn } from './account.js';
+import { isLoggedIn } from './account.js';
 import { settings } from './settings.js';
 import { toast, toastError } from './ui.js';
-import { canReachServer, apiUrl, checkServer, auth } from './net.js';
+import { canReachServer, apiUrl, checkServer } from './net.js';
 import { id3Size, parseID3 } from '../lib/id3.js';
 import { processCover, saveToDevice, audioDuration, safeFilename } from '../lib/media.js';
 import { uid, plural } from '../lib/format.js';
@@ -97,9 +98,9 @@ export async function downloadTracks(list, { toDevice = settings.saveToDevice, q
   // Anyone can listen; downloading needs an account.
   if (!isLoggedIn.value) {
     const next = location.pathname + location.search;
-    toast('Sign in to download songs', {
+    toast('Log in to download songs', {
       timeout: 6000,
-      action: { label: 'Sign in', run: () => import('../router.js').then(({ router }) => router.push({ path: '/account', query: { next } })) },
+      action: { label: 'Log in', run: () => import('../router.js').then(({ router }) => router.push({ path: '/account', query: { next } })) },
     });
     return 0;
   }
@@ -112,7 +113,7 @@ export async function downloadTracks(list, { toDevice = settings.saveToDevice, q
       already++;
       continue;
     }
-    if (!t.youtubeId && !inCloud(t.id)) continue; // an imported file that's no longer anywhere
+    if (!t.youtubeId) continue; // a file from a device, not in the catalog: nothing to download it from
     if (downloads.jobs.some((j) => j.trackId === t.id && !FINISHED.includes(j.phase))) continue;
     downloads.jobs.push({ id: uid(), trackId: t.id, title: t.title, toDevice, phase: 'queued', pct: 0, error: '', attempts: 0, retryAt: 0 });
     added++;
@@ -166,7 +167,6 @@ function convertOnServer(job, t) {
       key: t.id,
       ...(t.artUrl ? { cover: t.artUrl } : {}),
       ...(t.duration ? { duration: Math.round(t.duration) } : {}),
-      ...(auth.token ? { t: auth.token } : {}),
     });
     const es = new EventSource(apiUrl(`/api/convert?${params}`));
     controls.set(job.id, { ...controls.get(job.id), es, reject });
@@ -239,24 +239,13 @@ async function run(job) {
     const t = getTrack(job.trackId);
     if (!t) throw new Error('This song is no longer in your library.');
     setPhase(job, 'preparing');
-    let blob;
-    let bitrate = t.bitrate || null;
-    if (inCloud(t.id)) {
-      // Already in your account: copy it from there.
-      if (converting === job) converting = null;
-      pump();
-      setPhase(job, 'transferring', 0);
-      blob = await fetchFile(job, cloudAudioUrl(t.id), 0);
-    } else {
-      const result = await convertOnServer(job, t);
-      if (result.cloud) markInCloud(t.id);
-      bitrate = result.meta?.bitrate || 320;
-      // The server is free: start converting the next song while this one is saved.
-      if (converting === job) converting = null;
-      pump();
-      setPhase(job, 'transferring', 0);
-      blob = await fetchFile(job, apiUrl(`/api/file/${result.fileId}`), result.size);
-    }
+    const result = await convertOnServer(job, t);
+    const bitrate = result.meta?.bitrate || 320;
+    // The engine is free: start converting the next song while this one is saved.
+    if (converting === job) converting = null;
+    pump();
+    setPhase(job, 'transferring', 0);
+    const blob = await fetchFile(job, apiUrl(`/api/file/${result.fileId}`), result.size);
     if (job.phase === 'cancelled') return;
     setPhase(job, 'saving');
 

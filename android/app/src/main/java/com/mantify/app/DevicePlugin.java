@@ -37,7 +37,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *  - the songs on this phone: asking for access to them, and listing them (LocalMusic);
  *  - saving downloaded MP3s into the phone's Music/Mantify folder (where music players find them),
  *    sent in pieces so big songs don't use much memory;
- *  - the phone's Wi-Fi address, so the app can look for the Mantify server on the same Wi-Fi.
+ *  - the phone's Wi-Fi address, so the app can look for the Mantify server on the same Wi-Fi;
+ *  - opening Google's login page in the phone's browser ("Continue with Google").
  */
 @CapacitorPlugin(
     name = "MantifyDevice",
@@ -81,6 +82,29 @@ public class DevicePlugin extends Plugin {
     @PermissionCallback
     private void musicPermissionDone(PluginCall call) {
         call.resolve(musicState());
+    }
+
+    /**
+     * Opens a web page in the phone's browser: "Continue with Google" (Google doesn't allow its login
+     * page inside apps). After logging in, the browser sends the phone back to Mantify through
+     * com.mantify.app://login-callback (AndroidManifest.xml).
+     */
+    @PluginMethod
+    public void openBrowser(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Only https pages can be opened.");
+            return;
+        }
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url));
+            i.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("No web browser was found on this phone.");
+        }
     }
 
     /** Opens Mantify's page in Android's settings (after "Don't allow" the question can't be shown again). */

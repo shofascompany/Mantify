@@ -1,8 +1,10 @@
 # Builds the Mantify Android app and puts Mantify.apk on the repo's Releases page.
 # Runs when app files change on main, or by hand: Actions > Android APK > Run workflow.
-# Needs two repository secrets (Settings > Secrets and variables > Actions):
+# Repository secrets (Settings > Secrets and variables > Actions):
 #   ANDROID_KEYSTORE_BASE64    the signing keystore (mantify-release.p12), base64
 #   ANDROID_KEYSTORE_PASSWORD  its password
+#   SUPABASE_URL               accounts: https://<project>.supabase.co
+#   SUPABASE_KEY               accounts: the project's publishable (anon) key
 name: Android APK
 
 on:
@@ -66,7 +68,15 @@ jobs:
         run: npm ci
 
       - name: Build the app
-        run: npm run build
+        env:
+          # Accounts (Supabase): the project's address and publishable key. See supabase/setup.sql.
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          if [ -z "$VITE_SUPABASE_URL" ] || [ -z "$VITE_SUPABASE_KEY" ]; then
+            echo "::warning::Accounts are switched off in this APK. Add the SUPABASE_URL and SUPABASE_KEY secrets (Settings > Secrets and variables > Actions) and run this workflow again."
+          fi
+          npm run build
 
       - name: Copy the app into the Android project
         run: npx cap sync android

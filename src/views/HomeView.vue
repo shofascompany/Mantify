@@ -17,7 +17,8 @@ import { isLoggedIn, account } from '../store/account.js';
 import { toast, toastError } from '../store/ui.js';
 import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
-import { mixes, madeForYou } from '../store/mixes.js';
+import { mixes, madeForYou, earlierMixes, mixDayLabel } from '../store/mixes.js';
+import { wrappedOpen } from '../store/stats.js';
 import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 import { plural } from '../lib/format.js';
 
@@ -124,9 +125,20 @@ const isRemotePlaying = (p) => player.playing && player.context?.type === 'remot
 
 const nothingYet = computed(() => !library.tracks.length && !library.playlists.length && !recent.value.length && !showPhoneOffer.value);
 
-// Wrapped comes out on 1 December.
+// Wrapped comes out at the end of November and stays through December.
 const wrappedYear = new Date().getFullYear();
-const wrappedTime = new Date().getMonth() === 11;
+const wrappedTime = wrappedOpen(wrappedYear);
+
+// Earlier days' mixes, grouped by the day they were made (newest day first).
+const earlierByDay = computed(() => {
+  const groups = [];
+  for (const m of earlierMixes.value) {
+    let g = groups.find((x) => x.day === m.made);
+    if (!g) groups.push((g = { day: m.made, label: mixDayLabel(m.made), mixes: [] }));
+    g.mixes.push(m);
+  }
+  return groups;
+});
 </script>
 
 <template>
@@ -247,6 +259,23 @@ const wrappedTime = new Date().getMonth() === 11;
       <div class="shelf">
         <MediaCard
           v-for="m in madeForYou"
+          :key="m.id"
+          :title="m.title"
+          :subtitle="m.description"
+          :playing="isPlayingCtx(mixCtx(m))"
+          @open="router.push(`/mix/${m.id}`)"
+          @play="playMix(m)"
+        >
+          <template #cover><MixCover :mix="m" /></template>
+        </MediaCard>
+      </div>
+    </section>
+
+    <section v-for="g in earlierByDay" :key="g.day" v-show="filter !== 'videos'" class="section">
+      <div class="section-head"><h2 class="section-title">Mixes from {{ g.label.toLowerCase() }}</h2></div>
+      <div class="shelf">
+        <MediaCard
+          v-for="m in g.mixes"
           :key="m.id"
           :title="m.title"
           :subtitle="m.description"

@@ -23,6 +23,7 @@ import {
   sync,
 } from '../store/account.js';
 import { library, likedTracks, downloadedTracks } from '../store/library.js';
+import { canMakeWrapped } from '../store/stats.js';
 import { server, onPhone } from '../store/net.js';
 import { promptForm, toast, toastError, openMenu } from '../store/ui.js';
 import { logout } from '../store/actions.js';
@@ -273,7 +274,7 @@ async function removePhoto() {
         </div>
 
         <div class="cards">
-          <RouterLink to="/wrapped" class="card wrapped-card">
+          <RouterLink v-if="canMakeWrapped" to="/wrapped" class="card wrapped-card">
             <span class="w-kicker">Mantify Wrapped</span>
             <strong class="w-title">Your {{ year }} in music</strong>
             <span class="w-sub">Your top songs, artists and genres of the year, from all your devices.</span>

@@ -4,7 +4,7 @@
 // One Wrapped for all your devices: each device sends its own year to your account (the "listening"
 // table on Supabase, one row per device), and Wrapped adds up every device logged in to the account.
 // What the other devices played is kept here too, so Wrapped works offline as well.
-import { reactive, watch } from 'vue';
+import { reactive, computed, watch } from 'vue';
 import * as db from '../lib/db.js';
 import { account } from './account.js';
 import { history, library } from './library.js';
@@ -266,6 +266,10 @@ function commit(countPlay = false) {
   const apply = (d) => {
     addListening(d, t, ms, countPlay, when);
     markDirty(owner, year);
+    // Keep the live total up to date, so the Wrapped links appear the moment there's enough.
+    if (stats.owner === owner && stats.loaded[year]) {
+      stats.loaded[year] = { ...stats.loaded[year], ms: (stats.loaded[year].ms || 0) + ms, plays: (stats.loaded[year].plays || 0) + (countPlay ? 1 : 0) };
+    }
   };
   if (cache.has(k)) apply(cache.get(k));
   else read(owner, year).then(apply);
@@ -352,6 +356,15 @@ function mergeInto(a, b) {
 
 // ---------- the Wrapped itself ----------
 export const WRAPPED_MIN_MINUTES = 20;
+
+/** True once this account has listened enough this year for a Wrapped (all its devices together).
+ *  Used to hide the Wrapped links until there's something to show. */
+export const canMakeWrapped = computed(() => (stats.loaded[new Date().getFullYear()]?.ms || 0) >= WRAPPED_MIN_MINUTES * 60000);
+
+/** Loads this year's totals at startup, so canMakeWrapped is right from the first screen. */
+export async function initStats() {
+  await statsFor(new Date().getFullYear()).catch(() => {});
+}
 
 // Wrapped comes out at the end of November (the 24th) and stays all December; past years are always
 // there. Change WRAPPED_FROM_MONTH / WRAPPED_FROM_DAY to move the date.

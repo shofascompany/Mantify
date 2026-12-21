@@ -18,7 +18,7 @@ import { toast, toastError } from '../store/ui.js';
 import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
 import { mixes, madeForYou, earlierMixes, mixDayLabel } from '../store/mixes.js';
-import { wrappedOpen } from '../store/stats.js';
+import { wrappedOpen, canMakeWrapped } from '../store/stats.js';
 import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 import { plural } from '../lib/format.js';
 
@@ -221,8 +221,8 @@ const earlierByDay = computed(() => {
       </div>
     </section>
 
-    <!-- Wrapped, every December -->
-    <RouterLink v-if="wrappedTime && filter !== 'videos'" to="/wrapped" class="wrapped-banner">
+    <!-- Wrapped: in season, and only once there's enough listening to make one -->
+    <RouterLink v-if="wrappedTime && canMakeWrapped && filter !== 'videos'" to="/wrapped" class="wrapped-banner">
       <span class="wb-shape a" aria-hidden="true"></span>
       <span class="wb-shape b" aria-hidden="true"></span>
       <span class="wb-text">

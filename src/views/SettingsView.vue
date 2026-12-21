@@ -9,6 +9,7 @@ import ToggleSwitch from '../components/ToggleSwitch.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import { settings } from '../store/settings.js';
 import { cacheCount, clearCache } from '../store/audioCache.js';
+import { canMakeWrapped } from '../store/stats.js';
 import { library, onDeviceCount, phoneTracks, removeLocalFile } from '../store/library.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { ui, confirmDialog, toast } from '../store/ui.js';
@@ -147,7 +148,7 @@ async function clearCached() {
 
     <h2 class="group-title">For you</h2>
     <div class="card">
-      <router-link to="/wrapped" class="row link-row">
+      <router-link v-if="canMakeWrapped" to="/wrapped" class="row link-row">
         <span class="w-badge" aria-hidden="true">W</span>
         <div class="grow">
           <div class="label">Your Wrapped</div>

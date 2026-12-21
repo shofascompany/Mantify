@@ -11,6 +11,8 @@ import { initMixes } from './store/mixes.js';
 import { initPhoneMusic } from './store/phoneMusic.js';
 import { initAudioOutput } from './store/audioOutput.js';
 import { initDevices } from './store/devices.js';
+import { initPhoneVideos } from './store/phoneVideos.js';
+import { initStats } from './store/stats.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
@@ -27,6 +29,8 @@ initLibrary()
     initPhoneMusic();
     initAudioOutput();
     initDevices();
+    initPhoneVideos();
+    initStats();
   })
   .catch((e) => {
     console.error(e);

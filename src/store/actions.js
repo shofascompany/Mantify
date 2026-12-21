@@ -111,7 +111,8 @@ export function openVideo(x, list = null, context = null) {
   } else {
     playVideos(items, start, context || { type: 'video', name: 'Videos' });
   }
-  router.push(`/video/${t.youtubeId}`);
+  // The full-screen video page is for catalog videos; a song from your phone watches in the player.
+  if (t.youtubeId) router.push(`/video/${t.youtubeId}`);
 }
 
 export function openTrackMenu(event, x, { playlistId = null, index = -1, list = null, context = null } = {}) {

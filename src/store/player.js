@@ -130,7 +130,10 @@ export const upNext = computed(() =>
     .slice(player.index + 1)
     .filter((x) => x.track),
 );
-export const hasVideo = (t) => Boolean(t && t.youtubeId);
+// A song's video id: its own (catalog songs) or one matched to it in the background (songs on the
+// phone, see store/phoneVideos.js), so you can watch a video for the music on your phone when online.
+export const videoIdOf = (t) => (t && (t.youtubeId || t.videoId)) || null;
+export const hasVideo = (t) => Boolean(videoIdOf(t));
 
 for (const m of allMedia) m.volume = player.muted ? 0 : player.volume;
 
@@ -271,7 +274,7 @@ async function load(i, { autoplay = true, startAt = 0, video } = {}) {
       toast("Videos need a connection. Playing the song instead.");
     } else {
       player.source = 'video';
-      setSource(videoEl, early || apiUrl(`/api/video/${t.youtubeId}`), startAt);
+      setSource(videoEl, early || apiUrl(`/api/video/${videoIdOf(t)}`), startAt);
       return started(t, token, autoplay);
     }
   }
@@ -366,8 +369,11 @@ const aheadKey = (t, video) => `${video ? 'v' : 'a'}:${t.id}`;
 
 /** The source to load a track ahead from, or null if it needs none (or can't be). */
 function aheadSrc(t, video) {
+  if (video) {
+    const v = videoIdOf(t);
+    return v ? apiUrl(`/api/video/${v}`) : null;
+  }
   if (!t?.youtubeId) return null;
-  if (video) return apiUrl(`/api/video/${t.youtubeId}`);
   if (t.downloaded) return null;
   return apiUrl(`/api/stream/${t.youtubeId}`);
 }

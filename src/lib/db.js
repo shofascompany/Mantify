@@ -1,8 +1,9 @@
 // Tiny IndexedDB wrapper.
-// Stores: tracks (song info + cover), audio (song files on this device), playlists, meta (key/value).
+// Stores: tracks (song info + cover), audio (downloaded song files), streamcache (songs kept
+// automatically as you play them, so they replay instantly and offline), playlists, meta (key/value).
 const DB_NAME = 'mantify';
-const VERSION = 2;
-const STORES = ['tracks', 'audio', 'playlists'];
+const VERSION = 3;
+const STORES = ['tracks', 'audio', 'streamcache', 'playlists'];
 
 let dbPromise = null;
 

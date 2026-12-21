@@ -4,6 +4,7 @@
 // bar, full-screen player, video controls, keyboard, lock screen) drives the same playback.
 import { reactive, computed, watch } from 'vue';
 import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
+import { getCached, putCached, isCached } from './audioCache.js';
 import { toast, toastError } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
@@ -303,7 +304,16 @@ async function load(i, { autoplay = true, startAt = 0, video } = {}) {
     }
     if (t.youtubeId) {
       player.source = 'stream';
-      setSource(audioEl, apiUrl(`/api/stream/${t.youtubeId}`), startAt);
+      // Played before? The song is kept on this device: play it from there, instantly and offline.
+      const cached = settings.autoCache ? await getCached(t.youtubeId) : null;
+      if (token !== loadToken) return;
+      if (cached) {
+        objectUrl = URL.createObjectURL(cached);
+        setSource(audioEl, objectUrl, startAt);
+      } else {
+        setSource(audioEl, apiUrl(`/api/stream/${t.youtubeId}`), startAt);
+        cacheStreamSoon(t); // keep a copy so next time is instant
+      }
       return started(t, token, autoplay);
     }
   }
@@ -476,6 +486,9 @@ async function fetchAhead(key, src) {
       if (ahead.get(key) !== entry) return; // no longer wanted
       entry.size = blob.size;
       entry.url = URL.createObjectURL(blob);
+      // A song loaded ahead is already a full file: keep it on this device so it stays instant later.
+      const sm = /\/api\/stream\/([A-Za-z0-9_-]{11})/.exec(src);
+      if (sm && settings.autoCache) putCached(sm[1], blob);
     } catch {
       entry.failed++;
     } finally {
@@ -484,6 +497,29 @@ async function fetchAhead(key, src) {
     }
   })();
   await entry.loading;
+}
+
+// Keep a copy of a song that was streamed (not loaded ahead), so playing it again is instant. Waits a
+// few seconds and only caches the song still playing, so quickly-skipped songs don't use data for nothing.
+const caching = new Set();
+function cacheStreamSoon(t) {
+  if (!settings.autoCache || !t?.youtubeId || t.downloaded || navigator.connection?.saveData) return;
+  const id = t.youtubeId;
+  if (caching.has(id)) return;
+  caching.add(id);
+  setTimeout(async () => {
+    try {
+      if ((await isCached(id)) || currentTrack.value?.youtubeId !== id || !canReachServer.value) return;
+      const res = await fetch(apiUrl(`/api/stream/${id}`));
+      if (!res.ok) return;
+      const blob = await res.blob();
+      if (blob.size > 20000) await putCached(id, blob);
+    } catch {
+      /* no copy kept; streaming still works */
+    } finally {
+      caching.delete(id);
+    }
+  }, 4000);
 }
 
 // ---------- looking songs up before they're chosen ----------

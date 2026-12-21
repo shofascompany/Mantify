@@ -47,6 +47,9 @@ let spareKey = null; // which loaded-ahead song spareAudio holds
 // stop (the user, headphones unplugged, the sleep timer) sets it false, via pause().
 let wantPlaying = false;
 let resumeTimer = null;
+// A song that won't play is retried once, then skipped so a playlist keeps going (reset on success).
+let retriedId = null;
+let failStreak = 0;
 // iPhones may refuse to start a second element while locked, so there one element is reused.
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
@@ -529,8 +532,9 @@ async function fillAhead() {
     .filter((w) => w.src);
   for (const key of [...ahead.keys()]) if (key !== aheadInUse && !keepVideo(key) && !want.some((w) => w.key === key)) dropAhead(key);
   readySpare();
-  // The songs after these too, all in one lookup: they're ready the moment their turn comes.
-  const later = comingUp(video ? 2 : 3).filter((t) => !ahead.get(aheadKey(t, video))?.url && (!video || hasVideo(t)));
+  // Resolve the next several songs too (just their streams, not the whole file): then each one starts
+  // the moment its turn comes, even deep into a playlist, with no wait.
+  const later = comingUp(video ? 3 : 8).filter((t) => !ahead.get(aheadKey(t, video))?.url && (!video || hasVideo(t)));
   if (later.length > 1) prepareStreams(later, { video });
   // One at a time, in play order: the music service answers bursts of lookups with a bot check.
   let retry = false;
@@ -930,6 +934,19 @@ function resumeAfterInterruption(tries = 0) {
   );
 }
 
+/** Moves to the next song (wrapping when repeat-all); returns false if there's nowhere to go. */
+function playNextOrStop() {
+  if (player.index < player.queue.length - 1) {
+    load(player.index + 1);
+    return true;
+  }
+  if (player.repeat === 'all' && player.queue.length) {
+    load(0);
+    return true;
+  }
+  return false;
+}
+
 for (const m of allMedia) {
   m.addEventListener('play', (e) => {
     if (!mine(e)) return;
@@ -941,6 +958,8 @@ for (const m of allMedia) {
     if (!mine(e)) return;
     player.waiting = false;
     player.loading = false;
+    retriedId = null; // this song is playing: forget earlier failures
+    failStreak = 0;
     // Now that this song is under way, load the next ones (sooner when this one plays from memory),
     // and get its video ready for a smooth switch.
     fillAheadSoon(el.src.startsWith('blob:') ? 300 : 1500);
@@ -994,11 +1013,7 @@ for (const m of allMedia) {
     if (player.repeat === 'one') {
       el.currentTime = 0;
       play();
-    } else if (player.index < player.queue.length - 1) {
-      load(player.index + 1);
-    } else if (player.repeat === 'all' && player.queue.length) {
-      load(0);
-    } else {
+    } else if (!playNextOrStop()) {
       el.currentTime = 0;
       player.currentTime = 0;
     }
@@ -1016,6 +1031,24 @@ for (const m of allMedia) {
       load(player.index, { autoplay: true, startAt: at, video: false });
       return;
     }
+    // A song that won't play shouldn't stop the playlist. Try it once more, then move on (Spotify does
+    // the same). A song saved on this device that errors is really broken, so don't loop on it.
+    const t = currentTrack.value;
+    const id = t?.id || src;
+    const streamed = player.source === 'stream';
+    if (streamed && retriedId !== id) {
+      retriedId = id;
+      load(player.index, { autoplay: true, startAt: Math.max(0, player.currentTime || 0) });
+      return;
+    }
+    failStreak++;
+    if (failStreak < 12 && playNextOrStop()) {
+      retriedId = null;
+      toast('Skipping a song that can’t be played right now');
+      return;
+    }
+    wantPlaying = false;
+    failStreak = 0;
     explainFailure(src, 'This song could not be played.');
   });
 }

@@ -4,6 +4,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import MediaCard from '../components/MediaCard.vue';
+import ErrorState from '../components/ErrorState.vue';
 import { getGenre } from '../store/catalog.js';
 import { canReachServer } from '../store/net.js';
 import { openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
@@ -81,12 +82,7 @@ usePageTop(() => ({ title: title.value, color: color.value }));
         </div>
       </div>
 
-      <div v-else class="empty">
-        <h3>Couldn't open this page</h3>
-        <p class="muted">{{ canReachServer ? error : 'Genres and moods need a connection to the Mantify server.' }}</p>
-        <button class="btn btn-white" @click="load">Try again</button>
-        <button class="btn btn-ghost" @click="router.back()">Go back</button>
-      </div>
+      <ErrorState v-else title="Couldn't open this page" :message="error" :retry="load" :back="() => router.back()" />
     </div>
   </div>
 </template>

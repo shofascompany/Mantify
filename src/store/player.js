@@ -5,11 +5,13 @@
 import { reactive, computed, watch } from 'vue';
 import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
 import { inCloud, cloudAudioUrl } from './account.js';
-import { toast } from './ui.js';
+import { toast, toastError } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
 import { MantifyMedia } from '../lib/native.js';
 import { engine, startEngine } from '../lib/phoneApi.js';
+import { settings } from './settings.js';
+import { trackListening } from './stats.js';
 
 const STORAGE_KEY = 'mantify.player';
 export const EQ_BANDS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -420,7 +422,41 @@ function aheadSwitched(src) {
   for (const [key, e] of ahead) if (e.url && e.url === src) now = key;
   const prev = aheadInUse;
   aheadInUse = now;
-  if (prev && prev !== now) dropAhead(prev);
+  if (prev && prev !== now && !keepVideo(prev)) dropAhead(prev);
+}
+
+// ---------- the playing song's video gets ready too ----------
+// A few seconds into a song that has a video, its video is looked up and (unless the phone is on
+// mobile data or Data Saver) loaded in the background. Switching to the video is then instant and
+// carries on from the same moment; switching back and forth stays instant for this song.
+const VIDEO_READY_DELAY = 8000;
+let videoReadyKey = null;
+let videoReadyTimer = null;
+const keepVideo = (key) => Boolean(key && key === videoReadyKey && currentTrack.value && key === aheadKey(currentTrack.value, true));
+const meteredNetwork = () => {
+  const c = navigator.connection;
+  return Boolean(c && (c.saveData || c.type === 'cellular' || /(^|-)(2g|3g)$/.test(c.effectiveType || '')));
+};
+
+function readyVideoSoon() {
+  clearTimeout(videoReadyTimer);
+  const t = currentTrack.value;
+  if (videoReadyKey && !keepVideo(videoReadyKey)) {
+    if (videoReadyKey !== aheadInUse) dropAhead(videoReadyKey);
+    videoReadyKey = null;
+  }
+  if (!t || player.video || !hasVideo(t) || !settings.videoAhead) return;
+  const key = aheadKey(t, true);
+  if (ahead.get(key)?.url || ahead.get(key)?.loading) return;
+  videoReadyTimer = setTimeout(() => {
+    if (currentTrack.value?.id !== t.id || player.video || !player.playing) return;
+    if (!canReachServer.value || navigator.connection?.saveData) return;
+    videoReadyKey = key;
+    if (meteredNetwork()) return prepareStreams([t], { video: true }); // just the lookup: the video starts fast
+    const used = [...ahead.values()].reduce((s, e) => s + e.size, 0);
+    if (used > AHEAD_MAX_BYTES || (ahead.get(key)?.failed || 0) >= 2) return prepareStreams([t], { video: true });
+    fetchAhead(key, aheadSrc(t, true));
+  }, VIDEO_READY_DELAY);
 }
 
 async function fetchAhead(key, src) {
@@ -490,7 +526,7 @@ async function fillAhead() {
     .filter((t) => !video || hasVideo(t))
     .map((t) => ({ key: aheadKey(t, video), src: aheadSrc(t, video), t }))
     .filter((w) => w.src);
-  for (const key of [...ahead.keys()]) if (key !== aheadInUse && !want.some((w) => w.key === key)) dropAhead(key);
+  for (const key of [...ahead.keys()]) if (key !== aheadInUse && !keepVideo(key) && !want.some((w) => w.key === key)) dropAhead(key);
   readySpare();
   // The songs after these too, all in one lookup: they're ready the moment their turn comes.
   const later = comingUp(video ? 2 : 3).filter((t) => !ahead.get(aheadKey(t, video))?.url && (!video || hasVideo(t)));
@@ -526,7 +562,9 @@ function fillAheadSoon(delay = 1500) {
 function clearAhead() {
   aheadRun++;
   clearTimeout(aheadTimer);
+  clearTimeout(videoReadyTimer);
   aheadInUse = null;
+  videoReadyKey = null;
   for (const key of [...ahead.keys()]) dropAhead(key);
   clearSpare();
 }
@@ -667,7 +705,7 @@ export function setVideoMode(on) {
   if (!t) return;
   if (on && !hasVideo(t)) return toast('This song has no video.');
   if (on === player.video) return;
-  if (on && !canReachServer.value) return toast('Videos need a connection to the Mantify server.');
+  if (on && !canReachServer.value && !ahead.get(aheadKey(t, true))?.url) return toast('Videos need an internet connection.');
   const at = el.currentTime || player.currentTime;
   load(player.index, { autoplay: player.playing || on, startAt: at, video: on });
 }
@@ -846,11 +884,11 @@ async function explainFailure(src, fallback) {
       const r = await fetch(src, { headers: { Range: 'bytes=0-1' } });
       if (!r.ok) {
         const j = await r.json().catch(() => null);
-        if (j?.error) return toast(j.error);
+        if (j?.error) return toastError(j.error);
       }
     }
   } catch {}
-  toast(fallback);
+  toastError(fallback);
 }
 
 for (const m of allMedia) {
@@ -863,8 +901,10 @@ for (const m of allMedia) {
     if (!mine(e)) return;
     player.waiting = false;
     player.loading = false;
-    // Now that this song is under way, load the next ones (sooner when this one plays from memory).
+    // Now that this song is under way, load the next ones (sooner when this one plays from memory),
+    // and get its video ready for a smooth switch.
     fillAheadSoon(el.src.startsWith('blob:') ? 300 : 1500);
+    readyVideoSoon();
   });
   m.addEventListener('waiting', (e) => mine(e) && (player.waiting = true));
   m.addEventListener('canplay', (e) => {
@@ -881,6 +921,7 @@ for (const m of allMedia) {
   m.addEventListener('progress', (e) => mine(e) && updateBuffered());
   m.addEventListener('timeupdate', (e) => {
     if (!mine(e)) return;
+    trackListening(currentTrack.value, el.currentTime, !el.paused);
     player.currentTime = el.currentTime;
     updateBuffered();
     if (Date.now() - lastPersist > 3000) {

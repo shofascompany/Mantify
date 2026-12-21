@@ -53,6 +53,8 @@ function tidy(s) {
     folder: s.folder || '',
     track: s.track || null,
     year: s.year || null,
+    // Tag genres can be numbers from old ID3 tags ("(13)"): those are dropped.
+    genre: /^\(?\d+\)?$/.test(String(s.genre || '').trim()) ? null : String(s.genre || '').trim().slice(0, 40) || null,
   };
 }
 

@@ -253,7 +253,7 @@ export async function addDeviceFile({ blob, title, artist, album = '', duration 
 }
 
 // ---------- the songs on this phone (Android) ----------
-const PHONE_FIELDS = ['title', 'artist', 'album', 'duration', 'modified', 'folder', 'track', 'year'];
+const PHONE_FIELDS = ['title', 'artist', 'album', 'duration', 'modified', 'folder', 'track', 'year', 'genre'];
 
 /** A library song for one song of the phone's list (android/.../LocalMusic.java). */
 function phoneTrack(s, fields) {
@@ -308,7 +308,7 @@ export async function setPhoneSongs(list) {
       const t = phoneTrack(s, fields);
       fresh.push(t);
       put.push(t);
-    } else if (old.modified !== fields.modified) {
+    } else if (old.modified !== fields.modified || (fields.genre && old.genre !== fields.genre)) {
       Object.assign(old, fields); // the file changed (new tags, for example)
       put.push(old);
     }

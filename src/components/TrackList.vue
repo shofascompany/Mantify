@@ -5,6 +5,7 @@ import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
 import DownloadButton from './DownloadButton.vue';
 import ArtistLinks from './ArtistLinks.vue';
+import GenreTag from './GenreTag.vue';
 import { player, currentTrack, playTracks, toggle, prepareStreams } from '../store/player.js';
 import { movePlaylistTrack } from '../store/library.js';
 import { downloadStatus } from '../store/downloads.js';
@@ -101,8 +102,9 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
       <div class="c-main">
         <CoverArt :track="t" class="tl-cover" />
         <div class="tl-text">
-          <div class="tl-title ellipsis" :class="{ 'accent-text': isCurrent(t) }" :title="t.title">
-            <EqBars v-if="isCurrent(t) && player.playing" class="mobile-only m-bars" />{{ t.title }}
+          <div class="tl-title with-tag" :class="{ 'accent-text': isCurrent(t) }" :title="t.title">
+            <span class="tt"><EqBars v-if="isCurrent(t) && player.playing" class="mobile-only m-bars" />{{ t.title }}</span>
+            <GenreTag :track="t" />
           </div>
           <div class="tl-artist ellipsis">
             <Icon v-if="dl(t).state === 'done'" name="download-done" :size="13" class="st done" />

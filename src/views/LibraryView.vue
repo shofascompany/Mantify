@@ -8,8 +8,9 @@ import MediaCard from '../components/MediaCard.vue';
 import { player, playList, toggle, currentTrack } from '../store/player.js';
 import { settings } from '../store/settings.js';
 import { openMenu } from '../store/ui.js';
-import { newPlaylist, importFromDevice, openPlaylistMenu, openItemMenu, playArtist } from '../store/actions.js';
+import { newPlaylist, openPlaylistMenu, openItemMenu, playArtist } from '../store/actions.js';
 import { libraryItems, filterItems, fullyDownloaded, artistItem, LIBRARY_FILTERS } from '../store/libraryItems.js';
+import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 
 const router = useRouter();
 const query = ref('');
@@ -48,19 +49,15 @@ function openSearch() {
   searching.value = true;
   nextTick(() => searchInput.value?.focus());
 }
-function createMenu(e) {
-  openMenu(e, [
-    { label: 'Playlist', hint: 'Create a playlist with songs', icon: 'music', run: () => newPlaylist() },
-    { label: 'Import from this device', hint: 'Add music files you already have', icon: 'upload', run: importFromDevice },
-  ]);
-}
+// The songs on the phone come in by themselves, so Create just makes a playlist.
+const createMenu = () => newPlaylist();
 </script>
 
 <template>
   <div class="page library">
     <header class="lib-head desktop-only">
       <h1 class="page-title">Your Library</h1>
-      <button class="btn btn-white btn-sm" @click="createMenu"><Icon name="plus" :size="14" /> Create</button>
+      <button class="btn btn-white btn-sm" @click="createMenu"><Icon name="plus" :size="14" /> Create playlist</button>
     </header>
 
     <div class="bar">
@@ -70,7 +67,7 @@ function createMenu(e) {
           <button v-if="settings.libraryFilter === 'all' || settings.libraryFilter === key" class="chip" :class="{ on: settings.libraryFilter === key }" @click="setFilter(key)">{{ label }}</button>
         </template>
       </div>
-      <button class="icon-btn mobile-only" aria-label="Create" @click="createMenu"><Icon name="plus" :size="24" /></button>
+      <button class="icon-btn mobile-only" aria-label="Create a playlist" @click="createMenu"><Icon name="plus" :size="24" /></button>
     </div>
 
     <div class="tools">
@@ -122,9 +119,9 @@ function createMenu(e) {
         <span class="add-ic"><Icon name="plus" :size="24" /></span>
         <span>Create playlist</span>
       </button>
-      <button class="add-row" @click="importFromDevice">
-        <span class="add-ic"><Icon name="upload" :size="22" /></span>
-        <span>Import songs from this device</span>
+      <button v-if="phoneMusic.supported && phoneMusic.access !== 'granted'" class="add-row" @click="allowPhoneMusic">
+        <span class="add-ic"><Icon name="phone" :size="22" /></span>
+        <span>Show the music on this phone</span>
       </button>
       <router-link :to="{ name: 'search' }" class="add-row">
         <span class="add-ic"><Icon name="search" :size="22" /></span>

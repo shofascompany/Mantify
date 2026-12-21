@@ -117,6 +117,19 @@ p {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A song title with its genre tag after it: the title shortens, the tag stays whole. */
+.with-tag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.with-tag > .tt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -513,27 +526,37 @@ textarea.input {
   flex: none;
 }
 
+/* Messages in a page, Spotify style: errors are a solid red bar with white text. */
 .notice {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 12px 16px;
-  border-radius: 8px;
-  background: #242424;
+  border-radius: 10px;
+  background: var(--glass);
+  border: 1px solid var(--glass-edge);
   color: #fff;
   font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
 }
-.notice.warn {
-  background: #3d2f12;
+.notice > .icon {
+  flex: none;
+}
+.notice.warn > .icon {
   color: #ffd27a;
 }
 .notice.error {
-  background: #3b1519;
-  color: #ffb1b8;
+  background: #e91429;
+  border-color: transparent;
+  color: #fff;
 }
 .notice.good {
-  background: #10301d;
-  color: #9ff0bd;
+  background: rgba(30, 215, 96, 0.14);
+  border-color: rgba(30, 215, 96, 0.25);
+}
+.notice.good > .icon {
+  color: var(--accent);
 }
 
 @media (min-width: 1500px) {

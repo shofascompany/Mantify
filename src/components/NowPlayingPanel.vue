@@ -7,6 +7,7 @@ import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import VideoStage from './VideoStage.vue';
 import DownloadButton from './DownloadButton.vue';
+import GenreTag from './GenreTag.vue';
 import { player, currentTrack, upNext, hasVideo, setVideoMode, jumpTo } from '../store/player.js';
 import { downloadStatus } from '../store/downloads.js';
 import { inCloud, isLoggedIn } from '../store/account.js';
@@ -41,7 +42,7 @@ const sourceLabel = { device: 'Playing from this device', phone: 'Playing from y
 
     <div class="info">
       <div class="text">
-        <div class="title ellipsis" :title="t.title">{{ t.title }}</div>
+        <div class="title with-tag" :title="t.title"><span class="tt">{{ t.title }}</span><GenreTag :track="t" eager /></div>
         <div class="artist ellipsis"><span v-if="t.explicit" class="explicit">E</span>{{ t.artist }}</div>
       </div>
       <button class="icon-btn" title="More" aria-label="More options" @click="openTrackMenu($event, t)"><Icon name="more" :size="20" /></button>

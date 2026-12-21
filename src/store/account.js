@@ -1,14 +1,19 @@
-// Your Mantify account: sign in on any device with just your email (no password; the first time
-// creates the account) or with Google, and get the same playlists, Liked Songs and Downloads.
-// The library is synced with the server on your computer; downloaded songs are saved in the
-// account too, so other devices can play or download them without converting again.
+// Your Mantify account: sign in with just your email (no password; the first time creates the
+// account) or with Google. You can listen without signing in; downloading needs an account.
+// - On a computer, the account lives on the Mantify server: the library is synced with it, and
+//   downloaded songs are saved in the account too, so other devices get them without converting.
+// - In the Android app there is no server (it works with the computer off), so the account lives
+//   on the phone: your name, photo, downloads and Wrapped belong to it. It is not synced.
 import { reactive, computed, watch } from 'vue';
-import { api, apiUrl, auth, setToken, canReachServer, server } from './net.js';
+import { api, apiUrl, auth, setToken, canReachServer, server, onPhone } from './net.js';
 import { library, snapshot, libraryDiffers, mergeRemote, onLibraryChange, getAudio } from './library.js';
 import { toast } from './ui.js';
 
 const USER_KEY = 'mantify.user';
 const EMAIL_KEY = 'mantify.lastEmail';
+const PROFILES_KEY = 'mantify.profiles'; // phone accounts: email -> { name, picture, createdAt }
+const LOCAL_TOKEN = 'local';
+const COLORS = ['#1ed760', '#f59b23', '#e8115b', '#509bf5', '#af2896', '#ff6437', '#4b917d', '#8d67ab'];
 
 function savedUser() {
   try {
@@ -30,6 +35,9 @@ export const account = reactive({
 });
 
 export const isLoggedIn = computed(() => Boolean(auth.token && account.user));
+/** True for an account kept on this phone (the Android app): nothing to sync. */
+export const isPhoneAccount = computed(() => Boolean(account.user?.local));
+const remote = () => Boolean(auth.token && auth.token !== LOCAL_TOKEN && !account.user?.local);
 export const inCloud = (id) => Boolean(isLoggedIn.value && account.cloud[id]);
 export const cloudAudioUrl = (id) => apiUrl(`/api/account/audio/${encodeURIComponent(id)}`, { withAuth: true });
 
@@ -52,8 +60,45 @@ async function startSession({ token, user, created }) {
   return user;
 }
 
+// ---------- accounts kept on the phone ----------
+function profiles() {
+  try {
+    return JSON.parse(localStorage.getItem(PROFILES_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function saveProfile(user) {
+  const all = profiles();
+  all[user.email] = { name: user.name, picture: user.picture || null, createdAt: user.createdAt || Date.now() };
+  localStorage.setItem(PROFILES_KEY, JSON.stringify(all));
+}
+function nameFromEmail(email) {
+  const n = email.split('@')[0].replace(/[._+-]+/g, ' ').replace(/\d+/g, ' ').trim();
+  return n ? n.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Me';
+}
+function phoneSignIn(email) {
+  const e = String(email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) throw new Error('Enter a valid email address.');
+  const known = profiles()[e];
+  let h = 0;
+  for (const c of e) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const user = {
+    id: `local:${e}`,
+    email: e,
+    name: known?.name || nameFromEmail(e),
+    picture: known?.picture || null,
+    color: COLORS[h % COLORS.length],
+    createdAt: known?.createdAt || Date.now(),
+    local: true,
+  };
+  saveProfile(user);
+  return { token: LOCAL_TOKEN, user, created: !known };
+}
+
 /** Signs in with just an email: creates the account the first time, signs in after that. */
 export async function signInWithEmail(email) {
+  if (onPhone()) return startSession(phoneSignIn(email));
   return startSession(await api('/api/account/email', { method: 'POST', body: { email: String(email || '').trim() } }));
 }
 
@@ -65,6 +110,7 @@ export async function signInWithGoogle(credential) {
 /** Reads the Google client ID from the server (.env). */
 let configLoaded = null;
 export function loadAccountConfig() {
+  if (onPhone()) return Promise.resolve(); // Google's button doesn't work inside an app
   configLoaded ||= api('/api/account/config', { timeout: 8000 })
     .then((c) => (account.googleClientId = c.googleClientId || ''))
     .catch(() => (configLoaded = null));
@@ -73,7 +119,7 @@ export function loadAccountConfig() {
 
 /** Forgets the account on this device (the library itself is cleared by actions.logout). */
 export async function endSession() {
-  if (auth.token) api('/api/account/logout', { method: 'POST', auth: true, timeout: 5000 }).catch(() => {});
+  if (remote()) api('/api/account/logout', { method: 'POST', auth: true, timeout: 5000 }).catch(() => {});
   setToken('');
   setUser(null);
   account.cloud = {};
@@ -81,10 +127,17 @@ export async function endSession() {
   account.lastSync = null;
 }
 
-export async function renameAccount(name) {
-  const r = await api('/api/account/me', { method: 'PATCH', body: { name }, auth: true });
+/** Changes your name and/or profile photo (picture: a small image data URL, or null to remove it). */
+export async function updateProfile(patch) {
+  if (account.user?.local) {
+    const user = { ...account.user, ...patch };
+    saveProfile(user);
+    return setUser(user);
+  }
+  const r = await api('/api/account/me', { method: 'PATCH', body: patch, auth: true });
   setUser(r.user);
 }
+export const renameAccount = (name) => updateProfile({ name });
 
 function expired() {
   setToken('');
@@ -99,7 +152,7 @@ let again = false;
 
 /** Merges this device's library with the account (newest change wins), then saves the result. */
 export function sync() {
-  if (!auth.token) return Promise.resolve();
+  if (!remote()) return Promise.resolve();
   if (running) {
     again = true;
     return running;
@@ -206,7 +259,7 @@ setInterval(() => {
 /** Called once the library is loaded: checks the saved login and syncs. */
 export async function initAccount() {
   loadAccountConfig();
-  if (!auth.token) return;
+  if (!remote()) return; // signed out, or an account kept on this phone
   try {
     const { user } = await api('/api/account/me', { auth: true, timeout: 8000 });
     setUser(user);

@@ -4,6 +4,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
+import ErrorState from '../components/ErrorState.vue';
 import CoverArt from '../components/CoverArt.vue';
 import TrackList from '../components/TrackList.vue';
 import PlayButton from '../components/PlayButton.vue';
@@ -123,12 +124,7 @@ const allDone = computed(() => tracks.value.length > 0 && tracks.value.every((t)
       <p class="muted center">Loading the playlist… big playlists can take a little while.</p>
     </div>
 
-    <div v-else class="empty" style="padding-top: 120px">
-      <h3>Couldn't open this playlist</h3>
-      <p class="muted">{{ canReachServer ? error : 'Playlists need a connection to the Mantify server.' }}</p>
-      <button class="btn btn-white" @click="load">Try again</button>
-      <button class="btn btn-ghost" @click="router.back()">Go back</button>
-    </div>
+    <ErrorState v-else title="Couldn't open this playlist" :message="error" :retry="load" :back="() => router.back()" />
   </div>
 </template>
 

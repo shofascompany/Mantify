@@ -14,8 +14,8 @@ import { player, currentTrack, playList, playTracks, toggle } from '../store/pla
 import { searchCatalog, getRemotePlaylist } from '../store/catalog.js';
 import { canReachServer } from '../store/net.js';
 import { isLoggedIn, account } from '../store/account.js';
-import { toast } from '../store/ui.js';
-import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, importFromDevice, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
+import { toast, toastError } from '../store/ui.js';
+import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
 import { mixes, madeForYou } from '../store/mixes.js';
 import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
@@ -117,12 +117,16 @@ async function playRemote(p) {
     if (!remote.items.length) return toast('This playlist is empty.');
     playTracks(remote.items, 0, { type: 'remote', id: p.id, name: remote.title });
   } catch (e) {
-    toast(e.message);
+    toastError(e.message);
   }
 }
 const isRemotePlaying = (p) => player.playing && player.context?.type === 'remote' && player.context.id === p.id;
 
 const nothingYet = computed(() => !library.tracks.length && !library.playlists.length && !recent.value.length && !showPhoneOffer.value);
+
+// Wrapped comes out on 1 December.
+const wrappedYear = new Date().getFullYear();
+const wrappedTime = new Date().getMonth() === 11;
 </script>
 
 <template>
@@ -159,7 +163,6 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
       </div>
       <div class="start-actions">
         <button class="btn btn-outline btn-md" @click="newPlaylist()"><Icon name="plus" :size="16" /> Create playlist</button>
-        <button class="btn btn-outline btn-md" @click="importFromDevice"><Icon name="upload" :size="16" /> Import songs from this device</button>
       </div>
     </section>
 
@@ -205,6 +208,18 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
         />
       </div>
     </section>
+
+    <!-- Wrapped, every December -->
+    <RouterLink v-if="wrappedTime && filter !== 'videos'" to="/wrapped" class="wrapped-banner">
+      <span class="wb-shape a" aria-hidden="true"></span>
+      <span class="wb-shape b" aria-hidden="true"></span>
+      <span class="wb-text">
+        <small>Mantify Wrapped</small>
+        <strong>Your {{ wrappedYear }} in music is here</strong>
+        <span>Your top songs, artists and genres of the year.</span>
+      </span>
+      <span class="wb-go">Let's go <Icon name="arrow-right" :size="16" /></span>
+    </RouterLink>
 
     <!-- 3. recommendations: one of your mixes (a different one each day), then all of them -->
     <section v-if="featured && filter !== 'videos'" class="section">
@@ -384,6 +399,91 @@ const nothingYet = computed(() => !library.tracks.length && !library.playlists.l
 .greet {
   margin: 20px 0 16px;
   font-size: 32px;
+}
+/* Wrapped banner (December) */
+.wrapped-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 8px 0 28px;
+  padding: 22px 20px;
+  border-radius: 16px;
+  overflow: hidden;
+  isolation: isolate;
+  color: #fff;
+  text-decoration: none;
+  background: linear-gradient(120deg, #2d46b9, #af2896 70%, #e8115b);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  transition: transform 0.2s;
+}
+.wrapped-banner:hover {
+  transform: translateY(-2px);
+}
+.wb-shape {
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+}
+.wb-shape.a {
+  width: 220px;
+  height: 220px;
+  right: -60px;
+  top: -90px;
+  background: radial-gradient(circle, rgba(30, 215, 96, 0.75), transparent 65%);
+}
+.wb-shape.b {
+  width: 160px;
+  height: 160px;
+  left: 30%;
+  bottom: -110px;
+  background: radial-gradient(circle, rgba(255, 200, 100, 0.6), transparent 65%);
+}
+.wb-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.wb-text small {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.wb-text strong {
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+.wb-text span {
+  font-size: 14px;
+  opacity: 0.9;
+}
+.wb-go {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 20px;
+  background: #fff;
+  color: #000;
+  font-weight: 700;
+  font-size: 14px;
+}
+@media (max-width: 899px) {
+  .wrapped-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .wb-text strong {
+    font-size: 21px;
+  }
 }
 /* featured mix: a frosted card lit by the mix's colour */
 .hero {

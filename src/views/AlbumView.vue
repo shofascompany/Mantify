@@ -4,6 +4,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
+import ErrorState from '../components/ErrorState.vue';
 import CoverArt from '../components/CoverArt.vue';
 import TrackList from '../components/TrackList.vue';
 import MediaCard from '../components/MediaCard.vue';
@@ -165,12 +166,7 @@ usePageTop(() => ({ title: album.value?.title || '', color: color.value, play: t
       <div v-for="i in 8" :key="i" class="skeleton sk-row"></div>
     </div>
 
-    <div v-else class="empty" style="padding-top: 120px">
-      <h3>Couldn't open this album</h3>
-      <p class="muted">{{ canReachServer ? error : 'Albums need a connection to the Mantify server.' }}</p>
-      <button class="btn btn-white" @click="load">Try again</button>
-      <button class="btn btn-ghost" @click="router.back()">Go back</button>
-    </div>
+    <ErrorState v-else title="Couldn't open this album" :message="error" :retry="load" :back="() => router.back()" />
   </div>
 </template>
 

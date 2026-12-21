@@ -138,6 +138,7 @@ export function createAccounts(root, { googleClientId = '' } = {}) {
     googleLogin: db.prepare('UPDATE users SET google_sub = ?, name = ?, picture = ?, last_login = ? WHERE id = ?'),
     touchLogin: db.prepare('UPDATE users SET last_login = ? WHERE id = ?'),
     rename: db.prepare('UPDATE users SET name = ? WHERE id = ?'),
+    setPicture: db.prepare('UPDATE users SET picture = ? WHERE id = ?'),
     insertSession: db.prepare('INSERT INTO sessions (token, user_id, device, created_at, last_seen) VALUES (?, ?, ?, ?, ?)'),
     session: db.prepare('SELECT * FROM sessions WHERE token = ?'),
     touchSession: db.prepare('UPDATE sessions SET last_seen = ? WHERE token = ?'),
@@ -289,10 +290,21 @@ export function createAccounts(root, { googleClientId = '' } = {}) {
 
   router.get('/me', auth, (req, res) => res.json({ user: publicUser(req.user) }));
 
+  // Your name and/or profile photo (a small JPEG/PNG/WebP data URL, or null to remove it).
   router.patch('/me', json, auth, (req, res) => {
-    const name = String(req.body?.name || '').trim().slice(0, 60);
-    if (!name) return res.status(400).json({ error: 'Enter a name.' });
-    q.rename.run(name, req.user.id);
+    const body = req.body || {};
+    if ('name' in body) {
+      const name = String(body.name || '').trim().slice(0, 60);
+      if (!name) return res.status(400).json({ error: 'Enter a name.' });
+      q.rename.run(name, req.user.id);
+    }
+    if ('picture' in body) {
+      const pic = body.picture;
+      if (pic !== null && !(typeof pic === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(pic) && pic.length <= 90000)) {
+        return res.status(400).json({ error: 'That photo could not be used. Try another one.' });
+      }
+      q.setPicture.run(pic, req.user.id);
+    }
     res.json({ user: publicUser(q.userById.get(req.user.id)) });
   });
 

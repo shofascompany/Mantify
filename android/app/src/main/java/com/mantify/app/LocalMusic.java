@@ -85,6 +85,9 @@ final class LocalMusic {
         }) cols.add(s);
         String folderCol = Build.VERSION.SDK_INT >= 29 ? MediaStore.Audio.Media.RELATIVE_PATH : MediaStore.Audio.Media.DATA;
         cols.add(folderCol);
+        // The genre from the song's tags (Android 11+ keeps it with the song).
+        String genreCol = Build.VERSION.SDK_INT >= 30 ? MediaStore.Audio.Media.GENRE : null;
+        if (genreCol != null) cols.add(genreCol);
 
         StringBuilder where = new StringBuilder();
         where.append(MediaStore.Audio.Media.IS_MUSIC).append(" != 0");
@@ -113,6 +116,7 @@ final class LocalMusic {
             int iTrack = q.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK);
             int iYear = q.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR);
             int iFolder = q.getColumnIndexOrThrow(folderCol);
+            int iGenre = genreCol != null ? q.getColumnIndex(genreCol) : -1;
             while (q.moveToNext()) {
                 String name = str(q, iName);
                 String folder = str(q, iFolder);
@@ -143,6 +147,8 @@ final class LocalMusic {
                 if (track > 0) o.put("track", track % 1000);
                 int year = q.isNull(iYear) ? 0 : q.getInt(iYear);
                 if (year > 0) o.put("year", year);
+                String genre = iGenre >= 0 ? str(q, iGenre) : null;
+                if (genre != null && !genre.trim().isEmpty()) o.put("genre", genre.trim());
                 out.put(o);
             }
         }

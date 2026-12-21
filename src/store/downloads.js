@@ -4,9 +4,9 @@
 // Songs are done one by one, in order; the queue waits while offline and survives reloads.
 import { reactive, computed, watch } from 'vue';
 import { getTrack, saveTrack, storeDownload } from './library.js';
-import { inCloud, cloudAudioUrl, markInCloud } from './account.js';
+import { inCloud, cloudAudioUrl, markInCloud, isLoggedIn } from './account.js';
 import { settings } from './settings.js';
-import { toast } from './ui.js';
+import { toast, toastError } from './ui.js';
 import { canReachServer, apiUrl, checkServer, auth } from './net.js';
 import { id3Size, parseID3 } from '../lib/id3.js';
 import { processCover, saveToDevice, audioDuration, safeFilename } from '../lib/media.js';
@@ -94,6 +94,15 @@ function setPhase(job, phase, p = null) {
  * away and show their progress everywhere they appear. Returns how many were queued.
  */
 export async function downloadTracks(list, { toDevice = settings.saveToDevice, quiet = false } = {}) {
+  // Anyone can listen; downloading needs an account.
+  if (!isLoggedIn.value) {
+    const next = location.pathname + location.search;
+    toast('Sign in to download songs', {
+      timeout: 6000,
+      action: { label: 'Sign in', run: () => import('../router.js').then(({ router }) => router.push({ path: '/account', query: { next } })) },
+    });
+    return 0;
+  }
   let added = 0;
   let already = 0;
   for (const x of list) {
@@ -277,7 +286,7 @@ async function run(job) {
     } else {
       job.phase = 'error';
       job.error = e.name === 'QuotaExceededError' ? 'This device is out of storage space for Mantify.' : e.message;
-      if (batchCount <= 1) toast(`Couldn't download “${job.title}”: ${job.error}`, { timeout: 6000 });
+      if (batchCount <= 1) toastError(`Couldn't download “${job.title}”. ${job.error}`, { timeout: 6000 });
     }
   } finally {
     controls.delete(job.id);

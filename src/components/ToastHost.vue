@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue';
 import { ui, dismissToast } from '../store/ui.js';
 import { currentTrack } from '../store/player.js';
 
@@ -11,7 +12,8 @@ function runAction(t) {
 <template>
   <div class="toasts" :class="{ raised: !!currentTrack }">
     <TransitionGroup name="toast">
-      <div v-for="t in ui.toasts" :key="t.id" class="toast" role="status">
+      <div v-for="t in ui.toasts" :key="t.id" class="toast" :class="t.type" :role="t.type === 'error' ? 'alert' : 'status'">
+        <Icon v-if="t.type === 'error'" name="alert" :size="18" class="t-icon" />
         <span>{{ t.message }}</span>
         <button v-if="t.action" class="t-action" @click="runAction(t)">{{ t.action.label }}</button>
       </div>
@@ -52,6 +54,19 @@ function runAction(t) {
 .t-action {
   font-weight: 800;
   color: #117a37;
+}
+.toast.error {
+  background: #e91429;
+  color: #fff;
+  gap: 10px;
+  padding-left: 12px;
+}
+.toast.error .t-action {
+  color: #fff;
+  text-decoration: underline;
+}
+.t-icon {
+  flex: none;
 }
 .toast-enter-active,
 .toast-leave-active {

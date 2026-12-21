@@ -8,9 +8,10 @@ import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
 import ArtistLinks from './ArtistLinks.vue';
 import DownloadButton from './DownloadButton.vue';
+import GenreTag from './GenreTag.vue';
 import { getTrack, webId, isFollowing, findPlaylistByOrigin } from '../store/library.js';
 import { player, currentTrack } from '../store/player.js';
-import { toast } from '../store/ui.js';
+import { toast, toastError } from '../store/ui.js';
 import { openItem, openItemMenu, isItemPlaying, playItem, likeTrack, saveAlbum, unsaveOrigin, saveRemotePlaylist } from '../store/actions.js';
 import { toggleFollow } from '../store/artists.js';
 import { getRemotePlaylist } from '../store/catalog.js';
@@ -51,7 +52,7 @@ async function add() {
     if (x.kind === 'album') await saveAlbum(x);
     else await saveRemotePlaylist(await getRemotePlaylist(x.id));
   } catch (e) {
-    toast(e.message);
+    toastError(e.message);
   }
 }
 </script>
@@ -75,8 +76,9 @@ async function add() {
       </button>
     </div>
     <div class="sr-text">
-      <div class="sr-title ellipsis" :class="{ 'accent-text': current }" :title="title">
-        <EqBars v-if="current && player.playing" class="sr-bars" />{{ title }}
+      <div class="sr-title with-tag" :class="{ 'accent-text': current }" :title="title">
+        <span class="tt"><EqBars v-if="current && player.playing" class="sr-bars" />{{ title }}</span>
+        <GenreTag v-if="isTrack" :track="saved || item" />
       </div>
       <div class="sr-sub ellipsis">
         <span v-if="item.explicit" class="explicit">E</span>

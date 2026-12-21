@@ -8,7 +8,7 @@ import { library } from '../store/library.js';
 import { player } from '../store/player.js';
 import { settings } from '../store/settings.js';
 import { openMenu } from '../store/ui.js';
-import { newPlaylist, importFromDevice, openPlaylistMenu, openItemMenu } from '../store/actions.js';
+import { newPlaylist, openPlaylistMenu, openItemMenu } from '../store/actions.js';
 import { libraryItems, filterItems, fullyDownloaded, artistItem, LIBRARY_FILTERS } from '../store/libraryItems.js';
 
 const route = useRoute();
@@ -24,12 +24,7 @@ const setFilter = (f) => (settings.libraryFilter = settings.libraryFilter === f 
 const isOn = (x) => route.path === x.to;
 const playingFrom = (x) => player.context && player.context.type === x.type && (x.id == null || player.context.id === x.id);
 
-function createMenu(e) {
-  openMenu(e, [
-    { label: 'Playlist', hint: 'Create a playlist with songs', icon: 'music', run: () => newPlaylist() },
-    { label: 'Import from this device', hint: 'Add music files you already have', icon: 'upload', run: importFromDevice },
-  ]);
-}
+const createMenu = () => newPlaylist();
 function sortMenu(e) {
   openMenu(
     e,
@@ -57,8 +52,8 @@ function menuFor(e, x) {
         <Icon name="library" :size="24" class="t-icon" />
         <span class="wide">Your Library</span>
       </router-link>
-      <button class="create wide" title="Create a playlist or import songs" @click="createMenu"><Icon name="plus" :size="16" /> Create</button>
-      <button class="icon-btn round-bg narrow" title="Create" aria-label="Create" @click="createMenu"><Icon name="plus" :size="16" /></button>
+      <button class="create wide" title="Create a playlist" @click="createMenu"><Icon name="plus" :size="16" /> Create</button>
+      <button class="icon-btn round-bg narrow" title="Create a playlist" aria-label="Create a playlist" @click="createMenu"><Icon name="plus" :size="16" /></button>
     </div>
 
     <div class="chips wide">

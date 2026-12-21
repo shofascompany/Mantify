@@ -1,12 +1,11 @@
 // User actions shared by many screens: song and playlist menus, playlist dialogs, downloads,
-// importing files, videos, and logging out.
+// videos, and logging out. (The music on the phone comes in by itself: see phoneMusic.js.)
 import { router } from '../router.js';
 import {
   library,
   getTrack,
   getPlaylist,
   getAudio,
-  addDeviceFile,
   toggleLike,
   saveTrack,
   updateTrack,
@@ -31,9 +30,8 @@ import { toggleFollow } from './artists.js';
 import { player, playList, playTracks, playVideos, playNext, addToQueue, forgetTrack, resetPlayer, toggle, hasVideo, currentTrack, setVideoMode } from './player.js';
 import { downloadTracks, downloadStatus, cancelDownload, cancelAll } from './downloads.js';
 import { account, isLoggedIn, sync, endSession, deleteFromCloud } from './account.js';
-import { openMenu, toast, promptForm, confirmDialog, pickPlaylist } from './ui.js';
-import { id3Size, parseID3 } from '../lib/id3.js';
-import { audioDuration, processCover, saveToDevice, safeFilename, imageDataUrl } from '../lib/media.js';
+import { openMenu, toast, toastError, promptForm, confirmDialog, pickPlaylist } from './ui.js';
+import { saveToDevice, safeFilename, imageDataUrl } from '../lib/media.js';
 import { plural } from '../lib/format.js';
 import { googleSignedOut } from '../lib/google.js';
 
@@ -194,8 +192,9 @@ export async function changePlaylistCover(pl) {
   const [file] = await pickFile('image/*');
   if (!file) return;
   const cover = await imageDataUrl(file, 320, 0.8);
-  if (!cover) return toast('That image could not be used.');
+  if (!cover) return toastError("That photo couldn't be opened. Try another one.");
   await updatePlaylist(pl.id, { cover });
+  toast('Cover updated');
 }
 
 export async function removePlaylist(pl) {
@@ -303,7 +302,7 @@ export async function playAlbum(id, startIndex = 0) {
     if (!page.items.length) return toast('Nothing to play here.');
     playTracks(page.items, startIndex, { type: 'album', id, name: page.title });
   } catch (e) {
-    toast(e.message);
+    toastError(e.message);
   }
 }
 
@@ -321,7 +320,7 @@ export async function playArtist(id, startIndex = 0) {
     const rest = more.items.filter((x) => !have.has(webId(x.id))).slice(0, 60);
     if (rest.length) addToQueue(rest);
   } catch (e) {
-    toast(e.message);
+    toastError(e.message);
   }
 }
 
@@ -332,7 +331,7 @@ export async function playRemote(id) {
     if (!remote.items.length) return toast('This playlist is empty.');
     playTracks(remote.items, 0, { type: 'remote', id, name: remote.title });
   } catch (e) {
-    toast(e.message);
+    toastError(e.message);
   }
 }
 
@@ -406,41 +405,6 @@ export function openItemMenu(event, item) {
   );
 }
 
-// ---------- import songs already on the device ----------
-export async function importFromDevice() {
-  const files = await pickFile('audio/*,.mp3,.m4a,.aac,.ogg,.wav,.flac,.opus', true);
-  if (!files.length) return;
-  toast(`Importing ${plural(files.length, 'song')}…`);
-  let ok = 0;
-  for (const file of files) {
-    try {
-      let tags = {};
-      const size = id3Size(await file.slice(0, 10).arrayBuffer());
-      if (size) tags = parseID3(await file.slice(0, size).arrayBuffer());
-      const { cover, color } = await processCover(tags.picture);
-      const blob = new Blob([file], { type: file.type || 'audio/mpeg' });
-      await addDeviceFile({
-        blob,
-        title: tags.title || file.name.replace(/\.[^.]+$/, ''),
-        artist: tags.artist || 'Unknown artist',
-        album: tags.album || '',
-        duration: await audioDuration(blob),
-        cover,
-        color,
-        thumb: await imageDataUrl(cover, 120, 0.7),
-      });
-      ok++;
-    } catch (e) {
-      console.error(e);
-      if (e.name === 'QuotaExceededError') {
-        toast('Out of storage space.');
-        break;
-      }
-    }
-  }
-  toast(`Imported ${ok} of ${plural(files.length, 'song')}`);
-  if (ok && isLoggedIn.value) sync();
-}
 
 // ---------- playing ----------
 export function playContext(tracks, index, context) {
@@ -458,6 +422,19 @@ export function playOrPause(tracks, context, startIndex = 0) {
 
 // ---------- account ----------
 export async function logout() {
+  if (account.user?.local) {
+    // An account kept on this phone: the music stays; downloading waits until you sign in again.
+    const ok = await confirmDialog({
+      title: 'Sign out?',
+      message: 'Your music stays on this phone. You can keep listening; sign in again to download songs.',
+      confirmText: 'Sign out',
+    });
+    if (!ok) return;
+    cancelAll();
+    await endSession();
+    router.push('/');
+    return toast('Signed out');
+  }
   const pending = account.status === 'offline' || account.status === 'error';
   const ok = await confirmDialog({
     title: 'Sign out?',

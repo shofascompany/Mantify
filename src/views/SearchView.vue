@@ -6,6 +6,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
+import ErrorState from '../components/ErrorState.vue';
 import TrackList from '../components/TrackList.vue';
 import VideoCard from '../components/VideoCard.vue';
 import MediaCard from '../components/MediaCard.vue';
@@ -212,9 +213,9 @@ function clearMobile() {
       </div>
     </div>
 
-    <div v-if="server.checked && !canReachServer" class="notice warn top-notice">
-      <Icon name="alert" :size="18" />
-      <span>Searching needs the Mantify server. Your downloaded songs still play.</span>
+    <div v-if="server.checked && !canReachServer" class="notice warn top-notice" role="status">
+      <Icon name="cloud" :size="18" />
+      <span>{{ server.online ? "Can't reach the music catalog right now. Try again in a moment." : "You're offline. Your downloads and the music on your phone still play." }}</span>
     </div>
 
     <!-- nothing searched yet: recent searches and browse -->
@@ -247,11 +248,7 @@ function clearMobile() {
         <button v-for="[key, label] in CHIPS" :key="key" class="chip" role="tab" :aria-selected="tab === key" :class="{ on: tab === key }" @click="pick(key)">{{ label }}</button>
       </div>
 
-      <div v-if="state.error && !state.loading" class="empty">
-        <h3>Something went wrong</h3>
-        <p class="muted">{{ state.error }}</p>
-        <button class="btn btn-white" @click="retrySearch(tab)">Try again</button>
-      </div>
+      <ErrorState v-if="state.error && !state.loading" title="Search didn't work" :message="state.error" :retry="() => retrySearch(tab)" compact />
 
       <!-- GENRES & MOODS: the ones matching the search, then all of them -->
       <template v-else-if="tab === 'genres'">

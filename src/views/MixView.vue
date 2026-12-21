@@ -10,7 +10,7 @@ import PlayButton from '../components/PlayButton.vue';
 import { getTrack, trackFromItem, webId } from '../store/library.js';
 import { player, currentTrack, toggle, toggleShuffle, shufflePlay, playTracks, idsFor, addToQueue } from '../store/player.js';
 import { mixes, mixById, savedMix, saveMix, buildMixes } from '../store/mixes.js';
-import { toast, openMenu } from '../store/ui.js';
+import { toast, toastError, openMenu } from '../store/ui.js';
 import { usePageTop } from '../lib/pageTop.js';
 import { prepareFirstSongs } from '../lib/intent.js';
 import { plural, formatTotal } from '../lib/format.js';
@@ -38,7 +38,7 @@ function shuffleAll() {
 const playFrom = (t, i) => playTracks(mix.value.items, i, ctx.value);
 function save() {
   if (saved.value) return router.push(`/playlist/${saved.value.id}`);
-  saveMix(mix.value).catch((e) => toast(e.message));
+  saveMix(mix.value).catch((e) => toastError(e.message));
 }
 function more(e) {
   openMenu(

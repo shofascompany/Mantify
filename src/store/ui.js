@@ -25,13 +25,15 @@ watch(
 );
 
 let toastId = 0;
-export function toast(message, { action = null, timeout = 3500 } = {}) {
-  const t = { id: ++toastId, message, action };
+/** A short message at the bottom. type 'error' shows it the way Spotify shows errors (red). */
+export function toast(message, { action = null, timeout = 3500, type = 'info' } = {}) {
+  const t = { id: ++toastId, message, action, type };
   ui.toasts.push(t);
   if (ui.toasts.length > 3) ui.toasts.shift();
   setTimeout(() => dismissToast(t.id), timeout);
   return t.id;
 }
+export const toastError = (message, options = {}) => toast(message, { timeout: 5000, ...options, type: 'error' });
 export function dismissToast(id) {
   const i = ui.toasts.findIndex((t) => t.id === id);
   if (i >= 0) ui.toasts.splice(i, 1);

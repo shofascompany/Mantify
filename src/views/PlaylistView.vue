@@ -18,7 +18,7 @@ import { searchCatalog } from '../store/catalog.js';
 import { canReachServer } from '../store/net.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { toast } from '../store/ui.js';
-import { editPlaylist, openPlaylistMenu, changePlaylistCover, downloadAll, removeAllDownloads, importFromDevice } from '../store/actions.js';
+import { editPlaylist, openPlaylistMenu, changePlaylistCover, downloadAll, removeAllDownloads } from '../store/actions.js';
 import { usePageTop } from '../lib/pageTop.js';
 import { prepareFirstSongs } from '../lib/intent.js';
 import { plural, formatTotal } from '../lib/format.js';
@@ -209,7 +209,6 @@ watch(
         <span v-if="busyCount" class="dl-status">Downloading {{ doneCount }} of {{ tracks.length }}</span>
         <template v-if="special === 'downloads'">
           <button v-if="activeJobs" class="btn btn-outline btn-sm" @click="cancelAll">Cancel downloads</button>
-          <button class="btn btn-outline btn-sm" @click="importFromDevice"><Icon name="upload" :size="14" /> Import songs</button>
         </template>
       </div>
 

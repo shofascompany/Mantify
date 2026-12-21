@@ -10,6 +10,7 @@ import PlayButton from './PlayButton.vue';
 import VideoStage from './VideoStage.vue';
 import DownloadButton from './DownloadButton.vue';
 import SidePanel from './SidePanel.vue';
+import GenreTag from './GenreTag.vue';
 import { player, currentTrack, upNext, toggle, next, prev, seek, toggleShuffle, cycleRepeat, hasVideo, setVideoMode } from '../store/player.js';
 import { ui } from '../store/ui.js';
 import { widePictureUrl } from '../store/library.js';
@@ -101,7 +102,7 @@ function touchEnd() {
         <div class="np-bottom">
           <div class="np-info">
             <div class="np-meta">
-              <h2 class="np-title ellipsis" :title="t.title">{{ t.title }}</h2>
+              <h2 class="np-title with-tag" :title="t.title"><span class="tt">{{ t.title }}</span><GenreTag :track="t" big eager /></h2>
               <p class="np-artist ellipsis"><span v-if="t.explicit" class="explicit">E</span>{{ t.artist }}</p>
             </div>
             <button class="icon-btn big" :class="{ liked: t.liked }" :aria-label="t.liked ? 'Remove from Liked Songs' : 'Save to Liked Songs'" @click="likeTrack(t)">

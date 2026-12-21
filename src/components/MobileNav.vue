@@ -2,23 +2,13 @@
 // Phones: Home, Search, Your Library and Create at the bottom of the screen.
 import { useRoute } from 'vue-router';
 import Icon from './Icon.vue';
-import { openMenu } from '../store/ui.js';
 import { activeDownloads } from '../store/downloads.js';
-import { newPlaylist, importFromDevice } from '../store/actions.js';
+import { newPlaylist } from '../store/actions.js';
 
 const route = useRoute();
 const libraryRoutes = ['library', 'liked', 'downloads', 'phone', 'artists', 'playlist', 'list', 'settings', 'account'];
-
-function create(e) {
-  openMenu(
-    e,
-    [
-      { label: 'Playlist', hint: 'Create a playlist with songs', icon: 'music', run: () => newPlaylist() },
-      { label: 'Import from this device', hint: 'Add music files you already have', icon: 'upload', run: importFromDevice },
-    ],
-    { title: 'Create' },
-  );
-}
+// The songs on the phone come in by themselves, so Create just makes a playlist.
+const create = () => newPlaylist();
 </script>
 
 <template>

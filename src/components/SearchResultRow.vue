@@ -16,7 +16,7 @@ import { openItem, openItemMenu, isItemPlaying, playItem, likeTrack, saveAlbum, 
 import { toggleFollow } from '../store/artists.js';
 import { getRemotePlaylist } from '../store/catalog.js';
 import { formatTime } from '../lib/format.js';
-import { playIntent } from '../lib/intent.js';
+import { playIntent, seen as vSeen } from '../lib/intent.js';
 
 const props = defineProps({
   item: { type: Object, required: true },
@@ -63,6 +63,7 @@ async function add() {
     :class="{ current }"
     role="button"
     tabindex="0"
+    v-seen="item.kind === 'song' ? item : null"
     @click="openItem(item)"
     @keydown.enter="openItem(item)"
     @contextmenu.prevent="openItemMenu($event, item)"

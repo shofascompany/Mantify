@@ -11,6 +11,7 @@ import { movePlaylistTrack } from '../store/library.js';
 import { downloadStatus } from '../store/downloads.js';
 import { ui } from '../store/ui.js';
 import { likeTrack, openTrackMenu } from '../store/actions.js';
+import { seen as vSeen } from '../lib/intent.js';
 import { formatTime, relativeDate } from '../lib/format.js';
 
 const props = defineProps({
@@ -77,6 +78,7 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
     <div
       v-for="(t, i) in tracks"
       :key="t.id"
+      v-seen="t"
       class="tl-row"
       :class="{ current: isCurrent(t), selected: selected === t.id, over: dragOver === i && dragFrom !== i }"
       :draggable="!!playlistId && !ui.isMobile"

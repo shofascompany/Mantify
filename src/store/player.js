@@ -430,7 +430,7 @@ function aheadSwitched(src) {
 // A few seconds into a song that has a video, its video is looked up and (unless the phone is on
 // mobile data or Data Saver) loaded in the background. Switching to the video is then instant and
 // carries on from the same moment; switching back and forth stays instant for this song.
-const VIDEO_READY_DELAY = 8000;
+const VIDEO_READY_DELAY = 3500;
 let videoReadyKey = null;
 let videoReadyTimer = null;
 const keepVideo = (key) => Boolean(key && key === videoReadyKey && currentTrack.value && key === aheadKey(currentTrack.value, true));

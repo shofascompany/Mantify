@@ -118,7 +118,6 @@ function back() {
               <button class="icon-btn v-act" title="More" @click="openTrackMenu($event, t)"><Icon name="more" :size="22" /></button>
             </div>
           </div>
-          <p class="v-note muted">Download saves this as a 320 kbps MP3. The video plays here at 360p.</p>
         </div>
       </div>
 
@@ -229,10 +228,6 @@ function back() {
 .v-act {
   width: 40px;
   height: 40px;
-}
-.v-note {
-  font-size: 12px;
-  margin-top: 12px;
 }
 .side-title {
   font-size: 16px;

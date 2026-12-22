@@ -144,12 +144,18 @@ final class EngineRoutes implements EngineServer.Handler {
     private void prepare(EngineServer.Request req, EngineServer.Response res, String ids) throws IOException {
         Engine.Resolver r = "1".equals(req.param("video")) ? engine.video : engine.audio;
         boolean now = "1".equals(req.param("now"));
-        int n = 0;
+        java.util.List<String> list = new java.util.ArrayList<>();
         for (String id : ids.split(",")) {
-            if (!Engine.ID_RE.matcher(id).matches() || n++ >= 6) continue;
-            r.resolve(id, now);
+            if (Engine.ID_RE.matcher(id).matches() && !list.contains(id) && list.size() < 8) list.add(id);
         }
-        res.send(n > 0 ? 202 : 400, "text/plain", new byte[0]);
+        if (now) {
+            // Someone is waiting: look each up at once (skips the queue).
+            for (String id : list) r.resolve(id, true);
+        } else if (!list.isEmpty()) {
+            // Look-ahead: the whole batch in one yt-dlp run (one Python start-up for all of them).
+            r.resolveMany(list);
+        }
+        res.send(list.isEmpty() ? 400 : 202, "text/plain", new byte[0]);
     }
 
     /** Relays the media with seeking (HTTP Range); a refused or expired link is looked up again. */

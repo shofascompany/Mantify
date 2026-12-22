@@ -586,7 +586,11 @@ final class Engine {
             String line = "";
             for (String l : r.out.split("\n")) if (l.trim().startsWith("{")) line = l.trim();
             if (line.isEmpty()) throw new EngineException("Nothing to play was found for this song.");
-            JSONObject j = new JSONObject(line);
+            return parse(new JSONObject(line));
+        }
+
+        /** Turns one yt-dlp -j JSON object into a Stream. */
+        private Stream parse(JSONObject j) throws Exception {
             String url = j.optString("url", "");
             if (url.isEmpty()) throw new EngineException("Nothing to play was found for this song.");
             if (j.optBoolean("is_live")) throw new EngineException("Live streams cannot be played here.");
@@ -609,6 +613,51 @@ final class Engine {
                 expires = System.currentTimeMillis() + 3 * 3600 * 1000;
             }
             return new Stream(url, headers, type, j.optString("protocol", "https").startsWith("http"), expires - 10 * 60 * 1000);
+        }
+
+        /**
+         * Looks several songs up in ONE yt-dlp run, so the slow Python start-up is paid once for the whole
+         * batch instead of once per song. Used for the look-ahead, so upcoming songs are ready much sooner.
+         * Anything this misses is still looked up on its own when someone actually plays it.
+         */
+        void resolveMany(List<String> ids) {
+            long now = System.currentTimeMillis();
+            List<String> need = new ArrayList<>();
+            for (String id : ids) {
+                if (id == null || !ID_RE.matcher(id).matches() || need.contains(id)) continue;
+                Stream s = cache.get(id);
+                if ((s == null || s.expires <= now) && pending.get(id) == null) need.add(id);
+            }
+            if (need.isEmpty()) return;
+            background.execute(() -> {
+                boolean slot = false;
+                try {
+                    lookAhead.acquire();
+                    slot = true;
+                    List<String> args = new ArrayList<>(Arrays.asList("-j", "--no-playlist", "-f", format));
+                    for (String id : need) args.add(watchUrl(id));
+                    boolean js = isVideo || !quickAllowed();
+                    Run r;
+                    try {
+                        r = ytdlp(args, js, 180000, null, null, null);
+                    } catch (Exception e) {
+                        return;
+                    }
+                    for (String l : r.out.split("\n")) {
+                        String t = l.trim();
+                        if (!t.startsWith("{")) continue;
+                        try {
+                            JSONObject j = new JSONObject(t);
+                            String id = j.optString("id", "");
+                            if (ID_RE.matcher(id).matches() && !j.optBoolean("is_live")) cache.put(id, parse(j));
+                        } catch (Exception ignored) {}
+                    }
+                    scheduleSave();
+                } catch (InterruptedException ignored) {
+                } finally {
+                    if (slot) lookAhead.release();
+                }
+            });
         }
 
         void forget(String id) {

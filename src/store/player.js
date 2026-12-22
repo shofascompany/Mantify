@@ -560,7 +560,7 @@ export function prepareStreams(list, { video = false, now = false } = {}) {
   }
   if (prepared.size > 400) for (const k of [...prepared.keys()].slice(0, 200)) prepared.delete(k);
   if (!ids.length) return;
-  const q = `ids=${ids.slice(0, 6).join(',')}${video ? '&video=1' : ''}${now ? '&now=1' : ''}`;
+  const q = `ids=${ids.slice(0, 8).join(',')}${video ? '&video=1' : ''}${now ? '&now=1' : ''}`;
   fetch(apiUrl(`/api/prepare?${q}`)).catch(() => {});
 }
 

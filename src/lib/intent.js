@@ -71,7 +71,7 @@ function watchSeen(el, getItem) {
         seenGetters.delete(e.target);
         if (item) seenPending.add(item);
       }
-      if (seenPending.size && !seenTimer) seenTimer = setTimeout(flushSeen, 250);
+      if (seenPending.size && !seenTimer) seenTimer = setTimeout(flushSeen, 150);
     },
     { rootMargin: '400px 0px' },
   );

@@ -141,8 +141,11 @@ watch(
     warmTimer = setTimeout(() => {
       const isSong = (x) => x?.kind === 'song';
       if (top.value?.kind === 'video') prepareStreams([top.value], { video: true });
-      prepareStreams([top.value, ...rows.value.slice(0, 5)].filter(isSong).slice(0, 5));
-    }, 300);
+      // The big top result is the most likely tap: get it ready right now.
+      if (isSong(top.value)) prepareStreams([top.value], { now: true });
+      // The rest of the results load together (one quick batch), ready by the time you tap.
+      prepareStreams(rows.value.slice(0, 8).filter(isSong));
+    }, 250);
   },
 );
 

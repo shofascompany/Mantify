@@ -88,13 +88,44 @@ const mixCtx = (m) => ({ type: 'mix', id: m.id, name: m.title });
 const playMix = (m) => (isPlayingCtx(mixCtx(m)) ? toggle() : playTracks(m.items, 0, mixCtx(m)));
 
 // ---------- popular (from the catalog) ----------
-const SHELVES = [
-  { key: 'hits', title: 'Popular songs right now', type: 'songs', q: 'top hits this week' },
-  { key: 'videos', title: 'Music videos', type: 'videos', q: 'new official music video' },
-  { key: 'afro', title: 'Afrobeats & Amapiano', type: 'songs', q: 'afrobeats amapiano hits' },
-  { key: 'lists', title: 'Popular playlists', type: 'playlists', q: 'top hits playlist' },
-  { key: 'chill', title: 'Chill vibes', type: 'songs', q: 'chill rnb songs' },
+// A pool of genres; a few are shown each day (rotating), so the recommendations keep changing.
+const GENRE_POOL = [
+  { key: 'afro', title: 'Afrobeats hits', type: 'songs', q: 'afrobeats hits' },
+  { key: 'amapiano', title: 'Amapiano', type: 'playlists', q: 'amapiano playlist' },
+  { key: 'amasongs', title: 'Amapiano heat', type: 'songs', q: 'amapiano hits' },
+  { key: 'hiphop', title: 'Hip-Hop & Rap', type: 'songs', q: 'hip hop rap hits' },
+  { key: 'rnb', title: 'R&B & chill', type: 'songs', q: 'chill rnb songs' },
+  { key: 'dance', title: 'Dance & house', type: 'songs', q: 'dance house hits' },
+  { key: 'reggae', title: 'Reggae & dancehall', type: 'songs', q: 'reggae dancehall hits' },
+  { key: 'latin', title: 'Latin hits', type: 'songs', q: 'latin reggaeton hits' },
+  { key: 'pop', title: 'Pop picks', type: 'songs', q: 'pop hits' },
+  { key: 'rock', title: 'Rock', type: 'songs', q: 'rock hits' },
+  { key: 'country', title: 'Country', type: 'songs', q: 'country hits' },
+  { key: 'gospellists', title: 'Gospel & worship playlists', type: 'playlists', q: 'gospel worship playlist' },
 ];
+const dow = new Date().getDay(); // 0 = Sunday
+function pickGenres(n) {
+  const start = (dow * 3) % GENRE_POOL.length;
+  const out = [];
+  for (let i = 0; i < GENRE_POOL.length && out.length < n; i++) out.push(GENRE_POOL[(start + i) % GENRE_POOL.length]);
+  return out;
+}
+// On Sundays, lead with gospel / worship.
+const SUNDAY = [
+  { key: 'gospel', title: 'Sunday gospel', type: 'songs', q: 'gospel worship songs' },
+  { key: 'worshiplists', title: 'Praise & worship playlists', type: 'playlists', q: 'praise worship gospel playlist' },
+];
+const SHELVES = (() => {
+  const list = [
+    { key: 'hits', title: 'Popular songs right now', type: 'songs', q: 'top hits this week' },
+    ...(dow === 0 ? SUNDAY : []),
+    ...pickGenres(6),
+    { key: 'videos', title: 'Music videos', type: 'videos', q: 'new official music video' },
+    { key: 'lists', title: 'Popular playlists', type: 'playlists', q: 'top hits playlist' },
+  ];
+  const seen = new Set();
+  return list.filter((s) => !seen.has(s.key) && seen.add(s.key));
+})();
 const shelves = ref(Object.fromEntries(SHELVES.map((s) => [s.key, { items: [], loading: false, error: '' }])));
 async function loadShelves() {
   for (const s of SHELVES) {

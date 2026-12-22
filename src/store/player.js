@@ -5,7 +5,7 @@
 import { reactive, computed, watch } from 'vue';
 import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
 import { getCached, putCached, isCached } from './audioCache.js';
-import { toast, toastError } from './ui.js';
+import { toast, toastError, ui } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
 import { MantifyMedia } from '../lib/native.js';
@@ -664,6 +664,8 @@ export const toggle = () => (el.paused ? play() : pause());
 /** Plays a list of track ids, starting at startIndex. options.video: show videos. */
 export function playList(ids, startIndex = 0, context = null, { video = false } = {}) {
   if (!ids.length) return;
+  // Tapping a song to play opens the full player (phones), so you go straight to what's playing.
+  if (ui.isMobile) ui.nowPlaying = true;
   player.context = context;
   player.recommended = [];
   if (player.shuffle) {

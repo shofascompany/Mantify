@@ -122,7 +122,7 @@ function pipeMode({ tools, url, bitrate, raw, reporter, track, js }) {
   return new Promise((resolve) => {
     const yt = spawn(
       tools.ytdlp,
-      [...ytArgs(tools, js), '--no-playlist', '--newline', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', '-', '--', url],
+      [...ytArgs(tools, js), '--no-playlist', '--newline', '--concurrent-fragments', '5', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', '-', '--', url],
       { windowsHide: true },
     );
     const ff = spawn(tools.ffmpegBin, encodeArgs('pipe:0', bitrate, raw), { windowsHide: true });
@@ -181,7 +181,7 @@ async function fileMode({ tools, url, bitrate, outBase, raw, reporter, track, js
   const dl = await new Promise((resolve) => {
     const yt = spawn(
       tools.ytdlp,
-      [...ytArgs(tools, js), '--no-playlist', '--newline', '--no-part', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', `${outBase}.src.%(ext)s`, '--', url],
+      [...ytArgs(tools, js), '--no-playlist', '--newline', '--no-part', '--concurrent-fragments', '5', '-f', 'ba/b', '--match-filter', '!is_live', '--progress-template', DL_TEMPLATE, '-o', `${outBase}.src.%(ext)s`, '--', url],
       { windowsHide: true },
     );
     track(yt);

@@ -396,7 +396,8 @@ final class EngineRoutes implements EngineServer.Handler {
                 engine.work.mkdirs();
 
                 // 1. The audio, as the service offers it (most of the progress bar).
-                List<String> args = Arrays.asList("--no-playlist", "--newline", "--no-part", "-f", "ba/b", "--match-filter", "!is_live",
+                // --concurrent-fragments: pull the audio's pieces in parallel, so it downloads much faster.
+                List<String> args = Arrays.asList("--no-playlist", "--newline", "--no-part", "--concurrent-fragments", "5", "-f", "ba/b", "--match-filter", "!is_live",
                     "--progress-template", DL_TEMPLATE, "-o", new File(engine.work, job + ".src.%(ext)s").getAbsolutePath(), Engine.watchUrl(id));
                 Engine.Lines onLine = (line) -> {
                     Matcher m = DL_LINE.matcher(line);

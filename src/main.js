@@ -14,6 +14,7 @@ import { initDevices } from './store/devices.js';
 import { initPhoneVideos } from './store/phoneVideos.js';
 import { initStats } from './store/stats.js';
 import { initSongStore } from './store/songStore.js';
+import { initSpotify } from './store/spotify.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
@@ -33,6 +34,7 @@ initLibrary()
     initPhoneVideos();
     initStats();
     initSongStore();
+    initSpotify();
   })
   .catch((e) => {
     console.error(e);

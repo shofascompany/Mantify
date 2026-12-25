@@ -17,6 +17,7 @@ defineProps({
   playing: { type: Boolean, default: false },
   explicit: { type: Boolean, default: false },
   follow: { default: null }, // null: no follow button; true/false: show Follow / Following (for artists)
+  followWords: { type: Array, default: () => ['Follow', 'Following'] }, // the button's words, off and on
 });
 defineEmits(['open', 'play', 'menu', 'follow']);
 </script>
@@ -29,8 +30,8 @@ defineEmits(['open', 'play', 'menu', 'follow']);
         v-if="follow !== null"
         class="follow-btn"
         :class="{ on: follow }"
-        :title="follow ? 'Following' : 'Follow'"
-        :aria-label="follow ? `Unfollow ${title}` : `Follow ${title}`"
+        :title="followWords[follow ? 1 : 0]"
+        :aria-label="`${followWords[follow ? 1 : 0]}: ${title}`"
         @click.stop="$emit('follow')"
       >
         <Icon :name="follow ? 'check' : 'plus'" :size="16" />

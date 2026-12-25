@@ -66,6 +66,13 @@ Accounts live in a free [Supabase](https://supabase.com) project, so one account
 
 The **Continue with Google** button then works on the PC and in the Android app (it opens the phone's browser and comes back to Mantify). Google and email with the same address open the same account.
 
+## Spotify playlists
+
+**Your Library > Bring playlists from another app** copies the playlists you made on Spotify, and later new ones by themselves. Spotify asks for an app of your own first (the owner needs Premium; up to five more people can be added under User Management):
+
+1. On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), create an app and choose **Web API**. Under **Redirect URIs** add `mantify-playlists://callback`, `http://127.0.0.1:2000/my-playlists` and `http://127.0.0.1:5000/my-playlists`.
+2. Copy its **Client ID** (not the Client secret) into `src/lib/spotify.config.js`, then build again.
+
 ## Music player features
 
 - Library with search, sort, filters (Playlists, Artists, Albums, Downloaded), and grid or list view

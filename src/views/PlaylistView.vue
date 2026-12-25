@@ -251,7 +251,7 @@ onBeforeUnmount(() => recIo?.disconnect());
       <div v-else class="ph-cover"><CoverArt :liked="special === 'liked'" :downloads="special === 'downloads'" :phone="special === 'phone'" /></div>
 
       <div class="ph-info">
-        <span class="ph-kind desktop-only">{{ pl?.origin ? 'Public playlist' : 'Playlist' }}</span>
+        <span class="ph-kind desktop-only">{{ pl?.origin?.type !== 'spotify' && pl?.origin ? 'Public playlist' : 'Playlist' }}</span>
         <h1 class="ph-name" :class="{ long: name.length > 18, xlong: name.length > 36 }" :title="pl ? 'Edit details' : ''" @click="pl && editPlaylist(pl)">{{ name }}</h1>
         <p v-if="pl?.description" class="ph-desc">{{ pl.description }}</p>
         <p v-else-if="special === 'downloads'" class="ph-desc">Songs you can play without internet. They're saved on this device{{ isLoggedIn ? ' and in your account' : '' }}.</p>

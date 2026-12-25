@@ -400,7 +400,7 @@ const earlierByDay = computed(() => {
       <section v-if="showShelf(s) && (shelves[s.key].items.length || shelves[s.key].loading)" class="section">
         <div class="section-head">
           <h2 class="section-title">{{ s.title }}</h2>
-          <router-link :to="{ name: 'search', query: { q: s.q } }" class="section-link">Show all</router-link>
+          <router-link :to="s.type === 'playlists' ? '/ready-made' : { name: 'search', query: { q: s.q } }" class="section-link">Show all</router-link>
         </div>
 
         <div v-if="shelves[s.key].loading && !shelves[s.key].items.length" class="shelf">

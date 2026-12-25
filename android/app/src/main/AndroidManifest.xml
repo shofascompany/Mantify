@@ -30,6 +30,14 @@
                 <data android:scheme="com.mantify.app" android:host="login-callback" />
             </intent-filter>
 
+            <!-- "Connect to Spotify": the same, after allowing Mantify to read your playlists. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mantify-playlists" android:host="callback" />
+            </intent-filter>
+
         </activity>
 
         <!-- Keeps music playing with the screen off and shows the player in the notifications. -->

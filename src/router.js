@@ -15,6 +15,8 @@ import GenreView from './views/GenreView.vue';
 import WhatsNewView from './views/WhatsNewView.vue';
 import FollowedArtistsView from './views/FollowedArtistsView.vue';
 import WrappedView from './views/WrappedView.vue';
+import ReadyMadeView from './views/ReadyMadeView.vue';
+import SpotifyView from './views/SpotifyView.vue';
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -36,6 +38,8 @@ export const router = createRouter({
     { path: '/recents', name: 'recents', component: RecentsView, meta: { title: 'Listening history' } },
     { path: '/genre/:id', name: 'genre', component: GenreView, props: true },
     { path: '/video/:id', name: 'video', component: VideoView, props: true, meta: { keepAlive: true, fullBleed: true } },
+    { path: '/ready-made', name: 'ready-made', component: ReadyMadeView, meta: { title: 'Ready-made playlists' } },
+    { path: '/my-playlists', name: 'my-playlists', component: SpotifyView, meta: { title: 'Bring your playlists' } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },
     { path: '/account', name: 'account', component: AccountView, meta: { title: 'Account' } },
     { path: '/:pathMatch(.*)*', redirect: '/' },

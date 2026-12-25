@@ -119,6 +119,14 @@ const createMenu = () => newPlaylist();
         <span class="add-ic"><Icon name="plus" :size="24" /></span>
         <span>Create playlist</span>
       </button>
+      <router-link to="/ready-made" class="add-row">
+        <span class="add-ic"><Icon name="library" :size="22" /></span>
+        <span>Ready-made playlists</span>
+      </router-link>
+      <router-link to="/my-playlists" class="add-row">
+        <span class="add-ic"><Icon name="refresh" :size="22" /></span>
+        <span>Bring playlists from another app</span>
+      </router-link>
       <button v-if="phoneMusic.supported && phoneMusic.access !== 'granted'" class="add-row" @click="allowPhoneMusic">
         <span class="add-ic"><Icon name="phone" :size="22" /></span>
         <span>Show the music on this phone</span>

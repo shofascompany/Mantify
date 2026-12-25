@@ -4,7 +4,7 @@
 // bar, full-screen player, video controls, keyboard, lock screen) drives the same playback.
 import { reactive, computed, watch } from 'vue';
 import { getTrack, getAudio, markPlayed, coverUrl, updateTrack, resolveTrack, transient, recordPlay, webId } from './library.js';
-import { getCached, putCached, isCached } from './audioCache.js';
+import { getCached, putCached, isCached, hasCached } from './audioCache.js';
 import { toast, toastError, ui } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
@@ -308,7 +308,7 @@ async function load(i, { autoplay = true, startAt = 0, video } = {}) {
     if (t.youtubeId) {
       player.source = 'stream';
       // Played before? The song is kept on this device: play it from there, instantly and offline.
-      const cached = settings.autoCache ? await getCached(t.youtubeId) : null;
+      const cached = await getCached(t.youtubeId);
       if (token !== loadToken) return;
       if (cached) {
         objectUrl = URL.createObjectURL(cached);
@@ -485,16 +485,21 @@ async function fetchAhead(key, src) {
   ahead.set(key, entry);
   entry.loading = (async () => {
     try {
-      const res = await fetch(src, { signal: entry.ctrl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
+      // Already kept on this device? Then there is nothing to download.
+      const songId = /\/api\/stream\/([A-Za-z0-9_-]{11})/.exec(src)?.[1];
+      let blob = songId ? await getCached(songId) : null;
+      const kept = Boolean(blob);
+      if (!blob) {
+        const res = await fetch(src, { signal: entry.ctrl.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        blob = await res.blob();
+      }
       if (blob.size < 20000) throw new Error('too small');
       if (ahead.get(key) !== entry) return; // no longer wanted
       entry.size = blob.size;
       entry.url = URL.createObjectURL(blob);
       // A song loaded ahead is already a full file: keep it on this device so it stays instant later.
-      const sm = /\/api\/stream\/([A-Za-z0-9_-]{11})/.exec(src);
-      if (sm && settings.autoCache) putCached(sm[1], blob);
+      if (songId && !kept) putCached(songId, blob);
     } catch {
       entry.failed++;
     } finally {
@@ -509,7 +514,7 @@ async function fetchAhead(key, src) {
 // few seconds and only caches the song still playing, so quickly-skipped songs don't use data for nothing.
 const caching = new Set();
 function cacheStreamSoon(t) {
-  if (!settings.autoCache || !t?.youtubeId || t.downloaded || navigator.connection?.saveData) return;
+  if (!t?.youtubeId || t.downloaded || navigator.connection?.saveData) return;
   const id = t.youtubeId;
   if (caching.has(id)) return;
   caching.add(id);
@@ -540,11 +545,11 @@ function streamIdOf(x, video) {
   if (typeof x === 'string') return x;
   if ('youtubeId' in x) {
     if (!x.youtubeId) return null;
-    return video || !x.downloaded ? x.youtubeId : null;
+    return video || !(x.downloaded || hasCached(x.youtubeId)) ? x.youtubeId : null;
   }
   if (x.kind && x.kind !== 'song' && x.kind !== 'video') return null;
   const saved = getTrack(webId(x.id));
-  return !video && saved?.downloaded ? null : x.id;
+  return !video && (saved?.downloaded || hasCached(x.id)) ? null : x.id;
 }
 
 export function prepareStreams(list, { video = false, now = false } = {}) {

@@ -1,7 +1,7 @@
 <script setup>
 // Mantify Wrapped: your year in music as full-screen stories (tap right for the next one, left
 // for the one before, hold to pause), then a summary card. It comes out at the end of November each
-// year and stays through December; past years stay here. Built from your listening (see stats.js).
+// year and stays through December; past years can be opened then too. Built from your listening (see stats.js).
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -11,7 +11,8 @@ import { account, isLoggedIn } from '../store/account.js';
 import { library, getTrack, createPlaylist, findPlaylistByOrigin } from '../store/library.js';
 import { statsFor, yearsWithListening, buildWrapped, wrappedOpen, wrappedOpensOn, WRAPPED_MIN_MINUTES, flush } from '../store/stats.js';
 import { wantGenre } from '../store/genres.js';
-import { playTracks, player } from '../store/player.js';
+import { playTracks, player, play, pause, prepareStreams } from '../store/player.js';
+import { createSoundtrack } from '../lib/soundtrack.js';
 import { getArtistPage } from '../store/catalog.js';
 import { canReachServer } from '../store/net.js';
 import { toast, toastError } from '../store/ui.js';
@@ -46,9 +47,10 @@ async function open() {
   years.value = await yearsWithListening();
   const asked = Number(props.year);
   if (asked >= 2000 && asked <= thisYear) year.value = asked;
-  else year.value = wrappedOpen(thisYear) ? thisYear : years.value.find((y) => y < thisYear) || thisYear;
+  else year.value = thisYear;
 
   if (!wrappedOpen(year.value)) {
+    year.value = thisYear; // out of season: only the next one is announced
     soFarMinutes.value = Math.round((await statsFor(thisYear)).ms / 60000);
     phase.value = 'soon';
     return;
@@ -68,6 +70,7 @@ async function open() {
   index.value = 0;
   progress.value = 0;
   phase.value = 'story';
+  startMusic();
   startTimer();
 }
 onMounted(open);
@@ -171,6 +174,7 @@ function pointerUp(e) {
     return;
   }
   if (e.target.closest('button, a')) return;
+  playHeard(); // if the browser wanted a tap before any sound, this was it
   const left = e.clientX < window.innerWidth * 0.3;
   go(left ? -1 : 1);
 }
@@ -193,6 +197,50 @@ function close() {
   else router.push('/');
 }
 
+// ---------- the music: your own top songs play behind the stories ----------
+const muted = ref(false);
+const hidden = ref(document.hidden);
+let music = null;
+let resumeAfter = false; // something was playing when Wrapped opened: it goes on afterwards
+const canSound = (s) => Boolean(s && (s.yt || (s.src === 'phone' && s.mid) || getTrack(s.id)?.downloaded));
+const sounding = computed(() => (wrapped.value?.allSongs || []).slice(0, 15).filter(canSound));
+/** The song behind a slide: each one covers a pair of slides, and your top song and artist get their own. */
+function songFor(slide) {
+  const top = sounding.value;
+  const pick = (i) => top[i] || top[0] || null;
+  if (slide === 'song' || slide === 'songs') return canSound(wrapped.value.topSongs[0]) ? wrapped.value.topSongs[0] : pick(0);
+  if (slide === 'artist' || slide === 'artists') return canSound(topArtistSong.value) ? topArtistSong.value : pick(0);
+  if (slide === 'genres' || slide === 'discover') return pick(2);
+  if (slide === 'personality' || slide === 'summary') return pick(3);
+  return pick(1);
+}
+const heard = computed(() => {
+  const on = phase.value === 'story' && !paused.value && !muted.value && !hidden.value && !player.playing;
+  return on && wrapped.value ? songFor(current.value) : null;
+});
+function startMusic() {
+  if (player.playing) {
+    resumeAfter = true;
+    pause();
+  }
+  music?.close();
+  music = createSoundtrack();
+  const songs = [...new Map(slides.value.map(songFor).filter(Boolean).map((s) => [s.id, trackFor(s)])).values()];
+  prepareStreams(songs);
+  playHeard();
+  music.prepare(songs);
+}
+const playHeard = () => music?.show(heard.value ? trackFor(heard.value) : null);
+watch(() => heard.value?.id, playHeard);
+const onHide = () => (hidden.value = document.hidden);
+document.addEventListener('visibilitychange', onHide);
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onHide);
+  music?.close();
+  music = null;
+  if (resumeAfter && !player.playing) play();
+});
+
 // ---------- words ----------
 const fmt = (n) => Number(n || 0).toLocaleString();
 const hourLabel = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
@@ -213,6 +261,7 @@ const savedList = computed(() => findPlaylistByOrigin(`wrapped-${year.value}`));
 function playTop(startAt = 0) {
   if (!topItems.value.length) return;
   paused.value = true;
+  resumeAfter = false;
   playTracks(topItems.value, startAt, { type: 'wrapped', name: `Your Top Songs ${year.value}` });
 }
 async function saveTop() {
@@ -255,6 +304,7 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
       </div>
       <header class="w-head">
         <span class="w-brand"><img src="/icon.svg" alt="" /> Wrapped {{ year }}</span>
+        <button v-if="sounding.length" class="w-btn" :aria-label="muted ? 'Turn the music on' : 'Turn the music off'" @click="muted = !muted"><Icon :name="muted ? 'volume-mute' : 'volume'" :size="18" /></button>
         <button class="w-btn" :aria-label="paused ? 'Resume' : 'Pause'" @click="paused = !paused"><Icon :name="paused ? 'play' : 'pause'" :size="18" /></button>
         <button class="w-btn" aria-label="Close" @click="close"><Icon name="close" :size="20" /></button>
       </header>

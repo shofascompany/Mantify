@@ -2,13 +2,13 @@
 // Settings, grouped like the phone app: your profile, playback, downloads, the music on this phone,
 // storage, Wrapped and about. Mantify connects by itself (to its own engine in the Android app, to
 // the server it was opened from on a computer), so there is nothing to set up.
-import { ref, onMounted } from 'vue';
+import { onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import { settings } from '../store/settings.js';
-import { cacheCount, clearCache } from '../store/audioCache.js';
+import { songStore, refreshSongStore, clearSongStore } from '../store/songStore.js';
 import { canMakeWrapped } from '../store/stats.js';
 import { library, onDeviceCount, phoneTracks, removeLocalFile } from '../store/library.js';
 import { account, isLoggedIn } from '../store/account.js';
@@ -44,18 +44,16 @@ async function lookAgain() {
   toast(phoneMusic.error || `${plural(phoneTracks.value.length, 'song')} on this phone`);
 }
 
-const cachedCount = ref(0);
-onMounted(async () => (cachedCount.value = await cacheCount().catch(() => 0)));
+onMounted(() => refreshSongStore().catch(() => {}));
 async function clearCached() {
   const ok = await confirmDialog({
     title: 'Clear instant-play songs?',
-    message: 'This removes the songs Mantify kept automatically so they played instantly and offline. Your downloads and playlists are not touched. Songs are kept again as you play them.',
+    message: 'This removes the songs Mantify kept automatically so they played instantly and offline. Your downloads and playlists are not touched. Your songs are loaded again the next time you open Mantify.',
     confirmText: 'Clear',
     danger: true,
   });
   if (!ok) return;
-  await clearCache();
-  cachedCount.value = 0;
+  await clearSongStore();
   toast('Instant-play songs cleared');
 }
 </script>
@@ -122,10 +120,14 @@ async function clearCached() {
     <div class="card">
       <div class="row">
         <div class="grow">
-          <div class="label">Songs kept for instant play</div>
-          <div class="sub">Songs you play are kept on this device, so they start instantly and work offline. The oldest make way for new ones. {{ plural(cachedCount, 'song') }} kept.</div>
+          <div class="label">Your songs, ready to play</div>
+          <div class="sub">
+            Liked Songs, your playlists and what you play most load onto this device by themselves over Wi-Fi, so they start at once and work offline.
+            <template v-if="songStore.total">{{ songStore.ready }} of {{ plural(songStore.total, 'song') }} ready.</template>
+            <template v-if="songStore.full && songStore.ready < songStore.total"> The space for them is full.</template>
+          </div>
         </div>
-        <button class="btn btn-outline btn-sm" :disabled="!cachedCount" @click="clearCached">Clear</button>
+        <button class="btn btn-outline btn-sm" @click="clearCached">Clear</button>
       </div>
     </div>
 

@@ -48,6 +48,7 @@ function open() {
       <div class="m-title ellipsis">{{ t.title }}</div>
       <div class="m-artist ellipsis">
         <Icon v-if="dl?.state === 'done'" name="download-done" :size="11" class="accent-text dl" />
+        <span v-else-if="dl?.state === 'working'" class="dl dl-pct">{{ Math.round(dl.pct * 100) }}%</span>
         {{ player.video ? 'Video · ' : '' }}{{ t.artist }}
       </div>
     </div>
@@ -105,6 +106,11 @@ function open() {
 }
 .dl {
   flex: none;
+}
+.dl-pct {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .m-btn {
   width: 40px;

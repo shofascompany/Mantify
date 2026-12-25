@@ -357,17 +357,25 @@ function mergeInto(a, b) {
 // ---------- the Wrapped itself ----------
 export const WRAPPED_MIN_MINUTES = 20;
 
-/** True once this account has listened enough this year for a Wrapped (all its devices together).
- *  Used to hide the Wrapped links until there's something to show. */
-export const canMakeWrapped = computed(() => (stats.loaded[new Date().getFullYear()]?.ms || 0) >= WRAPPED_MIN_MINUTES * 60000);
+/** True when Wrapped should be offered: it is the season (late November and December) and this account
+ *  has listened enough this year, on all its devices together. Every link to Wrapped uses this. */
+export const canMakeWrapped = computed(() => wrappedOpen(new Date().getFullYear()) && (stats.loaded[new Date().getFullYear()]?.ms || 0) >= WRAPPED_MIN_MINUTES * 60000);
 
-/** Loads this year's totals at startup, so canMakeWrapped is right from the first screen. */
-export async function initStats() {
-  await statsFor(new Date().getFullYear()).catch(() => {});
+/** Loads this year's totals at startup and after logging in or out, so canMakeWrapped is right. */
+export function initStats() {
+  const read = () => statsFor(new Date().getFullYear()).catch(() => {});
+  read();
+  watch(
+    () => account.user?.email,
+    () => {
+      stats.loaded = {};
+      setTimeout(read, 1500); // what was played before logging in is added to the account first
+    },
+  );
 }
 
-// Wrapped comes out at the end of November (the 24th) and stays all December; past years are always
-// there. Change WRAPPED_FROM_MONTH / WRAPPED_FROM_DAY to move the date.
+// Wrapped comes out at the end of November (the 24th) and stays all December. The rest of the year it
+// is not shown at all, past years included. Change WRAPPED_FROM_MONTH / WRAPPED_FROM_DAY to move the date.
 const WRAPPED_FROM_MONTH = 10; // November (0 = January)
 const WRAPPED_FROM_DAY = 24;
 
@@ -376,12 +384,10 @@ export function wrappedOpensOn(year) {
   return new Date(year, WRAPPED_FROM_MONTH, WRAPPED_FROM_DAY);
 }
 
-/** True once a year's Wrapped is available (late November through December, and all past years). */
+/** True while a year's Wrapped can be opened: only from late November to the end of December. */
 export function wrappedOpen(year, now = new Date()) {
   const y = now.getFullYear();
-  if (year < y) return true;
-  if (year > y) return false;
-  return now >= wrappedOpensOn(y);
+  return year <= y && now >= wrappedOpensOn(y);
 }
 
 const PERSONALITIES = [

@@ -22,7 +22,8 @@ const dl = computed(() => (t.value ? downloadStatus(t.value.id) : { state: 'none
 const where = computed(() => {
   if (!t.value) return '';
   if (dl.value.state === 'done') return 'On this device';
-  if (dl.value.state === 'working' || dl.value.state === 'queued') return dl.value.label;
+  if (dl.value.state === 'working') return `${dl.value.label} ${Math.round(dl.value.pct * 100)}%`;
+  if (dl.value.state === 'queued') return dl.value.label;
   if (dl.value.state === 'error') return dl.value.error || 'Download failed';
   if (t.value.source === 'web') return 'Streaming · download to play offline';
   return '';

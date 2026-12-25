@@ -52,7 +52,8 @@ function coverClick() {
           <div class="title ellipsis" :title="currentTrack.title">{{ currentTrack.title }}</div>
           <div class="artist ellipsis">
             <Icon v-if="dl?.state === 'done'" name="download-done" :size="12" class="accent-text dl" />
-            <span v-else-if="dl?.state === 'working' || dl?.state === 'queued'" class="mini-spin dl"></span>
+            <span v-else-if="dl?.state === 'working'" class="dl dl-pct">{{ Math.round(dl.pct * 100) }}%</span>
+            <span v-else-if="dl?.state === 'queued'" class="mini-spin dl"></span>
             <span v-if="currentTrack.explicit" class="explicit">E</span>{{ currentTrack.artist }}
           </div>
         </div>
@@ -189,6 +190,11 @@ function coverClick() {
 .dl {
   margin-right: 5px;
   flex: none;
+}
+.dl-pct {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .mini-spin {
   width: 11px;

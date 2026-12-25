@@ -110,7 +110,8 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
           </div>
           <div class="tl-artist ellipsis">
             <Icon v-if="dl(t).state === 'done'" name="download-done" :size="13" class="st done" />
-            <span v-else-if="dl(t).state === 'working' || dl(t).state === 'queued'" class="st mini-spin"></span>
+            <span v-else-if="dl(t).state === 'working'" class="st dl-pct">{{ Math.round(dl(t).pct * 100) }}%</span>
+            <span v-else-if="dl(t).state === 'queued'" class="st mini-spin"></span>
             <Icon v-if="t.kind === 'video'" name="video" :size="13" class="st vid" />
             <span v-if="t.explicit" class="explicit">E</span><ArtistLinks :item="t" class="ellipsis" />
           </div>
@@ -269,6 +270,11 @@ const menu = (e, t, i) => openTrackMenu(e, t, { playlistId: props.playlistId, in
 }
 .st.vid {
   color: var(--muted);
+}
+.dl-pct {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .mini-spin {
   width: 12px;

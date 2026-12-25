@@ -1,16 +1,23 @@
 // Automatic audio cache (like Spotify's): a song you play is kept on this device, so playing it again
 // starts instantly and works offline. The cache is size-limited; the least recently played songs are
-// dropped first. It fills itself from the songs you play and the ones loaded ahead - nothing to manage.
+// dropped first. It fills itself from the songs you play, the ones loaded ahead, and your own library
+// (store/songStore.js) - nothing to manage.
 // Downloaded songs (the Download button) are separate and are never dropped.
 import * as db from '../lib/db.js';
-import { settings } from './settings.js';
 
 const STORE = 'streamcache';
 const INDEX_KEY = 'streamCacheIndex'; // [{ id, size, at }] kept in meta, so we never load blobs to tidy up
 const MIN_BYTES = 20000; // ignore tiny/empty responses
-const DEFAULT_CAP = 1024 * 1024 * 1024; // 1 GB
+const GB = 1024 * 1024 * 1024;
+const MAX_CAP = 3 * GB; // several hundred songs
 
-const cap = () => Math.max(100 * 1024 * 1024, (settings.audioCacheMB || 1024) * 1024 * 1024) || DEFAULT_CAP;
+// Up to 3 GB, but never more than half of the space this device lets the app use.
+let capBytes = 0;
+async function cap() {
+  if (capBytes) return capBytes;
+  const { quota = 0 } = (await navigator.storage?.estimate?.().catch(() => null)) || {};
+  return (capBytes = quota ? Math.min(MAX_CAP, quota / 2) : GB);
+}
 
 let idx = null; // id -> { size, at }
 let saveTimer = null;
@@ -62,15 +69,25 @@ export async function isCached(id) {
   return idx.has(id);
 }
 
-/** Keeps a song's audio on this device, dropping the least recently played ones to stay under the cap. */
+/** The same, answered at once (false until the list has been read at start-up). */
+export const hasCached = (id) => Boolean(idx?.has(id));
+
+/** True while there is room for more songs without dropping any. */
+export async function hasRoom() {
+  await load();
+  return total() < (await cap()) * 0.95;
+}
+
+/** Keeps a song's audio on this device, dropping the least recently played ones to stay under the cap.
+ *  Returns false when it could not be kept (the device is out of space). */
 export async function putCached(id, blob) {
-  if (!id || !blob || blob.size < MIN_BYTES) return;
+  if (!id || !blob || blob.size < MIN_BYTES) return false;
   await load();
   try {
     await db.put(STORE, { id, blob, size: blob.size, at: Date.now() });
     idx.set(id, { size: blob.size, at: Date.now() });
     let t = total();
-    const limit = cap();
+    const limit = await cap();
     if (t > limit) {
       for (const [vid] of [...idx.entries()].sort((a, b) => a[1].at - b[1].at)) {
         if (t <= limit) break;
@@ -81,15 +98,10 @@ export async function putCached(id, blob) {
       }
     }
     persistIndex();
+    return true;
   } catch {
-    // Out of space or storage blocked: not fatal, the song just won't be cached.
+    return false; // out of space or storage blocked: not fatal, the song just streams
   }
-}
-
-/** How big the cache is now, in bytes. */
-export async function cacheSize() {
-  await load();
-  return total();
 }
 
 /** How many songs are cached. */

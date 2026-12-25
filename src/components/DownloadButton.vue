@@ -31,8 +31,11 @@ const title = computed(() => {
   if (s.state === 'error') return s.error || 'Download failed. Tap to try again';
   return 'Download';
 });
-const R = 9;
+const R = 10.5;
 const C = 2 * Math.PI * R;
+// The percentage sits inside the ring, so the ring is never too small to read it.
+const ring = computed(() => Math.max(32, props.size));
+const pct = computed(() => Math.round((status.value.pct || 0) * 100));
 
 function click() {
   const s = status.value.state;
@@ -44,8 +47,8 @@ function click() {
 
 <template>
   <button class="dlb" :class="[variant, status.state]" :title="title" :aria-label="title" @click.stop="click">
-    <span v-if="busy" class="ring" :style="{ width: `${size}px`, height: `${size}px` }">
-      <svg viewBox="0 0 24 24" :width="size" :height="size">
+    <span v-if="busy" class="ring" :style="{ width: `${ring}px`, height: `${ring}px` }">
+      <svg viewBox="0 0 24 24" :width="ring" :height="ring">
         <circle cx="12" cy="12" :r="R" class="track" />
         <circle
           cx="12"
@@ -56,13 +59,14 @@ function click() {
           :stroke-dasharray="C"
           :stroke-dashoffset="status.state === 'queued' || status.pct < 0.02 ? C * 0.75 : C * (1 - status.pct)"
         />
-        <rect x="9" y="9" width="6" height="6" rx="1" class="stop" />
+        <rect v-if="status.state === 'queued'" x="9" y="9" width="6" height="6" rx="1" class="stop" />
       </svg>
+      <span v-if="status.state === 'working'" class="num">{{ pct }}%</span>
     </span>
     <Icon v-else-if="status.state === 'done'" name="download-done" :size="size" />
     <Icon v-else-if="status.state === 'error'" name="refresh" :size="size" />
     <Icon v-else name="download-circle" :size="size" />
-    <span v-if="variant === 'pill'" class="lbl">{{ label }}</span>
+    <span v-if="variant === 'pill' && status.state !== 'working'" class="lbl">{{ label }}</span>
   </button>
 </template>
 
@@ -92,6 +96,21 @@ function click() {
 }
 .dlb.error {
   color: var(--danger);
+}
+.ring {
+  position: relative;
+  flex: none;
+}
+.num {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
 }
 .ring svg {
   display: block;

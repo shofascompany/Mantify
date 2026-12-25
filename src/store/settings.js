@@ -12,8 +12,6 @@ export const settings = reactive({
   libraryFilter: saved.libraryFilter ?? 'all', // all | playlists | downloaded
   librarySort: saved.librarySort ?? 'recents', // recents | added | alpha
   autoplay: saved.autoplay ?? true, // when the queue runs out, keep playing similar songs
-  autoCache: saved.autoCache ?? true, // keep songs you play on this device, so they replay instantly and offline
-  audioCacheMB: saved.audioCacheMB ?? 1024, // how much space the automatic cache may use
 });
 
 watch(settings, () => localStorage.setItem(KEY, JSON.stringify(settings)), { deep: true });

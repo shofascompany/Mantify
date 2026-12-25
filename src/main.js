@@ -13,6 +13,7 @@ import { initAudioOutput } from './store/audioOutput.js';
 import { initDevices } from './store/devices.js';
 import { initPhoneVideos } from './store/phoneVideos.js';
 import { initStats } from './store/stats.js';
+import { initSongStore } from './store/songStore.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
@@ -31,6 +32,7 @@ initLibrary()
     initDevices();
     initPhoneVideos();
     initStats();
+    initSongStore();
   })
   .catch((e) => {
     console.error(e);

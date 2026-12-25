@@ -93,7 +93,11 @@ const downloadable = computed(() => tracks.value.filter((t) => t.youtubeId || t.
 const doneCount = computed(() => tracks.value.filter((t) => t.downloaded).length);
 const busyCount = computed(() => tracks.value.filter((t) => ['queued', 'working'].includes(downloadStatus(t.id).state)).length);
 const allDone = computed(() => tracks.value.length > 0 && doneCount.value === tracks.value.length);
-const dlPct = computed(() => (tracks.value.length ? doneCount.value / tracks.value.length : 0));
+// The whole list's progress, counting how far the song downloading now has got.
+const dlPct = computed(() => {
+  const list = tracks.value;
+  return list.length ? list.reduce((s, t) => s + (t.downloaded ? 1 : downloadStatus(t.id).pct || 0), 0) / list.length : 0;
+});
 function toggleDownload() {
   if (allDone.value || (busyCount.value === 0 && doneCount.value > 0 && doneCount.value === downloadable.value.length)) return removeAllDownloads(tracks.value, `“${name.value}”`);
   downloadAll(tracks.value);
@@ -279,7 +283,8 @@ onBeforeUnmount(() => recIo?.disconnect());
             <circle cx="18" cy="18" r="15" class="ring-bg" />
             <circle cx="18" cy="18" r="15" class="ring-fg" :style="{ strokeDashoffset: 94.25 * (1 - dlPct) }" />
           </svg>
-          <Icon :name="allDone ? 'download-done' : busyCount ? 'stop' : 'download-circle'" :size="busyCount ? 14 : 32" />
+          <span v-if="busyCount" class="dl-num">{{ Math.round(dlPct * 100) }}%</span>
+          <Icon v-else :name="allDone ? 'download-done' : 'download-circle'" :size="32" />
         </button>
         <button v-if="pl" class="icon-btn big" :title="`More options for ${name}`" @click="openPlaylistMenu($event, pl)"><Icon name="more" :size="32" /></button>
         <button
@@ -328,7 +333,7 @@ onBeforeUnmount(() => recIo?.disconnect());
         <template v-else-if="special === 'downloads'">
           <Icon name="download-circle" :size="56" class="empty-icon" />
           <h3>Download songs to listen offline</h3>
-          <p class="muted">Tap Download on any song or playlist. Each song is saved as a 320 kbps MP3.</p>
+          <p class="muted">Tap Download on any song or playlist to keep it on this device.</p>
           <button class="btn btn-white" @click="router.push({ name: 'search' })">Find songs</button>
         </template>
         <template v-else-if="special === 'phone'">
@@ -531,6 +536,13 @@ onBeforeUnmount(() => recIo?.disconnect());
 }
 .dl-toggle.done {
   color: var(--accent);
+}
+.dl-num {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fff;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
 }
 .ring {
   position: absolute;

@@ -12,7 +12,7 @@ import { library, history, findPlaylistByOrigin, createPlaylist } from './librar
 import { getSimilar, getArtistPage } from './catalog.js';
 import { canReachServer } from './net.js';
 import { toast } from './ui.js';
-import { artistNames, songKey, diversify } from './radio.js';
+import { artistNames, songKey, diversify } from './songs.js';
 import { genreOf, wantGenre } from './genres.js';
 
 const KEY = 'mantify.mixes';

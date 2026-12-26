@@ -40,6 +40,14 @@ GitHub builds a new APK whenever app files change on `main` (see [.github/workfl
 - **Song radio**: a song or video you play from search starts a queue of about 25 similar songs, each by a different artist, so you discover new musicians. Any song's menu has **Go to song radio** too.
 - **Autoplay**: when the queue is about to run out, Mantify adds more similar songs so the music doesn't stop. Turn it off in **Settings > Playback**.
 - **Smart Shuffle**: tap the shuffle button twice. Mantify mixes recommendations (marked with a sparkle) into the playlist you're shuffling. Tap again to turn it off and remove them.
+- **DJ**: in the side panel (on phones: tap your picture). Choose a song and 99 songs with the same vibe line up behind it, with new ones added as they play. **Auto DJ** mixes each one into the next on the beat. It picks from 11 transitions depending on the two songs, leaves a song at a good moment (*Switch*: Best moment, Quick or Whole song), and can add effects, sounds and shouts. *Smooth* only mixes, *Club* adds builds and drops, *Wild* does the most.
+  - **Sets**: over 100 ready-made ones (birthdays, parties, amapiano, seasons, worship…), or type any occasion.
+  - **Decks**, **Pads**, **Effects**, **Beats**, **Lyrics**: two decks with a mixer, marks, loops, rolls, slices and jumps, 43 effects (up to three at once on each deck), a beat machine that follows the song, and the words. Loops let go by themselves after the number of rounds you choose; rolls stop when you let go of the pad.
+  - Any song from search, your playlists, your downloads or your phone can go on a deck, and the ⊕ next to a song adds it to a playlist.
+  - Keys: space plays, A and B play a deck, M mixes now, the arrows move the crossfader, 1-4 and 7-0 are marks.
+  - Where the sounds come from: [public/dj-sounds/README.md](public/dj-sounds/README.md).
+- **Lyrics**: the microphone button in the player. They follow the song, and tapping a line jumps there. They come from the free library [LRCLIB](https://lrclib.net), which only receives the artist and title.
+- **Your devices**: one account plays one song on one device. Open the devices button to move the music, or change the song and volume from any of them.
 - **Artists and albums**: tap an artist's name to open their page: popular songs, discography, videos, playlists they're on and similar artists. **Follow** them and they appear in Your Library.
 - **What's New**: the bell at the top shows new songs and albums from the artists you follow. Mantify checks for new releases every 30 minutes while it's open, and tells you when something new comes out.
 - **Download**: tap **Download** next to a song. Mantify converts it to a 320 kbps MP3 with its title, artist and cover, and saves it to your library and your Downloads folder (you can turn that off in Settings). You need to be logged in to download.

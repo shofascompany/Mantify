@@ -118,6 +118,7 @@ function coverClick() {
       >
         <Icon name="video" :size="16" />
       </button>
+      <button class="icon-btn" :class="{ active: currentTrack && ui.panel === 'lyrics' }" title="Lyrics" :disabled="!currentTrack" @click="togglePanel('lyrics')"><Icon name="lyrics" :size="16" /></button>
       <button class="icon-btn" :class="{ active: currentTrack && ui.panel === 'queue' }" title="Queue" :disabled="!currentTrack" @click="togglePanel('queue')"><Icon name="queue" :size="16" /></button>
       <button class="icon-btn" :class="{ active: currentTrack && ui.panel === 'sound' }" :title="sleeping ? 'Sleep timer is on' : 'Equalizer, speed & sleep timer'" :disabled="!currentTrack" @click="togglePanel('sound')">
         <Icon :name="sleeping ? 'moon' : 'sliders'" :size="16" />

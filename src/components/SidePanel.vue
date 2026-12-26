@@ -6,8 +6,9 @@ import Icon from './Icon.vue';
 import QueuePanel from './QueuePanel.vue';
 import SoundPanel from './SoundPanel.vue';
 import NowPlayingPanel from './NowPlayingPanel.vue';
+import LyricsPanel from './LyricsPanel.vue';
 import { ui } from '../store/ui.js';
-import { player } from '../store/player.js';
+import { player, currentTrack, seek } from '../store/player.js';
 
 const props = defineProps({
   view: { type: String, default: null }, // defaults to ui.panel
@@ -19,6 +20,7 @@ const which = computed(() => props.view || ui.panel);
 const title = computed(() => {
   if (which.value === 'queue') return 'Queue';
   if (which.value === 'sound') return 'Sound';
+  if (which.value === 'lyrics') return 'Lyrics';
   return player.context?.name || 'Now playing';
 });
 function close() {
@@ -38,6 +40,7 @@ function close() {
       <div class="panel-body">
         <QueuePanel v-if="which === 'queue'" />
         <SoundPanel v-else-if="which === 'sound'" />
+        <LyricsPanel v-else-if="which === 'lyrics'" :track="currentTrack" :time="player.currentTime" :big="floating" @seek="seek" />
         <NowPlayingPanel v-else />
       </div>
     </aside>
@@ -77,6 +80,10 @@ function close() {
   padding: 4px 16px 20px;
 }
 
+.is-lyrics .panel-body {
+  overflow: hidden;
+  padding-bottom: 0;
+}
 /* Over the full-screen player (phones and desktop) the panel is a sheet / drawer. */
 .panel-wrap.floating {
   position: fixed;
@@ -110,6 +117,9 @@ function close() {
     border-radius: 12px 12px 0 0;
     padding-bottom: var(--safe-b);
     animation: in-up 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .floating .panel.is-lyrics {
+    height: 88dvh;
   }
 }
 @keyframes fade {

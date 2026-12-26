@@ -112,7 +112,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <AppSidebar class="sidebar desktop-only" />
 
     <main ref="mainEl" class="main" @scroll.passive="onScroll">
-      <PageTop v-if="route.name !== 'video'" />
+      <PageTop v-if="!['video', 'dj'].includes(route.name)" />
       <router-view v-slot="{ Component }">
         <keep-alive :max="3" :include="['SearchView', 'VideoView']">
           <component :is="Component" :key="viewKey()" />
@@ -123,8 +123,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <SidePanel v-if="ui.panel && currentTrack && !ui.isMobile" class="panel" />
 
     <PlayerBar class="player desktop-only" />
-    <MiniPlayer v-if="currentTrack && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
-    <MobileNav class="mobile-only" />
+    <MiniPlayer v-if="currentTrack && route.name !== 'dj' && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
+    <MobileNav v-if="route.name !== 'dj'" class="mobile-only" />
 
     <Transition name="slide-up">
       <NowPlaying v-if="ui.nowPlaying && currentTrack" />

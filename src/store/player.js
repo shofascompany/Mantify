@@ -747,6 +747,15 @@ export const pause = () => {
   clearTimeout(resumeTimer);
   el.pause();
 };
+/** Something else makes the sound now (the DJ page): stop, also a song that is only just loading. */
+export function standDown() {
+  if (remote || !player.loading) return player.playing && pause();
+  pause();
+  loadToken++;
+  el.removeAttribute('src'); // play() loads it again
+  el.load();
+  Object.assign(player, { playing: false, loading: false, waiting: false });
+}
 export const toggle = () => ((remote ? !player.playing : el.paused) ? play() : pause());
 
 /** Plays a list of track ids, starting at startIndex. options.video: show videos. */
@@ -1248,8 +1257,34 @@ async function nativeArtwork(t) {
     return null;
   }
 }
+// The DJ page (store/dj.js) borrows the notification while its decks play.
+let lent = null;
+let lentShown = null;
+export function lendControls(handlers) {
+  lent = handlers;
+  lentShown = null;
+  nativeArtFor = null;
+  if (!handlers) nativeSync();
+}
+const borrowed = () => Boolean(lent) && !player.playing;
+lendControls.show = async (s) => {
+  lentShown = s;
+  if (!MantifyMedia || !borrowed()) return;
+  const { track, ...rest } = s;
+  let artwork;
+  if (nativeArtFor !== track.id) {
+    nativeArtFor = track.id;
+    artwork = await nativeArtwork(track);
+    if (lentShown?.track.id !== track.id) return;
+  }
+  const data = { title: track.title || 'Mantify', artist: track.artist || '', album: track.album || '', ...rest, ...lentShown, canPrev: true, canNext: true };
+  delete data.track;
+  if (artwork !== undefined) data.artwork = artwork;
+  MantifyMedia.update(data).catch(() => {});
+};
+
 async function nativeSync() {
-  if (!MantifyMedia || remote) return;
+  if (!MantifyMedia || remote || borrowed()) return;
   const t = currentTrack.value;
   if (!t) {
     nativeArtFor = null;
@@ -1279,6 +1314,7 @@ async function nativeSync() {
 }
 if (MantifyMedia) {
   MantifyMedia.addListener('action', ({ action, position }) => {
+    if (borrowed()) return action === 'seekto' ? lent.seek(position) : lent[action]?.();
     if (action === 'play') play();
     else if (action === 'pause') pause();
     else if (action === 'next') next();
@@ -1314,11 +1350,11 @@ function updatePosition() {
 }
 if (ms) {
   const handlers = {
-    play: () => play(),
-    pause: () => pause(),
+    play: () => (borrowed() ? lent.play() : play()),
+    pause: () => (borrowed() ? lent.pause() : pause()),
     stop: () => pause(),
     previoustrack: () => prev(),
-    nexttrack: () => next(),
+    nexttrack: () => (borrowed() ? lent.next() : next()),
     seekbackward: (d) => seekBy(-(d.seekOffset || 10)),
     seekforward: (d) => seekBy(d.seekOffset || 10),
     seekto: (d) => seek(d.seekTime),

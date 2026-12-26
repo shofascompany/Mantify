@@ -8,7 +8,8 @@ import CoverArt from './CoverArt.vue';
 import VideoStage from './VideoStage.vue';
 import DownloadButton from './DownloadButton.vue';
 import GenreTag from './GenreTag.vue';
-import { player, currentTrack, upNext, hasVideo, setVideoMode, jumpTo } from '../store/player.js';
+import LyricsPanel from './LyricsPanel.vue';
+import { player, currentTrack, upNext, hasVideo, setVideoMode, jumpTo, seek } from '../store/player.js';
 import { downloadStatus } from '../store/downloads.js';
 import { widePictureUrl } from '../store/library.js';
 import { ui } from '../store/ui.js';
@@ -64,6 +65,14 @@ const sourceLabel = { device: 'Playing from this device', phone: 'Playing from y
         <DownloadButton :track="t" variant="pill" />
       </div>
       <div class="source muted">{{ sourceLabel[player.source] || '' }}</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">Lyrics</div>
+        <button class="link-btn" @click="ui.panel = 'lyrics'">Show all</button>
+      </div>
+      <LyricsPanel class="words" :track="t" :time="player.currentTime" @seek="seek" />
     </div>
 
     <div class="card">
@@ -174,6 +183,10 @@ const sourceLabel = { device: 'Playing from this device', phone: 'Playing from y
 .source {
   font-size: 12px;
   margin-top: 10px;
+}
+.words {
+  height: 190px;
+  margin-top: 8px;
 }
 .link-btn {
   font-size: 14px;

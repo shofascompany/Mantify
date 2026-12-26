@@ -45,7 +45,7 @@ const norm = (s) =>
     .trim();
 
 /** The main artist and the bare song title, from a saved track or a catalog item. */
-function parts(t) {
+export function songParts(t) {
   if (!t) return null;
   let artist = (Array.isArray(t.artists) && t.artists[0]?.name) || String(t.artist || t.channel || '').split(/\s*(?:,|&|\bx\b|\bfeat\.?|\bft\.?|•)\s*/i)[0];
   let title = String(t.title || t.name || '');
@@ -73,14 +73,14 @@ const tidyGenre = (g) => {
 export function genreOf(t) {
   if (!t) return '';
   if (t.genre) return tidyGenre(t.genre);
-  const p = parts(t);
+  const p = songParts(t);
   return p ? known[p.key] || '' : '';
 }
 
 /** True once the song has been looked up (even when no genre was found). */
 export function genreLooked(t) {
   if (t?.genre) return true;
-  const p = parts(t);
+  const p = songParts(t);
   return Boolean(p && p.key in known);
 }
 
@@ -93,7 +93,7 @@ let pausedUntil = 0;
 /** Asks for a song's genre to be looked up (when it isn't known yet). */
 export function wantGenre(t) {
   if (!t || t.genre || t.source === 'device') return;
-  const p = parts(t);
+  const p = songParts(t);
   if (!p || p.key in known || asked.has(p.key)) return;
   const i = waiting.findIndex((w) => w.key === p.key);
   if (i >= 0) waiting.splice(i, 1);

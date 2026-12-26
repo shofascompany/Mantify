@@ -9,7 +9,7 @@ export const ui = reactive({
   toasts: [],
   modal: null, // { kind, ...options, resolve }
   menu: null, // { x, y, title, subtitle, items }
-  panel: localStorage.getItem(PANEL_KEY) || 'nowplaying', // right side: nowplaying | queue | sound | null
+  panel: localStorage.getItem(PANEL_KEY) || 'nowplaying', // right side: nowplaying | lyrics | queue | sound | null
   nowPlaying: false, // full-screen player
   devices: false, // the card with your devices
   drawer: false, // phones: the side menu that opens from your picture

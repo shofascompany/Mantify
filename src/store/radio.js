@@ -1,92 +1,16 @@
 // Similar music: song radio (play something from search and a queue of similar songs by other
 // musicians follows), Autoplay (when the queue runs out, similar songs keep coming) and Smart Shuffle
-// (shuffle with recommended songs mixed in between yours). Recommendations come from the catalog
-// through the Mantify server; this file picks a varied set from them.
+// (shuffle with recommended songs mixed in between yours). What counts as similar is decided in vibe.js:
+// other songs and other words, but the same feel.
 import { watch, toRaw } from 'vue';
+import { similarVibe } from './vibe.js';
+import { artistNames, songKey } from './songs.js';
 import { player, isRemote, playTracks, addToQueue, idsFor, insertRecommended, removeRecommended, setSmartHooks } from './player.js';
 import { getTrack, resolveTrack } from './library.js';
-import { getSimilar } from './catalog.js';
 import { settings } from './settings.js';
 import { canReachServer } from './net.js';
 import { toast } from './ui.js';
 import { plural } from '../lib/format.js';
-
-// ---------- telling songs and musicians apart ----------
-const norm = (s) =>
-  String(s || '')
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-/** The musicians on a song or catalog item (names, lower case). */
-export function artistNames(x) {
-  if (!x) return [];
-  if (Array.isArray(x.artists) && x.artists.length) return x.artists.map((a) => norm(a.name)).filter(Boolean);
-  return String(x.artist || x.channel || '')
-    .split(/\s*(?:,|&|\+|\bx\b|\bfeat\.?|\bft\.?|\bwith\b|•)\s*/i)
-    .map((s) => norm(s.replace(/\s*-\s*topic$/i, '')))
-    .filter(Boolean);
-}
-
-/** The same song in another version (official video, lyrics, audio...) gets the same key. */
-export function songKey(x) {
-  return norm(x?.title)
-    .replace(/\s*[([{].*?[)\]}]/g, ' ')
-    .replace(/\s+[-|]\s+.*(official|lyric|audio|video|visuali[sz]er).*$/, '')
-    .replace(/\s+(ft|feat)\.?\s.*$/, '')
-    .replace(/[^\p{L}\p{N} ]/gu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-const catalogId = (x) => x?.youtubeId || (x?.source ? null : x?.id) || null;
-
-/**
- * Picks a varied set from recommendations (most similar first): one song per musician, then two if
- * there are not enough; the musicians you are already hearing come last; no repeats, and never the
- * same musician twice in a row.
- */
-export function diversify(items, { avoidArtists = [], avoidSongs = [], avoidIds = [], max = 25 } = {}) {
-  const seed = new Set(avoidArtists.map(norm));
-  const songs = new Set(avoidSongs.filter(Boolean));
-  const ids = new Set(avoidIds.filter(Boolean));
-  const pool = [];
-  for (const x of items || []) {
-    const id = catalogId(x);
-    const key = songKey(x);
-    if (!id || ids.has(id) || !key || songs.has(key)) continue;
-    if (x.kind && x.kind !== 'song' && x.kind !== 'video') continue;
-    ids.add(id);
-    songs.add(key);
-    pool.push({ x, artists: artistNames(x), taken: false });
-  }
-  const out = [];
-  const used = new Map();
-  const take = (limit, allowSeed) => {
-    for (const p of pool) {
-      if (out.length >= max) return;
-      if (p.taken) continue;
-      if (!allowSeed && p.artists.some((a) => seed.has(a))) continue;
-      if (p.artists.some((a) => (used.get(a) || 0) >= limit)) continue;
-      p.taken = true;
-      out.push(p);
-      for (const a of p.artists) used.set(a, (used.get(a) || 0) + 1);
-    }
-  };
-  take(1, false);
-  take(2, false);
-  take(1, true);
-  // Space out the musicians who appear twice.
-  const clash = (a, b) => a && b && a.artists.some((n) => b.artists.includes(n));
-  for (let i = 1; i < out.length; i++) {
-    if (!clash(out[i - 1], out[i])) continue;
-    const j = out.findIndex((p, k) => k > i && !clash(out[i - 1], p) && !clash(p, out[i + 1]));
-    if (j > 0) [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out.map((p) => p.x);
-}
 
 /** What is already in the queue, so recommendations don't repeat it. */
 function queueSoFar() {
@@ -98,9 +22,10 @@ const sameContext = (ctx) => toRaw(player.context) === ctx || (player.context &&
 
 // ---------- song radio ----------
 let radioRun = 0;
+let radioFilling = 0; // the radio that is still finding its songs (Autoplay waits for it)
 
 /**
- * Plays a song or video and queues up to 25 similar songs by other musicians after it (like a song
+ * Plays a song or video and queues up to 25 songs with the same vibe after it (like a song
  * radio). video: open it in the video player.
  */
 export async function playWithSimilar(item, { video = false } = {}) {
@@ -110,14 +35,20 @@ export async function playWithSimilar(item, { video = false } = {}) {
   playTracks([item], 0, ctx, { video });
   if (!t.youtubeId) return;
   if (!canReachServer.value) return;
+  radioFilling = run;
   try {
-    const items = await getSimilar(t.youtubeId);
-    if (run !== radioRun || !sameContext(ctx) || !player.queue.includes(t.id)) return;
-    const have = queueSoFar();
-    const picks = diversify(items, { avoidArtists: artistNames(t), avoidSongs: [songKey(t), ...have.songs], avoidIds: have.ids, max: 25 });
-    if (picks.length) addToQueue(picks);
+    // The closest two at once, so there is a next song to load; the rest after a wider look.
+    for (const quick of [true, false]) {
+      const have = queueSoFar();
+      const last = player.queue.slice(-3).map(getTrack).filter(Boolean).flatMap(artistNames);
+      const picks = await similarVibe(t, { quick, before: last, avoidIds: have.ids, avoidSongs: have.songs, max: quick ? 2 : 23 });
+      if (run !== radioRun || !sameContext(ctx) || !player.queue.includes(t.id)) return;
+      if (picks.length) addToQueue(picks);
+    }
   } catch {
     /* the song still plays; Autoplay will try again near the end */
+  } finally {
+    if (radioFilling === run) radioFilling = 0;
   }
 }
 
@@ -130,26 +61,35 @@ export function startRadio(item) {
 // ---------- Autoplay: the music doesn't stop when the queue ends ----------
 let extending = false;
 let lastExtendFor = '';
+let anchor = null; // { ctx, id }: the song that sets the vibe, so an endless queue doesn't wander off
 
 async function extendQueue() {
-  const recent = player.queue
+  const heard = player.queue
     .slice(0, player.index + 1)
     .map(getTrack)
-    .filter((t) => t?.youtubeId)
-    .slice(-3);
-  const seed = recent.at(-1);
-  if (!seed) return;
-  const marker = `${player.queue.length}:${seed.id}`;
-  if (extending || marker === lastExtendFor) return;
+    .filter((t) => t?.youtubeId);
+  const recent = heard.at(-1);
+  if (!recent) return;
+  const ctx = toRaw(player.context);
+  if (!anchor || anchor.ctx !== ctx || !player.queue.includes(anchor.id)) {
+    // A song radio keeps the vibe of its first song; after a playlist or album it's the last song heard.
+    const first = ctx?.type === 'radio' && player.queue.map(getTrack).find((t) => t?.youtubeId === ctx.id);
+    anchor = { ctx, id: (first || recent).id };
+  }
+  const seed = getTrack(anchor.id) || recent;
+  const marker = `${player.queue.length}:${recent.id}`;
+  if (extending || radioFilling || marker === lastExtendFor) return;
   extending = true;
   lastExtendFor = marker;
   try {
-    const lists = await Promise.allSettled([seed, recent[0]].filter((x, i, a) => a.indexOf(x) === i).map((t) => getSimilar(t.youtubeId)));
-    const merged = interleave(lists.filter((r) => r.status === 'fulfilled').map((r) => r.value));
     const have = queueSoFar();
-    const lastArtists = player.queue.slice(-4).map(getTrack).filter(Boolean).flatMap(artistNames);
-    const picks = diversify(merged, { avoidArtists: lastArtists, avoidSongs: have.songs, avoidIds: have.ids, max: 15 });
-    if (picks.length && player.queue.length - player.index <= 3) addToQueue(picks);
+    const before = player.queue.slice(-4).map(getTrack).filter(Boolean).flatMap(artistNames);
+    const also = [recent, ...sample(heard, 2)].filter((x, i, a) => a.indexOf(x) === i);
+    const picks = await similarVibe(seed, { also, avoidIds: have.ids, avoidSongs: have.songs, before, max: 15 });
+    if (toRaw(player.context) !== ctx) return;
+    const now = queueSoFar(); // it may have grown meanwhile
+    const fresh = picks.filter((x) => !now.ids.includes(x.id) && !now.songs.includes(songKey(x)));
+    if (fresh.length && player.queue.length - player.index <= 3) addToQueue(fresh);
   } catch {
     lastExtendFor = ''; // try again on the next song
   } finally {
@@ -170,13 +110,6 @@ watch(
 // ---------- Smart Shuffle ----------
 let smartRun = 0;
 
-function interleave(lists) {
-  const out = [];
-  const n = Math.max(0, ...lists.map((l) => l.length));
-  for (let i = 0; i < n; i++) for (const l of lists) if (l[i]) out.push(l[i]);
-  return out;
-}
-
 function sample(arr, n) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -186,22 +119,40 @@ function sample(arr, n) {
   return a.slice(0, n);
 }
 
-/** Mixes recommendations into the shuffled queue: one after about every three of your songs. */
+/**
+ * Mixes recommendations into the shuffled queue. Each one goes right after the song of yours it sounds
+ * like, so the vibe carries over from song to song.
+ */
 async function addSmartPicks() {
   const run = ++smartRun;
-  const mine = player.queue.filter((id) => !player.recommended.includes(id)).map(getTrack).filter((t) => t?.youtubeId);
+  const mine = player.queue
+    .slice(Math.max(0, player.index))
+    .filter((id) => !player.recommended.includes(id) && getTrack(id)?.youtubeId);
   if (!mine.length) return;
   try {
-    const lists = await Promise.allSettled(sample(mine, 3).map((t) => getSimilar(t.youtubeId)));
-    if (run !== smartRun || !player.smart || !player.shuffle) return;
-    const ok = lists.filter((r) => r.status === 'fulfilled').map((r) => r.value);
-    if (!ok.length) throw new Error('no recommendations');
+    // Every third song coming up gets one or two like it (a short queue: more from each song).
+    const seeds = mine.filter((_, i) => i % 3 === 0).slice(0, 8);
+    const each = seeds.length < 3 ? 3 : 2;
     const have = queueSoFar();
-    const upcoming = Math.max(0, player.queue.length - player.index - 1);
-    const want = Math.min(20, Math.max(3, Math.ceil(upcoming / 3)));
-    const picks = diversify(interleave(ok), { avoidSongs: have.songs, avoidIds: have.ids, max: want });
-    const ids = idsFor(picks);
-    insertRecommended(ids.map((id, k) => ({ id, at: player.index + 1 + (k + 1) * 3 })));
+    const picks = [];
+    let answered = 0;
+    for (const seedId of seeds) {
+      const items = await similarVibe(getTrack(seedId), { avoidIds: have.ids, avoidSongs: have.songs, before: artistNames(getTrack(seedId)), max: each }).catch(() => null);
+      if (run !== smartRun || !player.smart || !player.shuffle) return;
+      if (!items) continue;
+      answered++;
+      items.forEach((x) => {
+        have.ids.push(x.id);
+        have.songs.push(songKey(x));
+      });
+      const at = player.queue.indexOf(seedId);
+      if (at < player.index) continue; // it has gone by already
+      const ids = idsFor(items);
+      insertRecommended([...ids].reverse().map((id) => ({ id, at: at + 1 }))); // the closest one first
+      picks.push(...ids);
+    }
+    if (!answered) throw new Error('no recommendations');
+    const ids = picks;
     toast(ids.length ? `Smart Shuffle: ${plural(ids.length, 'recommendation')} added` : 'Smart Shuffle is on');
   } catch {
     if (run === smartRun) toast("Smart Shuffle couldn't find recommendations right now.");

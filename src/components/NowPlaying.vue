@@ -20,7 +20,7 @@ import { likeTrack, openTrackMenu } from '../store/actions.js';
 import { formatTime } from '../lib/format.js';
 
 const router = useRouter();
-const sheet = ref(null); // queue | sound
+const sheet = ref(null); // queue | sound | lyrics
 const scrubTime = ref(null);
 const t = computed(() => currentTrack.value);
 const duration = computed(() => player.duration || t.value?.duration || 0);
@@ -144,6 +144,7 @@ function touchEnd() {
             <span class="grow"></span>
             <AudioOutput center />
             <span class="grow"></span>
+            <button class="icon-btn tool" aria-label="Lyrics" title="Lyrics" @click="sheet = 'lyrics'"><Icon name="lyrics" :size="22" /></button>
             <button class="icon-btn tool" :class="{ active: sleeping }" :aria-label="sleeping ? 'Sleep timer is on' : 'Sound'" title="Equalizer, speed & sleep timer" @click="sheet = 'sound'">
               <Icon :name="sleeping ? 'moon' : 'sliders'" :size="22" />
             </button>

@@ -15,7 +15,7 @@ import { phoneMusic, allowPhoneMusic, scanPhone } from '../store/phoneMusic.js';
 import { player, currentTrack, playList, shufflePlay, toggle, toggleShuffle } from '../store/player.js';
 import { downloads, downloadStatus, cancelAll } from '../store/downloads.js';
 import { searchCatalog, getSimilar } from '../store/catalog.js';
-import { songKey } from '../store/radio.js';
+import { songKey } from '../store/songs.js';
 import { canReachServer } from '../store/net.js';
 import { account, isLoggedIn } from '../store/account.js';
 import { toast } from '../store/ui.js';

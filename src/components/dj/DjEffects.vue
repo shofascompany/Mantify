@@ -4,8 +4,8 @@
 import { ref, computed } from 'vue';
 import Icon from '../Icon.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, setEffect, setSlot, setAmount, setKnob } from '../../store/dj.js';
-import { FX, FX_GROUPS, EFFECT_NAMES } from '../../lib/djEngine.js';
+import { dj, setEffect, setSlot, setAmount, setKnob, scratch } from '../../store/dj.js';
+import { FX, FX_GROUPS, EFFECT_NAMES, SCRATCHES } from '../../lib/djEngine.js';
 import { COLORS, LETTERS } from './hands.js';
 
 const HUES = { echo: '#4d8dff', space: '#a66bff', filter: '#2ed3e6', motion: '#1ed760', rhythm: '#ffb02e', grit: '#ff5a5f' };
@@ -92,6 +92,12 @@ function lift() {
         <button role="radio" :aria-checked="!hold" :class="{ on: !hold }" @click="hold = false">Tap: stays on</button>
         <button role="radio" :aria-checked="hold" :class="{ on: hold }" @click="hold = true">Hold: only while pressed</button>
         <span>Up to three at once on each deck</span>
+      </div>
+      <div class="group" style="--h: #ff6ad5">
+        <h3>Scratches</h3>
+        <div class="list">
+          <button v-for="(name, k) in SCRATCHES" :key="k" class="e" @pointerdown="$event.button > 0 || targets.forEach((i) => scratch(i, k))" @keydown.enter.prevent="targets.forEach((i) => scratch(i, k))">{{ name }}</button>
+        </div>
       </div>
       <div v-for="g in groups" :key="g.key" class="group" :style="{ '--h': g.hue }">
         <h3>{{ g.name }}</h3>

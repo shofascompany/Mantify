@@ -424,7 +424,7 @@ function structure(x, sr, duration, bpm, downbeat) {
     const before = mean(b - 4, b);
     const after = mean(b, b + 4);
     const step = Math.abs(after - before) / (full || 1);
-    exits.push({ t: time(b), score: Math.round((step + (after < before ? step * 0.6 : 0) + 0.12) * 100) / 100 });
+    exits.push({ t: time(b), up: Math.round(((after - before) / (full || 1)) * 100) / 100, score: Math.round((step + (after < before ? step * 0.6 : 0) + 0.12) * 100) / 100 });
   }
   return { introEnd: time(from), outroStart: Math.min(duration, time(to)), drop: drop.s > full * 0.12 ? time(drop.b) : null, exits };
 }
@@ -436,11 +436,13 @@ export function analyze(mono, sr) {
   const by = Math.max(1, Math.round(sr / 11025));
   const low = new Float32Array(Math.floor(mono.length / by));
   let power = 0;
+  let top = 0;
   for (let i = 0, j = 0; i < low.length; i++) {
     let s = 0;
     for (let k = 0; k < by; k++, j++) s += mono[j];
     low[i] = (s * k16) / by;
     power += low[i] * low[i];
+    top = Math.max(top, Math.abs(low[i]));
   }
   const rate = sr / by;
   const duration = mono.length / sr;
@@ -468,7 +470,7 @@ export function analyze(mono, sr) {
     downbeat,
     ...musicalKey(low, rate),
     // Evens out quiet and loud songs.
-    gain: Math.max(0.5, Math.min(2.2, 0.17 / Math.max(0.02, rms))),
+    gain: Math.max(0.5, Math.min(2.2, 1.1 / Math.max(0.1, top), 0.17 / Math.max(0.02, rms))), // (never so loud that it has to be squashed)
     energy: Math.max(1, Math.min(10, Math.round(Math.min(5, rms * 22) + Math.min(5, busy / 5)))),
     ...structure(low, rate, duration, bpm, downbeat),
     wave,

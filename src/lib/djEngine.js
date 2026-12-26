@@ -6,6 +6,9 @@ export { EFFECT_NAMES, FX, FX_GROUPS } from './djEffects.js';
 
 const EQ_KILL = -42;
 
+/** Ways to scratch the song itself (the hand is in public/dj-deck.js). */
+export const SCRATCHES = { baby: 'Baby scratch', double: 'Double', chirp: 'Chirp', flare: 'Flare', transform: 'Transform', tear: 'Tear', scribble: 'Scribble', drag: 'Drag' };
+
 export const SLOTS = 3; // effects at once, one after the other
 const FEW = (navigator.hardwareConcurrency || 4) <= 4 || /Android|iPhone|iPad/i.test(navigator.userAgent);
 
@@ -32,7 +35,8 @@ export async function createEngine() {
     g.gain.value = v;
     return g;
   };
-  const to = (param, v, t = 0.03) => param.setTargetAtTime(v, ctx.currentTime, t);
+  let pace = 0; // the page was busy: what comes next is a bigger step, so it takes a little longer
+  const to = (param, v, t = 0.03) => param.setTargetAtTime(v, ctx.currentTime, Math.max(t, pace));
 
   // The clock as you hear it: the engine's own clock moves in steps and is ahead of the speakers.
   let ahead = null;
@@ -47,8 +51,7 @@ export async function createEngine() {
   const master = gain(0.9);
   const music = gain(1); // both decks: goes down a little while somebody speaks
   music.connect(master);
-  const limiter = ctx.createDynamicsCompressor();
-  Object.entries({ threshold: -3, knee: 2, ratio: 16, attack: 0.002, release: 0.12 }).forEach(([k, v]) => (limiter[k].value = v));
+  const limiter = new AudioWorkletNode(ctx, 'dj-limit', { outputChannelCount: [2] });
   const meter = ctx.createAnalyser();
   meter.fftSize = 2048;
   meter.smoothingTimeConstant = 0.75;
@@ -148,6 +151,29 @@ export async function createEngine() {
         if (loop && !wait && last.pos >= loop.to) last.pos = loop.from + ((last.pos - loop.from) % (loop.to - loop.from));
         press({ type: 'loop', ...(loop || {}), wait, rounds });
       },
+      /** Scratches the song where it is. at: when; beat: seconds; back: afterwards it is where it would have been. */
+      scratch({ at = ctx.currentTime, kind = 'baby', len, beat, back = true }) {
+        press({ type: 'scratch', at, kind, len: Math.round(len * sr), beat: beat * sr, back });
+      },
+      /** Taps the song in: from `pos`, at each of these moments. back: at the last one it is where it would have been. */
+      cues(times, pos, back = false) {
+        if (!back) {
+          began = times.at(-1);
+          last = { ...last, pos: pos * sr, at: began, playing: true };
+        }
+        press({ type: 'cues', times, pos: pos * sr, back });
+      },
+      /** From this exact moment: heard alone with everything open, or not at all. */
+      switchAt(when, on) {
+        cross.gain.setTargetAtTime(on ? 1 : 0, when, 0.004);
+        if (!on) return;
+        low.gain.setTargetAtTime(0, when, 0.004);
+        lp.frequency.setTargetAtTime(Math.min(20000, sr / 2.1), when, 0.006);
+        hp.frequency.setTargetAtTime(12, when, 0.006);
+      },
+      bassAt: (when, on) => low.gain.setTargetAtTime(on ? 0 : EQ_KILL, when, 0.006),
+      /** Forgets what was planned with switchAt and bassAt. */
+      calm: () => [cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
       /** Where the deck is (seconds), now or at a moment soon. */
       now(when = ctx.currentTime) {
         let p = last.pos;
@@ -242,14 +268,16 @@ export async function createEngine() {
     clock,
     // small: half the detail, for listening ahead (a whole song takes a lot of memory)
     decode: (bytes, small) => (small ? new OfflineAudioContext(1, 1, 22050) : ctx).decodeAudioData(bytes),
-    master: (v) => to(master.gain, v * v * 1.1),
+    master: (v) => to(master.gain, v * v * 1.2),
     pads: (v) => to(pads.gain, v),
     level: () => peak(meter),
     /** x: 0 is all deck A, 1 is all deck B. sharp: both stay loud until the very end (for scratching). */
+    pace: (t) => (pace = t),
     crossfade(x, sharp, quick) {
-      const t = quick || sharp ? 0.004 : 0.035;
-      decks[0].cross(sharp ? Math.min(1, (1 - x) * 12) : Math.cos((x * Math.PI) / 2), t);
-      decks[1].cross(sharp ? Math.min(1, x * 12) : Math.sin((x * Math.PI) / 2), t);
+      // slow: the one that comes up takes its time
+      const t = quick === true || sharp ? 0.004 : 0.05;
+      decks[0].cross(sharp ? Math.min(1, (1 - x) * 12) : Math.cos((x * Math.PI) / 2), quick === 'slow' && x < 0.5 ? 0.3 : t);
+      decks[1].cross(sharp ? Math.min(1, x * 12) : Math.sin((x * Math.PI) / 2), quick === 'slow' && x > 0.5 ? 0.3 : t);
     },
     sample: (name, how) => shot(`dj-sounds/${name}`, how),
     /** Gets a shout ready (they are fetched when a set needs them). */

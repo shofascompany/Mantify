@@ -1,16 +1,16 @@
 <script setup>
-// Eight pads per deck, with a bank for each job: marks to jump to, loops, rolls, slices, jumps, effects,
-// sounds. Rolls and slices last only as long as the pad is held.
+// Eight pads per deck, with a bank for each job: marks to jump to, loops, rolls, slices, jumps, scratches,
+// effects, sounds. Rolls and slices last only as long as the pad is held.
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import Icon from '../Icon.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, hotCue, clearCue, setLoop, roll, slice, jumpBeats, setEffect, setAmount, sample } from '../../store/dj.js';
-import { FX, FX_GROUPS, EFFECT_NAMES, SAMPLE_NAMES } from '../../lib/djEngine.js';
+import { dj, hotCue, clearCue, setLoop, roll, slice, jumpBeats, setEffect, setAmount, sample, scratch } from '../../store/dj.js';
+import { FX, FX_GROUPS, EFFECT_NAMES, SAMPLE_NAMES, SCRATCHES } from '../../lib/djEngine.js';
 import { formatTime } from '../../lib/format.js';
 import { COLORS } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true }, big: { type: Boolean, default: false }, start: { type: String, default: 'cues' } });
-const BANKS = { cues: 'Cues', loops: 'Loops', rolls: 'Rolls', slices: 'Slices', jumps: 'Jumps', effects: 'Effects', sounds: 'Sounds' };
+const BANKS = { cues: 'Cues', loops: 'Loops', rolls: 'Rolls', slices: 'Slices', jumps: 'Jumps', scratch: 'Scratch', effects: 'Effects', sounds: 'Sounds' };
 const bank = ref(props.start);
 const d = computed(() => dj.decks[props.deck]);
 const LOOPS = [1 / 4, 1 / 2, 1, 2, 4, 8, 16, 32];
@@ -40,6 +40,8 @@ const pads = computed(() => {
       return Array.from({ length: 8 }, (_, n) => ({ name: n + 1, sub: 'hold', down: () => slice(i, n), up: () => slice(i, null) }));
     case 'jumps':
       return JUMPS.map((b) => ({ name: `${b < 0 ? '◀ ' : ''}${Math.abs(b)}${b > 0 ? ' ▶' : ''}`, sub: 'beats', down: () => jumpBeats(i, b) }));
+    case 'scratch':
+      return Object.entries(SCRATCHES).map(([k, name]) => ({ name, down: () => scratch(i, k) }));
     case 'effects':
       return effects.slice(page.value * 8, page.value * 8 + 8).map((k) => ({ name: EFFECT_NAMES[k], on: d.value.fxs.some((f) => f.type === k), down: () => setEffect(i, k) }));
     default:
@@ -110,7 +112,7 @@ onBeforeUnmount(() => letGo());
 }
 .banks {
   display: flex;
-  gap: 2px;
+  gap: 1px;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -118,9 +120,9 @@ onBeforeUnmount(() => letGo());
   display: none;
 }
 .banks button {
-  flex: 1;
+  flex: 1 0 auto;
   height: 22px;
-  padding: 0 6px;
+  padding: 0 2px;
   border-radius: 4px;
   font-size: 11px;
   font-weight: 700;

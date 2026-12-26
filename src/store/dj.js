@@ -40,15 +40,19 @@ export const STYLES = {
   wash: ['Wash out', 'The old song dissolves into a big room'],
   brake: ['Brake', 'The record stops, the new one starts'],
   spin: ['Spin back', 'The record is pulled back, the new one starts'],
+  cue: ['Cue drum-in', 'The new song is tapped in on its first beat, then runs'],
+  scratch: ['Scratch in', 'The new song is scratched over the old one, then let go'],
   cut: ['Quick cut', 'Straight to the next song, right on the beat'],
 };
 const TOGETHER = ['blend', 'bass', 'filter', 'drop', 'loop']; // both beats are heard at once
+const MATCHED = [...TOGETHER, 'cue']; // needs two songs with about the same tempo
+const AT_ONCE = ['drop', 'loop', 'roll', 'cut', 'cue', 'scratch']; // the new song takes over in one moment
 
 /** How much the Auto DJ does between the mixes. */
 export const FEELS = {
-  smooth: ['Smooth', 'Clean mixes, no tricks in between'],
-  club: ['Club', 'Builds, bass drops, echoes and sounds at the end of a phrase'],
-  wild: ['Wild', 'Twice as many moves, with rolls, risers, horns and shouts'],
+  smooth: ['Smooth', 'Clean mixes, and the songs are left alone in between'],
+  club: ['Club', 'A build, a scratch or an echo where a song changes, and more in the mixes'],
+  wild: ['Wild', 'More moves in every song, bigger mixes, now and then a horn or a shout'],
 };
 /** How long a song stays. */
 export const LENGTHS = {
@@ -125,6 +129,7 @@ export const dj = reactive({
   mixing: null, // { from, to, style, p }
   mixAt: null, // where in the front song the next one comes in
   seed: null,
+  drumming: false, // your own beat machine runs
   line: [], // songs waiting: { key, track, pinned }
   filling: false,
   recording: 0, // when it started
@@ -277,7 +282,34 @@ function inTurn(fn, first = false) {
 }
 
 // Until the beat is found (a few seconds) a song can play already, with these placeholders.
-const guess = (duration) => markRaw({ guess: true, duration, bpm: 120, first: 0, downbeat: 0, key: '', camelot: '', gain: 1, energy: 5, introEnd: 0, outroStart: duration, drop: null, wave: new Uint8Array(0), waveRate: 150 });
+/** Where a song gets going, from its loudness alone (seconds; 0: right at the start). */
+function hotSpot(mono, rate) {
+  const w = Math.round(rate / 50);
+  const loud = new Float32Array(Math.floor(mono.length / w));
+  for (let k = 0; k < loud.length; k++) {
+    let s = 0;
+    for (let i = k * w; i < (k + 1) * w; i += 16) s += (mono[i] / 32768) ** 2;
+    loud[k] = s;
+  }
+  const sum = new Float64Array(loud.length + 1);
+  for (let k = 0; k < loud.length; k++) sum[k + 1] = sum[k] + loud[k];
+  const mean = (a, b) => (sum[Math.min(b, loud.length)] - sum[Math.max(0, a)]) / Math.max(1, b - a);
+  const all = [];
+  for (let k = 0; k + 400 < loud.length; k += 50) all.push(mean(k, k + 400));
+  const full = [...all].sort((a, b) => a - b)[Math.floor(all.length * 0.85)] || 0;
+  const last = Math.min(all.length * 0.45, all.length - 75);
+  const n = all.findIndex((v) => v >= full * 0.75);
+  if (n <= 1 || n > last) return 0;
+  // The exact hit: where it gets louder the most, close by.
+  let best = 0;
+  let at = n * 50;
+  for (let k = Math.max(5, n * 50 - 60); k < n * 50 + 110; k++) {
+    const rise = mean(k, k + 12) - mean(k - 5, k);
+    if (rise > best) [best, at] = [rise, k];
+  }
+  return Math.max(0, (at * w) / rate - 0.01);
+}
+const guess = (duration, hot = 0) => markRaw({ guess: true, duration, bpm: 120, first: 0, downbeat: 0, key: '', camelot: '', gain: 1, energy: 5, introEnd: hot, outroStart: duration, drop: null, wave: new Uint8Array(0), waveRate: 150 });
 const known = (i) => ready(i) && !dj.decks[i].info.guess;
 
 const tokens = [0, 0];
@@ -290,6 +322,7 @@ export async function loadDeck(i, item, { whole = false } = {}) {
   if (d.playing) stop(i);
   resetSound(i);
   folds[i] = 1;
+  tape[i] = false;
   marks[i] = null;
   engine.decks[i].unload();
   Object.assign(d, { ...blankDeck(i), keylock: d.keylock, gain: 1, track: t, status: 'loading', step: 'Loading' });
@@ -308,7 +341,7 @@ export async function loadDeck(i, item, { whole = false } = {}) {
     }, true);
     if (!packed || token !== tokens[i]) return false;
     d.duration = packed.left.length / engine.rate;
-    d.info = had || guess(d.duration);
+    d.info = had || guess(d.duration, whole ? 0 : hotSpot(packed.mono, engine.rate));
     if (saved) d.cues = saved;
     engine.decks[i].load(packed, { speed: d.rate, keylock: d.keylock, vocal: 0 });
     applySound(i);
@@ -444,7 +477,14 @@ export function matchKey(i) {
 }
 export function setKeylock(i, on) {
   dj.decks[i].keylock = on;
-  engine?.decks[i].keylock(on);
+  lock(i);
+}
+// A tiny change of tempo: the song simply runs that much faster, like a record. Nobody hears the pitch, and
+// the sound stays exactly as it was made.
+const tape = [false, false];
+function lock(i, plain = false) {
+  tape[i] = plain;
+  engine?.decks[i].keylock(dj.decks[i].keylock && !plain);
 }
 export async function sample(name, how) {
   if (await startEngine()) engine.sample(name, how);
@@ -494,6 +534,7 @@ export function setRate(i, rate) {
 export function slideRate(i, rate) {
   dj.decks[i].sync = false;
   if (settling === i) settling = null;
+  if (tape[i]) lock(i);
   setRate(i, rate);
 }
 export function toggleSync(i) {
@@ -501,6 +542,7 @@ export function toggleSync(i) {
   if (d.sync) return (d.sync = false);
   if (!known(i) || !known(1 - i)) return toast(ready(i) && ready(1 - i) ? 'Still finding the beat' : 'Load a song on both decks to match their beats');
   dj.decks[1 - i].sync = false;
+  if (tape[i]) lock(i);
   setRate(i, matchRate(i));
   d.sync = true;
   if (d.playing && dj.decks[1 - i].playing) align(i);
@@ -658,6 +700,20 @@ export function letRollsGo() {
 // ---------- scratching ----------
 /** speed: how fast the hand moves the record (1 = normal, 0 = held still, null = let go). */
 export const hand = (i, speed) => ready(i) && (quietPlayer(), engine.decks[i].hand(speed));
+/** Scratches the song by itself, until the next beat. A song that plays goes on where it would have been. */
+export async function scratch(i, kind) {
+  const d = dj.decks[i];
+  if (!ready(i) || d.roll) return;
+  quietPlayer();
+  await engine.resume();
+  const beat = realBeat(i);
+  let len = beat;
+  if (d.playing) {
+    len = nextBeat(i) - engine.now();
+    while (len < beat * (kind === 'drag' ? 1.5 : 0.7)) len += beat;
+  }
+  engine.decks[i].scratch({ kind, len, beat, back: d.playing });
+}
 
 // ---------- the endless line ----------
 const heardIds = new Set();
@@ -880,6 +936,8 @@ export async function startMix(item, { set = null, songs = [], auto = true } = {
   setCross(0);
   if (await loadDeck(0, t)) {
     if (dj.seed !== t) return;
+    // It may begin where it gets going: nobody waits for the intro.
+    if (dj.auto) engine.decks[0].seek((dj.decks[0].pos = entryOf(dj.decks[0].info)));
     await playDeck(0);
     began(0);
   } else if (dj.seed === t && dj.decks[0].status === 'error') toastError(dj.decks[0].step);
@@ -977,6 +1035,17 @@ const pickOne = (weights) => {
   for (const [k, w] of list) if ((r -= w) <= 0) return k;
   return list.at(-1)?.[0];
 };
+/** Where a song comes in best: its full sound, its big moment, or another part that lifts it. */
+function entryOf(info, alone = true) {
+  if (dj.length === 'whole') return info.introEnd;
+  const open = (t) => t != null && t <= info.duration * 0.5 && info.duration - t >= 75;
+  const spots = { [info.introEnd]: 3 };
+  if (open(info.drop)) spots[info.drop] = dj.length === 'short' || dj.feel === 'wild' ? 6 : 4;
+  for (const x of info.exits || []) if (x.up > 0.12 && open(x.t)) spots[x.t] ??= 1.5 + x.up * 4;
+  // (alone: it starts the night, so not from a quiet place)
+  if (alone && Object.keys(spots).length > 1 && info.introEnd < 1) spots[info.introEnd] = 1;
+  return Number(pickOne(spots));
+}
 /** How these two songs go together best -> { style, beats, word }. */
 function chooseMix(f, b) {
   const from = dj.decks[f];
@@ -1000,29 +1069,31 @@ function chooseMix(f, b) {
         roll: hard >= 6 ? 2 : 0.4,
         echo: keys > 2.5 ? 2 : 0.6,
         wash: more < 0 ? 2 : 0.5,
-        cut: hard >= 7 && intro < 4 ? 1.5 : 0.2,
+        cue: hard >= 5 ? 1.8 : 0.5,
+        scratch: hard >= 6 ? 1.6 : 0.3,
+        cut: hard >= 7 && intro < 4 ? 1 : 0.1,
         spin: hard >= 6 ? 0.8 : 0,
         brake: 0.5,
       }
-    : { echo: 3, wash: more < 0 ? 3 : 1.5, brake: 1.5, spin: hard >= 6 ? 1.2 : 0.2, roll: canMatch ? 0 : hard >= 7 ? 0.8 : 0 };
+    : { echo: 3, wash: more < 0 ? 3 : 1.5, brake: 1.5, spin: hard >= 6 ? 1.2 : 0.2, roll: canMatch ? 0 : hard >= 7 ? 0.8 : 0, scratch: hard >= 6 ? 1.5 : 0.2 };
   const feel = {
-    smooth: { drop: 0.4, loop: 0.3, roll: 0, cut: 0, spin: 0, brake: 0 },
+    smooth: { drop: 0.4, loop: 0.3, roll: 0, cut: 0, spin: 0, brake: 0, cue: 0.15, scratch: 0 },
     club: { spin: 0.6, brake: 0.7 },
-    wild: { blend: 0.4, drop: 1.8, loop: 1.6, roll: 2, spin: 1.8, cut: 1.5, wash: 0.7 },
+    wild: { blend: 0.4, drop: 1.8, loop: 1.6, roll: 2, spin: 1.8, cut: 1.5, wash: 0.7, cue: 1.5, scratch: 2 },
   }[dj.feel];
   for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (lastStyles.at(-1) === k ? 0.05 : lastStyles.at(-2) === k ? 0.35 : 1);
   let style = dj.style === 'smart' ? pickOne(w) || 'echo' : dj.style;
   // Asked for by hand, but these two can't be heard together.
-  if (dj.style !== 'smart' && TOGETHER.includes(style) && !canMatch) style = 'echo';
+  if (dj.style !== 'smart' && MATCHED.includes(style) && !canMatch) style = 'echo';
   if (style === 'drop' && drop < 8) style = canMatch ? 'filter' : 'echo';
   // How long: as long as the outro and the intro leave room for.
   const room = Math.min(outro > 8 ? outro : 64, Math.max(16, intro || 32));
   const auto = { blend: room >= 56 && dj.feel !== 'wild' ? 64 : room >= 30 ? 32 : 16, bass: room >= 30 && dj.feel !== 'wild' ? 32 : 16, filter: room >= 30 && dj.feel === 'smooth' ? 32 : 16, drop: drop >= 32 && dj.feel !== 'wild' ? 32 : 16, loop: 16 }[style];
-  let beats = { roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1 }[style] ?? (dj.bars ? dj.bars * 4 : auto);
+  let beats = { roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8 }[style] ?? (dj.bars ? dj.bars * 4 : auto);
   if (style === 'drop') beats = Math.max(4, Math.min(beats, Math.floor(drop / 4) * 4));
   // A shout now and then, one that suits the night.
   const words = dj.voice ? wordsFor(dj.set).filter((k) => !saidLately.includes(k)) : [];
-  const word = words.length && Math.random() < { smooth: 0.1, club: 0.4, wild: 0.7 }[dj.feel] ? words[Math.floor(Math.random() * words.length)] : null;
+  const word = words.length && Math.random() < { smooth: 0.05, club: 0.25, wild: 0.45 }[dj.feel] ? words[Math.floor(Math.random() * words.length)] : null;
   if (word) engine.readyWord(word);
   return { style, beats, word };
 }
@@ -1058,52 +1129,36 @@ function planMix() {
 watch(() => [dj.bars, dj.length, dj.style, dj.feel, dj.voice], () => dj.auto && !dj.mixing && planMix());
 
 // ---------- the Auto DJ works the desk ----------
-// Songs are built in phrases of 16 or 32 beats. A DJ builds up at the end of a phrase and lets go on the
-// first beat of the next one. Each move here ends exactly there. Touch a knob yourself and it's yours.
-// name, beats, on(deck, how far 0..1, beats left), what it suits: wild (only there), hard (loud songs),
-// soft (gentle songs too), beat (needs a steady beat).
+// A song is left alone while it sings. Only where a new part of it begins is there something to do: a build
+// before it gets bigger, an echo before it falls back. Each move ends exactly there. Touch a knob yourself
+// and it's yours.
+// name, beats, on(deck, how far 0..1, beats left), where it belongs (up: before a bigger part, down: before a
+// quieter one, flat: nothing much changes), what it needs: wild (only there), hard (loud songs), beat (a steady
+// beat), sound (sounds switched on).
 const MOVES = {
-  build: ['Filter build', 8, (i, p) => turnTo(i, 'filter', 0.72 * p * p), 'soft'],
-  dive: ['Filter dive', 8, (i, p) => turnTo(i, 'filter', -0.62 * Math.sin(p * Math.PI)), 'soft'],
-  drop: ['Bass drop', 4, (i) => turnTo(i, 'low', -1), 'soft'],
-  lift: ['Bass and middle out', 8, (i, p) => (turnTo(i, 'low', -Math.min(1, p * 2)), turnTo(i, 'mid', -0.5 * p)), ''],
-  echo: ['Echo', 2, (i) => useFx(i, 'echo', 0.6), 'soft'],
-  pingpong: ['Ping-pong', 4, (i) => useFx(i, 'pingpong', 0.6), 'soft'],
-  dub: ['Dub echo', 2, (i) => useFx(i, 'dub', 0.7), 'soft'],
-  triplet: ['Triplet echo', 2, (i) => useFx(i, 'triplet', 0.6), 'beat'],
-  room: ['Reverb throw', 2, (i) => useFx(i, 'reverb', 0.6), 'soft'],
-  hall: ['Big hall', 4, (i, p) => useFx(i, 'hall', 0.2 + 0.5 * p), 'soft'],
-  shimmer: ['Shimmer', 8, (i, p) => useFx(i, 'shimmer', 0.6 * p), 'soft'],
-  sweep: ['Flanger sweep', 16, (i, p) => useFx(i, 'flanger', 0.15 + 0.55 * p), ''],
-  phase: ['Phaser', 16, (i, p) => useFx(i, 'phaser', 0.8 * Math.sin(p * Math.PI)), 'soft'],
-  jet: ['Jet', 8, (i, p) => useFx(i, 'jet', 0.7 * p), 'hard'],
-  around: ['Around you', 16, (i, p) => useFx(i, 'spin', 0.8 * Math.sin(p * Math.PI)), 'soft'],
-  gate: ['Gate', 4, (i, p) => useFx(i, 'gate', 0.5 + 0.5 * p), 'beat'],
-  fastgate: ['Fast gate', 4, (i, p) => useFx(i, 'gatefast', 0.5 + 0.5 * p), 'beat hard'],
-  threes: ['Triplet gate', 4, (i) => useFx(i, 'gatethree', 0.85), 'beat hard'],
-  pump: ['Pump', 16, (i, p) => useFx(i, 'pump', 0.75 * Math.min(1, p * 3)), 'beat'],
-  steps: ['Filter steps', 8, (i) => useFx(i, 'steps', 0.6), 'beat'],
-  talk: ['Talk', 4, (i) => useFx(i, 'vowel', 0.55), 'beat hard'],
-  phone: ['Phone', 8, (i) => useFx(i, 'phone', 0.65), ''],
-  water: ['Underwater', 8, (i, p) => useFx(i, 'water', Math.min(0.65, p * 2)), 'soft'],
-  crush: ['Crush', 4, (i, p) => useFx(i, 'crush', 0.3 + 0.35 * p), 'hard'],
-  repeat: ['Beat repeat', 2, (i) => useFx(i, 'repeat', 1), 'beat'],
-  roll: ['Loop roll', 4, (i, p, left) => rollTo(i, left > 2 ? 1 : left > 1 ? 1 / 2 : 1 / 4), 'beat'],
-  climb: ['Roll up', 8, (i, p, left) => (rollTo(i, left > 4 ? 1 : left > 2 ? 1 / 2 : left > 1 ? 1 / 4 : 1 / 8), turnTo(i, 'filter', 0.55 * p)), 'beat hard wild'],
-  claps: ['Hand claps', 8, (i) => onBeats(i, 'clap', [1, 3, 5, 7], 0.5), 'beat sound'],
-  fill: ['Drum fill', 2, (i) => onBeats(i, 'tom', [0, 0.5, 1, 1.5], 0.6), 'beat sound'],
-  snare: ['Snare roll', 4, (i, p) => (soundOnce(i, 'roll', 0.45), turnTo(i, 'low', -1), turnTo(i, 'filter', 0.4 * p)), 'beat hard sound'],
-  riser: ['Riser', 8, (i, p) => (soundOnce(i, 'rise', 0.55), turnTo(i, 'filter', 0.55 * p)), 'hard sound'],
-  swell: ['Cymbal swell', 8, (i) => soundOnce(i, 'swell', 0.5), 'soft sound'],
-  horn: ['Air horn', 4, (i) => onBeats(i, 'horn', [0], 0.5), 'hard wild sound'],
-  crowd: ['Crowd', 4, (i) => onBeats(i, 'crowd', [2], 0.5), 'hard sound'],
-  scratch: ['Scratch', 2, (i) => onBeats(i, 'scratch', [0, 1], 0.55), 'hard sound'],
-  shout: ['Shout', 4, (i) => shoutOnce(i), 'sound voice'],
+  build: ['Filter build', 8, (i, p) => turnTo(i, 'filter', 0.66 * p * p), 'up', ''],
+  lift: ['Bass out', 4, (i, p) => turnTo(i, 'low', -Math.min(1, p * 3)), 'up flat', ''],
+  riser: ['Riser', 8, (i, p) => (soundOnce(i, 'rise', 0.4), turnTo(i, 'filter', 0.5 * p * p)), 'up', 'hard sound'],
+  snare: ['Snare roll', 4, (i, p) => (soundOnce(i, 'roll', 0.32), turnTo(i, 'low', -Math.min(1, p * 3))), 'up', 'beat hard sound'],
+  roll: ['Loop roll', 4, (i, p, left) => rollTo(i, left > 2 ? 1 : left > 1 ? 1 / 2 : 1 / 4), 'up flat', 'beat'],
+  climb: ['Roll up', 8, (i, p, left) => (rollTo(i, left > 4 ? 1 : left > 2 ? 1 / 2 : 1 / 4), turnTo(i, 'filter', 0.5 * p)), 'up', 'beat hard wild'],
+  scratch: ['Scratch', 2, (i) => scratchOnce(i), 'up flat', 'beat'],
+  stabs: ['Cue hits', 4, (i) => stabsOnce(i), 'up', 'beat hard'],
+  echo: ['Echo', 2, (i) => useFx(i, 'echo', 0.55), 'down flat', ''],
+  dub: ['Dub echo', 2, (i) => useFx(i, 'dub', 0.6), 'down', ''],
+  room: ['Reverb throw', 2, (i) => useFx(i, 'reverb', 0.55), 'down flat', ''],
+  hall: ['Big hall', 4, (i, p) => useFx(i, 'hall', 0.15 + 0.45 * p), 'down', ''],
+  dive: ['Filter dive', 8, (i, p) => turnTo(i, 'filter', -0.55 * Math.sin(p * Math.PI)), 'flat', ''],
+  shimmer: ['Shimmer', 8, (i, p) => useFx(i, 'shimmer', 0.5 * p), 'flat', 'wild'],
+  around: ['Around you', 16, (i, p) => useFx(i, 'spin', 0.7 * Math.sin(p * Math.PI)), 'flat', 'wild'],
+  pump: ['Pump', 16, (i, p) => useFx(i, 'pump', 0.6 * Math.sin(p * Math.PI)), 'flat', 'beat wild'],
+  gate: ['Gate', 4, (i, p) => useFx(i, 'gate', 0.4 + 0.4 * p), 'flat', 'beat hard wild'],
 };
 const TOUCHED = ['filter', 'low', 'mid'];
 let set = {}; // the knobs this move has turned, and to where
 let plan = null;
 let lastKinds = [];
+let movedAt = -1; // where in this song the last move ended
 function turnTo(i, name, v) {
   if (name in set && set[name] !== dj.decks[i][name]) return letGo(true); // somebody else has it
   setKnob(i, name, v);
@@ -1121,27 +1176,31 @@ function rollTo(i, beats) {
   if (set.roll && !dj.decks[i].roll) return letGo(true);
   roll(i, (set.roll = beats));
 }
-/** The engine time of a beat, counted from the start of the move. */
+/** The engine time of a beat of the song. */
 const timeOf = (i, beat) => engine.now() + (beat - beatsAt(i, onward(i))) * realBeat(i);
-function onBeats(i, name, beats, gain) {
+function scratchOnce(i) {
   if (set.said) return;
   set.said = true;
-  const m = dj.move;
-  for (const b of beats) engine.sample(name, { at: timeOf(i, m.end - m.beats + b), gain });
+  const kinds = ['baby', 'chirp', 'flare', 'tear', 'double', 'transform'];
+  engine.decks[i].scratch({ kind: kinds[Math.floor(Math.random() * kinds.length)], len: timeOf(i, dj.move.end) - engine.now(), beat: realBeat(i), back: true });
 }
+/** The first beat of the part that is coming, tapped a few times; then the part itself. */
+function stabsOnce(i) {
+  if (set.said) return;
+  set.said = true;
+  const { end } = dj.move;
+  const now = engine.now();
+  const times = [4, 3, 2, 1.5, 1, 0.5, 0].map((b) => timeOf(i, end - b)).filter((t) => t > now + 0.01);
+  engine.decks[i].cues(times, dj.decks[i].info.downbeat + end * beatOf(i), true);
+}
+let soundsMade = 0; // in this song
 /** A sound that ends exactly when the move does. */
 function soundOnce(i, name, gain) {
   if (set.said) return;
   set.said = true;
+  soundsMade++;
   engine.sample(name, { ends: timeOf(i, dj.move.end), gain });
-  if (gain > 0.5) engine.sample('crash', { at: timeOf(i, dj.move.end), gain: 0.3 });
 }
-function shoutOnce(i) {
-  if (set.said) return;
-  set.said = true;
-  shout(nextShout, timeOf(i, dj.move.end - 2));
-}
-let nextShout = null;
 function shout(word, at) {
   if (!word || !engine.word(word, { at })) return;
   saidLately.push(word);
@@ -1169,41 +1228,40 @@ function perform(i, pos) {
     if (m.deck !== i || b >= m.end - 0.05 || b < m.end - m.beats - 1) return letGo();
     return MOVES[m.kind][2](i, Math.max(0, 1 - (m.end - b) / m.beats), m.end - b);
   }
-  if (dj.feel === 'smooth' || d.loop || d.fxs[MINE].type || TOUCHED.some((k) => d[k]) || settling === i) return;
-  const phrase = dj.feel === 'wild' ? 16 : 32;
-  // Phrases are counted from where the song gets going.
-  const zero = Math.round(beatsAt(i, d.info.introEnd) / 4) * 4;
-  const end = zero + Math.ceil((b - zero + 0.1) / phrase) * phrase;
+  if (dj.feel === 'smooth' || d.loop || d.fxs[MINE].type || TOUCHED.some((k) => d[k])) return;
+  const wild = dj.feel === 'wild';
+  const { drop, exits = [], energy, steady = 1 } = d.info;
+  // The next place where a new part begins.
+  const parts = exits.filter((x) => drop == null || Math.abs(beatsAt(i, x.t) - beatsAt(i, drop)) > 16).concat(drop == null ? [] : { t: drop, up: 0.5 });
+  let next = null;
+  for (const x of parts) if (beatsAt(i, x.t) > b + 0.1 && (!next || x.t < next.t)) next = x;
+  if (!next) return;
+  const end = Math.round(beatsAt(i, next.t));
   if (plan?.end !== end || plan.deck !== i) {
-    const at = d.info.downbeat + end * beatOf(i);
-    const big = d.info.drop != null && Math.abs(d.info.drop - at) < 2.5 * beatOf(i);
-    const { energy, steady = 1 } = d.info;
+    const at = next.t;
+    const up = next.up ?? 0;
+    const where = up > 0.1 ? 'up' : up < -0.1 ? 'down' : 'flat';
+    const chance = { up: wild ? 1 : 0.9, down: wild ? 0.95 : 0.8, flat: wild ? 0.65 : 0.3 }[where];
     const fits = Object.keys(MOVES).filter((k) => {
-      const tags = MOVES[k][3].split(' ');
-      if (tags.includes('wild') && dj.feel !== 'wild') return false;
-      if (tags.includes('sound') && !dj.sounds) return false;
-      if (tags.includes('voice') && !dj.voice) return false;
-      if (tags.includes('beat') && steady < 0.5) return false;
-      return energy >= 6 || (energy >= 4 ? !tags.includes('hard') : tags.includes('soft'));
+      const [, , , places, needs] = MOVES[k];
+      if (!places.split(' ').includes(where)) return false;
+      if (needs.includes('wild') && !wild) return false;
+      if (needs.includes('sound') && (!dj.sounds || soundsMade >= (wild ? 2 : 1))) return false;
+      if (needs.includes('beat') && steady < 0.5) return false;
+      return energy >= 6 || !needs.includes('hard');
     });
-    const rising = ['riser', 'snare', 'build', 'lift', 'climb'].filter((k) => fits.includes(k));
-    const kinds = big && rising.length ? rising : fits;
-    const free = kinds.filter((k) => !lastKinds.includes(k));
-    const kind = (free.length ? free : kinds)[Math.floor(Math.random() * (free.length || kinds.length))];
-    if (kind === 'shout') {
-      const words = wordsFor(dj.set).filter((k) => !saidLately.includes(k));
-      nextShout = words[Math.floor(Math.random() * words.length)] || null;
-      if (nextShout) engine.readyWord(nextShout);
-    }
-    // Not in the quiet first bars, and not where the next song is about to come in.
-    const ok = at > d.info.introEnd + 8 * beatOf(i) && (dj.mixAt == null || at < dj.mixAt - 4 * beatOf(i));
-    plan = { deck: i, end, kind: ok ? kind : null };
+    const free = fits.filter((k) => !lastKinds.includes(k));
+    const list = free.length ? free : fits;
+    // Not just after it came in or after the last move, and not where the next song is about to come in.
+    const ok = at - Math.max((d.from ?? 0) + (wild ? 0 : 6), movedAt) > (wild ? 20 : 40) * d.rate - (movedAt < 0 ? 24 : 0) && (dj.mixAt == null || at < dj.mixAt - 16 * beatOf(i));
+    plan = { deck: i, end, kind: ok && Math.random() < chance ? list[Math.floor(Math.random() * list.length)] : null };
   }
   if (!plan.kind) return;
   const [name, beats] = MOVES[plan.kind];
   if (b < end - beats || b > end - beats + 0.6) return;
+  movedAt = next.t;
   lastKinds.push(plan.kind);
-  if (lastKinds.length > 6) lastKinds.shift();
+  if (lastKinds.length > 4) lastKinds.shift();
   set = {};
   dj.move = { kind: plan.kind, name, deck: i, end, beats };
 }
@@ -1231,6 +1289,7 @@ function begin(soon = false) {
   letGo();
   if (from.roll) roll(f, 0);
   settling = null; // its tempo holds still now: the new song is matched to it
+  lock(b);
   resetSound(b);
   const together = TOGETHER.includes(style);
   if (Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH) setRate(b, matchRate(b));
@@ -1244,9 +1303,10 @@ function begin(soon = false) {
     const p = shiftFor(b, 1);
     if (p) setPitch(b, p);
   }
+  if (!to.pitch && Math.abs(to.rate - 1) <= 0.02) lock(b, true);
   // On the next bar, exactly.
   const now = engine.now();
-  const pos = engine.decks[f].now(now);
+  const pos = engine.decks[f].under(now);
   let bar = snapBar(f, pos, Math.ceil);
   if (from.loop || bar > from.duration - 0.2) bar = pos + 0.1; // (held in a loop, or at the very end)
   if ((bar - pos) / from.rate < 0.08) bar += 4 * beatOf(f);
@@ -1254,32 +1314,54 @@ function begin(soon = false) {
   const beatLen = realBeat(f);
   const len = Math.max(0.3, Math.min(beats * beatLen, (from.duration - bar) / from.rate - 0.1));
   // When the new song starts, and from where: its full sound (or its big moment) arrives as the old one leaves.
-  const { introEnd, drop } = to.info;
+  const { drop } = to.info;
+  const entry = entryOf(to.info, false);
   let tb = T;
-  let start = introEnd;
+  let start = entry;
   if (style === 'drop') start = Math.max(0, drop - len * to.rate);
   else if (together) {
-    start = snapBar(b, introEnd - (style === 'bass' ? len / 2 : len) * to.rate); // a bass swap: its beat lands on the swap
+    start = snapBar(b, entry - (style === 'bass' ? len / 2 : len) * to.rate); // a bass swap: its beat lands on the swap
     while (start < 0) start += 4 * beatOf(b);
-    if (dj.length === 'short' && drop) start = Math.max(start, snapBar(b, drop - 32 * beatOf(b)));
-  } else if (style === 'roll') {
-    tb = T + len;
-    if (drop && drop < 100) start = drop;
-  } else if (style === 'wash') tb = T + len / 2;
+  } else if (style === 'roll' || style === 'cue' || style === 'scratch') tb = T + len;
+  else if (style === 'wash') tb = T + len / 2;
   else if (style === 'brake') tb = T + 2 * beatLen;
   else if (style === 'spin') tb = T + 1.5 * beatLen;
   if (together) setKnob(b, 'low', style === 'filter' ? -0.6 : -1);
   if (style === 'filter') setKnob(b, 'filter', -0.55);
+  if (style === 'cue' || style === 'scratch') setKnob(b, 'low', -0.7);
   quietPlayer();
-  engine.decks[b].play({ at: tb, pos: start });
+  const deck = engine.decks[b];
+  if (style === 'cue') {
+    // Its first beat, tapped in time with the old song; the last tap runs on.
+    const taps = dj.feel === 'wild' ? [4, 3, 2, 1.5, 1, 0.5, 0] : [4, 3, 2, 1, 0];
+    deck.cues(taps.map((x) => tb - x * beatLen).filter((t) => t > now), start);
+  } else {
+    if (style === 'scratch') deck.seek(start);
+    deck.play({ at: tb, pos: start });
+    if (style === 'scratch') {
+      const kinds = ['baby', 'chirp', 'flare', 'tear', 'transform'];
+      const long = Math.min(2 * beatLen, len);
+      deck.scratch({ at: tb - long, kind: kinds[Math.floor(Math.random() * kinds.length)], len: long + 0.1, beat: beatLen, back: false });
+    }
+  }
+  // The moment itself is timed on the audio clock, so a busy page can't make it late.
+  if (AT_ONCE.includes(style)) {
+    const hit = style === 'cut' ? T : T + len;
+    engine.decks[f].switchAt(hit, false);
+    deck.switchAt(hit, true);
+  } else if (style === 'bass') {
+    // One beat without any bass, then the new one's.
+    engine.decks[f].bassAt(T + len / 2 - (dj.feel === 'smooth' ? 0 : beatLen), false);
+    deck.bassAt(T + len / 2, true);
+  }
   to.playing = true;
   to.from = start;
   const hard = Math.min(from.info.energy, to.info.energy);
   dj.mixing = {
     from: f, to: b, style, p: 0, at: T, tb, len, soon, beatLen, done: {},
     // the colour of this mix: which effect the old song leaves in
-    leave: hard >= 7 ? ['echo', 'pingpong', 'triplet'][Math.floor(Math.random() * 3)] : ['echo', 'dub', 'hall', 'tape'][Math.floor(Math.random() * 4)],
-    swirl: ['flanger', 'phaser', 'chorus', 'highsweep', 'spin'][Math.floor(Math.random() * 5)],
+    leave: hard >= 7 ? ['echo', 'pingpong'][Math.floor(Math.random() * 2)] : ['echo', 'dub', 'hall'][Math.floor(Math.random() * 3)],
+    swirl: ['flanger', 'phaser', 'highsweep'][Math.floor(Math.random() * 3)],
   };
   dj.mixAt = null;
   mixSounds(dj.mixing, word);
@@ -1288,24 +1370,25 @@ function begin(soon = false) {
 function mixSounds(m, word) {
   const hit = m.style === 'bass' ? m.at + m.len / 2 : TOGETHER.includes(m.style) ? m.at + m.len : m.tb;
   if (dj.sounds) {
-    const g = { smooth: 0.28, club: 0.5, wild: 0.7 }[dj.feel];
+    // One sound that leads up to it, one that lands: no more.
+    const g = { smooth: 0.18, club: 0.36, wild: 0.5 }[dj.feel];
     const calm = dj.feel === 'smooth';
     const play = {
-      drop: () => (engine.sample('rise', { ends: hit, gain: g }), engine.sample('boom', { at: hit, gain: g }), engine.sample('crash', { at: hit, gain: g * 0.6 })),
-      roll: () => (engine.sample('roll', { ends: hit, gain: g }), engine.sample('crash', { at: hit, gain: g * 0.7 })),
-      loop: () => (engine.sample('swell', { ends: hit, gain: g }), !calm && engine.sample('crash', { at: hit, gain: g * 0.5 })),
-      filter: () => engine.sample('swell', { ends: hit, gain: g * 0.8 }),
-      bass: () => !calm && Math.random() < 0.6 && engine.sample(Math.random() < 0.5 ? 'crash' : 'tom', { at: hit, gain: g * 0.6 }),
-      wash: () => (engine.sample('fall', { at: m.at, gain: g * 0.6 }), Math.random() < 0.4 && engine.sample('chimes', { at: m.at, gain: g * 0.5 })),
-      brake: () => engine.sample('crash', { at: hit, gain: g * 0.7 }),
-      spin: () => engine.sample('boom', { at: hit, gain: g * 0.8 }),
-      echo: () => !calm && Math.random() < 0.5 && engine.sample('stab', { at: hit, gain: g * 0.5 }),
-      cut: () => !calm && engine.sample('scratch', { ends: hit, gain: g }),
+      drop: () => (engine.sample('rise', { ends: hit, gain: g }), engine.sample('boom', { at: hit, gain: g })),
+      roll: () => (engine.sample('roll', { ends: hit, gain: g * 0.8 }), engine.sample('crash', { at: hit, gain: g * 0.6 })),
+      loop: () => engine.sample('swell', { ends: hit, gain: g }),
+      filter: () => Math.random() < 0.6 && engine.sample('swell', { ends: hit, gain: g * 0.7 }),
+      bass: () => !calm && Math.random() < 0.5 && engine.sample('crash', { at: hit, gain: g * 0.5 }),
+      wash: () => !calm && Math.random() < 0.4 && engine.sample('chimes', { at: m.at, gain: g * 0.5 }),
+      brake: () => engine.sample('crash', { at: hit, gain: g * 0.6 }),
+      spin: () => engine.sample('boom', { at: hit, gain: g * 0.7 }),
+      cue: () => !calm && engine.sample('crash', { at: hit, gain: g * 0.6 }),
+      scratch: () => !calm && Math.random() < 0.5 && engine.sample('boom', { at: hit, gain: g * 0.6 }),
     }[m.style];
     play?.();
-    if (dj.feel === 'wild' && Math.random() < 0.3) engine.sample(Math.random() < 0.5 ? 'horn' : 'crowd', { at: hit + 0.02, gain: 0.42 });
+    if (dj.feel === 'wild' && Math.random() < 0.15) engine.sample(Math.random() < 0.5 ? 'horn' : 'crowd', { at: hit + 0.02, gain: 0.32 });
   }
-  if (word) shout(word, m.style === 'roll' || m.style === 'drop' ? hit - 3 * m.beatLen : hit + 4 * m.beatLen > m.at + m.len && m.style !== 'bass' ? hit - 2 * m.beatLen : hit + 2 * m.beatLen);
+  if (word) shout(word, ['roll', 'drop', 'cue'].includes(m.style) ? hit - 3 * m.beatLen : hit + 4 * m.beatLen > m.at + m.len && m.style !== 'bass' ? hit - 2 * m.beatLen : hit + 2 * m.beatLen);
 }
 
 const ease = (p) => p * p * (3 - 2 * p);
@@ -1315,6 +1398,7 @@ function mixOn() {
   const now = engine.now();
   const p = Math.max(0, Math.min(1, (now - m.at) / m.len));
   m.p = p;
+  if (p >= 1) return finish();
   const { from: f, to: b, done } = m;
   const cross = (x, quick) => setCross(b ? x : 1 - x, quick);
   const once = (name, fn) => p > 0 && !done[name] && ((done[name] = true), fn());
@@ -1337,9 +1421,9 @@ function mixOn() {
   } else if (m.style === 'bass') {
     cross(p < 0.5 ? p : 0.5 + ease((p - 0.5) * 2) / 2);
     setKnob(b, 'low', p < 0.5 ? -1 : 0);
-    setKnob(f, 'low', p < 0.5 ? 0 : -1);
-    if (fancy && p > 0.25 && p < 0.5) colour(m.swirl, 0.55 * part(p, 0.25, 0.5));
-    else if (fancy && p >= 0.5 && p < 0.8 && !done.off) once('off', () => setSlot(f, MINE, ''));
+    setKnob(f, 'low', p < 0.5 - (fancy ? m.beatLen / m.len : 0) ? 0 : -1);
+    if (dj.feel === 'wild' && p > 0.25 && p < 0.5) colour(m.swirl, 0.55 * part(p, 0.25, 0.5));
+    else if (p >= 0.5 && p < 0.8 && !done.off) once('off', () => setSlot(f, MINE, ''));
     else if (fancy && p >= 0.8) colour(m.leave, 0.55);
   } else if (m.style === 'filter') {
     cross(ease(p));
@@ -1354,8 +1438,8 @@ function mixOn() {
     setKnob(f, 'low', -part(p, 0.45, 0.55));
     setKnob(f, 'filter', 0.7 * part(p, 0.5, 1));
     setKnob(b, 'filter', 0.25 * part(p, 0.6, 0.95));
-    if (fancy && left < 4) colour('gatefast', 0.85);
-    else if (p > 0.5) colour('reverb', 0.5 * part(p, 0.5, 0.9));
+    if (p > 0.5) colour('reverb', 0.45 * part(p, 0.5, 0.9));
+    if (fancy && left < 4) rollFor(f, left > 2 ? 1 : left > 1 ? 1 / 2 : 1 / 4);
   } else if (m.style === 'loop') {
     const beats = left > 8 ? 4 : left > 4 ? 2 : left > 2 ? 1 : 1 / 2;
     if (p > 0 && done.beats !== beats) {
@@ -1375,13 +1459,13 @@ function mixOn() {
   } else if (m.style === 'echo') {
     // The song is thrown into the echo and cut; only the echo is left under the new one.
     once('throw', () => (setKnob(f, 'low', -0.8), colour(m.leave === 'hall' ? 'dub' : m.leave, 0.8)));
-    cross(0.5 * part(p, 0, 0.1), true);
+    cross(0.6 * part(p, 0, 0.1) + 0.4 * part(p, 0.4, 1));
     if (p > 0.12) setKnob(f, 'filter', 0.5 * part(p, 0.12, 0.9));
     if (p > 0.25) setKnob(f, 'fader', 1 - part(p, 0.25, 1));
   } else if (m.style === 'wash') {
     colour('wash', Math.min(1, 0.2 + p * 2));
     setKnob(f, 'filter', 0.45 * part(p, 0.1, 0.6));
-    cross(0.5 * part(p, 0.4, 0.6));
+    cross(0.6 * part(p, 0.4, 0.6) + 0.4 * part(p, 0.7, 1));
     setKnob(f, 'fader', 1 - part(p, 0.5, 1));
   } else if (m.style === 'brake' || m.style === 'spin') {
     once('stop', () => {
@@ -1389,18 +1473,23 @@ function mixOn() {
       engine.decks[f].pause(m.style === 'brake' ? { brake: Math.max(0.35, m.tb - now - 0.03) } : { spin: Math.max(0.35, m.tb - now - 0.02) });
       if (fancy) colour('reverb', 0.4);
     });
-    cross(now < m.tb - 0.06 ? 0 : 0.5, true);
+    cross(now < m.tb - 0.06 ? 0 : 0.7 + 0.3 * part(p, 0.6, 1), true);
+  } else if (m.style === 'cue' || m.style === 'scratch') {
+    // The new song's first beat over the old one, which makes room; then it's alone.
+    cross(m.style === 'cue' ? 0.42 * part(p, 0.2, 0.48) : 0.5 * part(p, 0.5, 0.72));
+    if (left < (m.style === 'cue' ? 2 : 2.2)) setKnob(f, 'low', -1);
+    setKnob(f, 'filter', 0.45 * part(p, 0.5, 1));
   } else cross(p > 0 ? 1 : 0, true);
-  if (p >= 1) finish();
 }
 function rollFor(i, beats) {
   if (dj.decks[i].loop?.beats !== beats || !dj.decks[i].roll) roll(i, beats);
 }
 function finish() {
-  const { from: f, to: b } = dj.mixing;
+  const { from: f, to: b, style } = dj.mixing;
   dj.mixing = null;
   dj.coming = null;
-  setCross(b, true);
+  for (const e of engine.decks) e.calm();
+  setCross(b, AT_ONCE.includes(style) || 'slow');
   ejectDeck(f);
   for (const k of ['low', 'mid', 'filter']) setKnob(b, k, 0);
   const d = dj.decks[b];
@@ -1418,6 +1507,8 @@ function began(i) {
   const d = dj.decks[i];
   d.from ??= live(i);
   d.used = true;
+  movedAt = -1;
+  soundsMade = 0;
   if (dj.auto && !dj.seed) {
     // Loaded by hand: this song sets the vibe.
     dj.seed = d.track;
@@ -1436,7 +1527,7 @@ function goOn(i) {
   if (dj.mixing) return;
   dj.mixing = { from: i, to: 1 - i, style: 'cut', p: 0, at: engine.now(), tb: engine.now(), len: 0.05, done: {} };
   const to = dj.decks[1 - i];
-  to.from = to.info.guess ? 0 : to.info.introEnd;
+  to.from = entryOf(to.info, false);
   engine.decks[1 - i].play({ pos: to.from });
   to.playing = true;
 }
@@ -1485,8 +1576,57 @@ export function beatNow() {
 }
 export const engineNow = () => engine?.now() || 0;
 
+// ---------- a light groove under the mixes ----------
+// Hats and shakers in the style of the songs, quiet, that come in before a mix and carry both songs through it.
+const GROOVES = [
+  [100, { hat: 'x.x.x.x.x.x.x.x.', shaker: '..x...x...x...x.' }],
+  [119, { shaker: 'x.xxx.xxx.xxx.xx', conga: '...x..x.....x..x' }],
+  [136, { open: '..x...x...x...x.', shaker: 'x.x.x.x.x.x.x.x.' }],
+  [999, { hat: '..x...x...x...x.' }],
+];
+const G_LOUD = { hat: 0.2, shaker: 0.24, conga: 0.2, open: 0.16 };
+let grooved = 0; // the last step that was sent off
+function groove() {
+  if (!dj.sounds || dj.drumming || dj.feel === 'smooth' || dj.set?.calm) return;
+  const m = dj.mixing;
+  const f = m ? m.from : dj.front;
+  const style = m?.style || dj.coming?.style;
+  const d = dj.decks[f];
+  if (!['blend', 'bass', 'filter', 'drop', 'loop', 'cue'].includes(style) || !d.playing || !known(f) || (d.info.steady ?? 1) < 0.6 || d.info.energy < 5) return;
+  const now = engine.now();
+  let pos; // in beats; a whole bar is 4
+  let loud;
+  let len;
+  if (m) {
+    pos = (now - m.at) / m.beatLen;
+    len = m.beatLen;
+    loud = 1 - part(m.p, 0.7, 1);
+  } else {
+    if (dj.mixAt == null) return;
+    len = realBeat(f);
+    pos = beatsAt(f, onward(f)) - beatsAt(f, dj.mixAt);
+    if (pos < -16 || pos >= 0) return;
+    loud = part(pos, -16, 0);
+  }
+  const [, rows] = GROOVES.find(([most]) => 60 / len < most);
+  const g = loud * (dj.feel === 'wild' ? 1 : 0.7);
+  for (let s = Math.ceil(pos * 4); ; s++) {
+    const at = now + (s / 4 - pos) * len;
+    if (at > now + 0.45 || (m && s / 4 >= m.len / len - 0.1)) break;
+    if (at < grooved + len * 0.12) continue; // sent already
+    grooved = at;
+    const k = ((s % 16) + 16) % 16;
+    for (const n in rows) if (rows[n][k] === 'x') engine.sample(n, { at, gain: G_LOUD[n] * g * (k % 4 ? 0.75 : 1) });
+  }
+}
+
+let ticked = 0;
 function tick() {
   beat++;
+  // The page was busy: what comes now is a bigger step, so it is taken more slowly.
+  const late = performance.now() - ticked;
+  ticked = performance.now();
+  engine.pace(late > 120 ? Math.min(0.3, late * 0.0005) : 0);
   for (let i = 0; i < 2; i++) keepUp(i);
   if (settling != null) {
     const d = dj.decks[settling];
@@ -1494,10 +1634,13 @@ function tick() {
     else if (Math.abs(d.rate - 1) < 0.0002) {
       setRate(settling, 1);
       settling = null;
-    } else if (d.playing) setRate(settling, d.rate + Math.max(-0.0001, Math.min(0.0001, 1 - d.rate)));
+    } else if (d.playing) setRate(settling, d.rate + Math.max(-0.0002, Math.min(0.0002, 1 - d.rate)));
   }
   for (const fn of ticks) fn();
-  if (dj.auto) autoTick();
+  if (dj.auto) {
+    autoTick();
+    groove();
+  }
 }
 function keepUp(i) {
   const d = dj.decks[i];

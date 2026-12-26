@@ -1,7 +1,7 @@
 // The DJ's sound: two decks (public/dj-deck.js, on the audio thread), each through its own equalizer,
 // filter, three effects (lib/djEffects.js) and fader, then the crossfader, the master volume and a limiter.
 // Plus the sampler, the spoken shouts and recording. The logic (what plays when) is in store/dj.js.
-import { makeSlot } from './djEffects.js';
+import { makeSlot, warmUp } from './djEffects.js';
 export { EFFECT_NAMES, FX, FX_GROUPS } from './djEffects.js';
 
 const EQ_KILL = -42;
@@ -9,6 +9,14 @@ const EQ_KILL = -42;
 /** Ways to scratch the song itself (the hand is in public/dj-deck.js). */
 export const SCRATCHES = { baby: 'Baby scratch', double: 'Double', chirp: 'Chirp', flare: 'Flare', transform: 'Transform', tear: 'Tear', scribble: 'Scribble', drag: 'Drag' };
 
+/** The boosters of a deck: name, what it does, how many decibels all the way up or down. */
+export const BOOSTS = {
+  bass: ['Bass', 'The kick and the bass line', 12],
+  warm: ['Warmth', 'The body of the music', 8],
+  voice: ['Vocals', 'Brings the singing forward, or back', 8],
+  treble: ['Treble', 'Cymbals, hats and air', 10],
+  loud: ['Loudness', 'The whole song', 6],
+};
 export const SLOTS = 3; // effects at once, one after the other
 const FEW = (navigator.hardwareConcurrency || 4) <= 4 || /Android|iPhone|iPad/i.test(navigator.userAgent);
 
@@ -23,7 +31,9 @@ export const SAMPLE_NAMES = {
 export async function createEngine() {
   const AC = window.AudioContext || window.webkitAudioContext;
   // A longer buffer: a busy computer or phone may be late now and then without a gap in the sound.
-  const ctx = new AC({ latencyHint: FEW ? 0.12 : 0.06 });
+  // 44100 is how the songs are made, so nothing has to be converted.
+  const ctx = new AC({ latencyHint: FEW ? 0.2 : 0.1, sampleRate: 44100 });
+  setTimeout(() => warmUp(ctx), 1500);
   if (!ctx.audioWorklet) {
     ctx.close();
     throw new Error('This browser has no DJ sound engine. Use the Mantify app, or Chrome or Edge on your computer.');
@@ -38,16 +48,29 @@ export async function createEngine() {
   let pace = 0; // the page was busy: what comes next is a bigger step, so it takes a little longer
   const to = (param, v, t = 0.03) => param.setTargetAtTime(v, ctx.currentTime, Math.max(t, pace));
 
-  // The clock as you hear it: the engine's own clock moves in steps and is ahead of the speakers.
+  // The clock as you hear it, for the pictures: the time of this screen frame, moved to the engine's time. That
+  // difference is measured all the time, but it may only creep, or the pictures would shake.
   let ahead = null;
+  let odd = 0;
+  let frame = -1;
+  let shownAt = 0;
   const clock = () => {
-    const real = performance.now() / 1000;
-    const off = ctx.currentTime - real;
-    if (ahead == null || ctx.state !== 'running' || Math.abs(off - ahead) > 0.3) ahead = off;
-    else ahead += (off - ahead) * 0.02;
-    return real + ahead - Math.min(0.3, ctx.outputLatency || ctx.baseLatency || 0);
+    const real = (document.timeline?.currentTime ?? performance.now()) / 1000;
+    if (real === frame) return shownAt; // everything on one frame shows the same moment
+    const late = Math.min(0.4, ctx.outputLatency || ctx.baseLatency || 0);
+    const plain = ctx.currentTime - performance.now() / 1000 - late;
+    const ts = ctx.getOutputTimestamp?.();
+    const exact = ts?.performanceTime > 0 ? ts.contextTime - ts.performanceTime / 1000 : plain;
+    const off = Math.abs(exact - plain) < 0.3 ? exact : plain;
+    // One odd reading (a busy moment) is not believed; when it stays that way, the sound really did move.
+    odd = ahead != null && Math.abs(off - ahead) > 0.12 ? odd + 1 : 0;
+    if (ahead == null || ctx.state !== 'running' || odd > 12) [ahead, odd] = [off, 0];
+    else if (!odd) ahead += Math.max(-0.0004, Math.min(0.0004, (off - ahead) * 0.03));
+    frame = real;
+    return (shownAt = real + ahead);
   };
 
+  let volume = 0.97;
   const master = gain(0.9);
   const music = gain(1); // both decks: goes down a little while somebody speaks
   music.connect(master);
@@ -82,6 +105,16 @@ export async function createEngine() {
     lp.frequency.value = Math.min(20000, sr / 2.1);
     hp.type = 'highpass';
     hp.frequency.value = 12;
+    // the boosters
+    const boosts = [['bass', 'lowshelf', 110, 0.7], ['warm', 'peaking', 320, 0.7], ['voice', 'peaking', 2300, 0.7], ['treble', 'highshelf', 7000, 0.7]].map(([key, type, hz, q]) => {
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = hz;
+      f.Q.value = q;
+      f.key = key;
+      return f;
+    });
+    const loud = gain();
     const slots = Array.from({ length: SLOTS }, () => makeSlot(ctx));
     const fader = gain();
     const cross = gain();
@@ -89,12 +122,57 @@ export async function createEngine() {
     vu.fftSize = 512;
     node.connect(trim).connect(low).connect(mid).connect(high).connect(lp).connect(hp);
     let end = hp;
+    // (the boosters are only in the way while they do something: that saves work)
+    const after = gain();
+    [...boosts, loud, after].reduce((a, f) => (a.connect(f), f));
+    end.connect(after);
+    end = after;
+    let lifted = false;
+    let flat = null;
     for (const s of slots) {
       end.connect(s.input);
       end = s.output;
     }
     end.connect(fader).connect(cross).connect(music);
     fader.connect(vu);
+
+    // Where this deck is heard: with the other one, on one side only, or on a speaker of its own.
+    let own = null; // { stop(), master(v) }
+    const main = () => fader.connect(cross);
+    async function output(kind, id) {
+      own?.stop();
+      own = null;
+      if (kind === 'left' || kind === 'right') {
+        const mono = gain();
+        mono.channelCount = 1;
+        mono.channelCountMode = 'explicit';
+        const side = ctx.createChannelMerger(2);
+        fader.disconnect(cross);
+        fader.connect(mono).connect(side, 0, kind === 'left' ? 0 : 1);
+        side.connect(music);
+        own = { stop: () => (fader.disconnect(mono), side.disconnect(), main()), master() {} };
+      } else if (kind === 'device') {
+        const dest = ctx.createMediaStreamDestination();
+        const el = new Audio();
+        el.srcObject = dest.stream;
+        await el.setSinkId(id); // (says no when the device has gone)
+        await el.play();
+        const vol = gain(volume);
+        const top = new AudioWorkletNode(ctx, 'dj-limit', { outputChannelCount: [2] });
+        fader.disconnect(cross);
+        fader.connect(vol).connect(top).connect(dest);
+        own = {
+          stop() {
+            fader.disconnect(vol);
+            top.disconnect();
+            el.pause();
+            el.srcObject = null;
+            main();
+          },
+          master: (v) => to(vol.gain, v),
+        };
+      }
+    }
 
     const still = (o = {}) => ({ pos: 0, at: ctx.currentTime, rate: 1, playing: false, slip: null, ...o });
     let last = still();
@@ -105,6 +183,31 @@ export async function createEngine() {
     const press = (m, move) => node.port.postMessage({ ...m, seq: ++seq }, move || []);
     const deck = {
       onended: null,
+      output,
+      own: (v) => own?.master(v),
+      /** values: { bass, warm, voice, treble, loud }, each -1..1 */
+      boost(values) {
+        let most = 0;
+        for (const f of boosts) {
+          const db = (values[f.key] || 0) * BOOSTS[f.key][2];
+          most = Math.max(most, db);
+          to(f.gain, db, 0.06);
+        }
+        // Room for what is lifted, so it gets fuller and not just louder (and never crackles).
+        to(loud.gain, 10 ** (((values.loud || 0) * BOOSTS.loud[2] - most * 0.4) / 20), 0.06);
+        clearTimeout(flat);
+        const any = Object.values(values).some((v) => v);
+        const way = (on) => {
+          if (on === lifted) return;
+          lifted = on;
+          hp.disconnect();
+          hp.connect(on ? boosts[0] : after);
+        };
+        if (any) way(true);
+        else flat = setTimeout(way, 600, false); // back to even first: then nobody hears the change
+      },
+      /** The song goes on from another place at exactly this moment. */
+      leap: (at, pos) => node.port.postMessage({ type: 'play', at, pos: pos * sr }),
       load({ left, right }, { speed, keylock, vocal, pitch = 1 }) {
         length = left.length;
         loop = null;
@@ -163,17 +266,30 @@ export async function createEngine() {
         }
         press({ type: 'cues', times, pos: pos * sr, back });
       },
-      /** From this exact moment: heard alone with everything open, or not at all. */
+      /** From this exact moment: heard alone with everything open, or no more (what its effect still says rings on). */
       switchAt(when, on) {
-        cross.gain.setTargetAtTime(on ? 1 : 0, when, 0.004);
-        if (!on) return;
+        if (!on) return void trim.gain.setTargetAtTime(0, when, 0.006);
+        cross.gain.setTargetAtTime(1, when, 0.004);
         low.gain.setTargetAtTime(0, when, 0.004);
         lp.frequency.setTargetAtTime(Math.min(20000, sr / 2.1), when, 0.006);
         hp.frequency.setTargetAtTime(12, when, 0.006);
       },
       bassAt: (when, on) => low.gain.setTargetAtTime(on ? 0 : EQ_KILL, when, 0.006),
-      /** Forgets what was planned with switchAt and bassAt. */
-      calm: () => [cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
+      /** The songs take turns: around this beat it comes up, or steps back to `rest`. glide: seconds. */
+      turnAt(when, on, rest, glide) {
+        const t = Math.max(ctx.currentTime, when - glide);
+        cross.gain.setTargetAtTime(on ? 1 : rest, t, glide / 2);
+        mid.gain.setTargetAtTime(on ? 0 : -9, t, glide / 2);
+        low.gain.setTargetAtTime(on ? 0 : EQ_KILL, Math.max(ctx.currentTime, when - 0.012), 0.012);
+      },
+      /** The song is over; the echo it leaves fades away in its own time. */
+      ring(secs) {
+        trim.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
+        cross.gain.cancelScheduledValues(ctx.currentTime);
+        cross.gain.setTargetAtTime(0, ctx.currentTime, secs / 4);
+      },
+      /** Forgets what was planned with switchAt, turnAt and bassAt. */
+      calm: () => [trim.gain, mid.gain, cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
       /** Where the deck is (seconds), now or at a moment soon. */
       now(when = ctx.currentTime) {
         let p = last.pos;
@@ -196,13 +312,13 @@ export async function createEngine() {
       },
       playing: () => last.playing,
       trim: (v) => to(trim.gain, v),
-      eq(band, v) {
+      eq(band, v, t = 0.035) {
         // -1 takes the band out completely, 0 leaves it, 1 lifts it.
-        to({ low, mid, high }[band].gain, v < 0 ? EQ_KILL * v * v : v * 9, 0.035);
+        to({ low, mid, high }[band].gain, v < 0 ? EQ_KILL * v * v : v * 9, t);
       },
-      filter(v) {
-        to(lp.frequency, v < 0 ? Math.min(20000, sr / 2.1) * (90 / 20000) ** Math.min(1, -v) : Math.min(20000, sr / 2.1), 0.045);
-        to(hp.frequency, v > 0 ? 12 * (7000 / 12) ** Math.min(1, v) : 12, 0.045);
+      filter(v, t = 0.045) {
+        to(lp.frequency, v < 0 ? Math.min(20000, sr / 2.1) * (90 / 20000) ** Math.min(1, -v) : Math.min(20000, sr / 2.1), t);
+        to(hp.frequency, v > 0 ? 12 * (7000 / 12) ** Math.min(1, v) : 12, t);
         const q = Math.abs(v) > 0.03 ? 2.2 : 0.7;
         to(lp.Q, q, 0.06);
         to(hp.Q, q, 0.06);
@@ -210,7 +326,7 @@ export async function createEngine() {
       fader: (v) => to(fader.gain, v * v),
       cross: (v, t) => to(cross.gain, v, t),
       /** slot 0..2; type '' takes the effect off; when: the moment of the next beat. */
-      effect: (slot, type, amount, beat, when) => slots[slot].set(type, amount, beat, when),
+      effect: (slot, type, amount, beat, when, ease) => slots[slot].set(type, amount, beat, when, ease),
       level: () => peak(vu),
     };
     node.port.onmessage = ({ data }) => {
@@ -263,12 +379,18 @@ export async function createEngine() {
     rate: sr,
     decks,
     now: () => ctx.currentTime,
+    /** fn hears about it when the system stops the sound (a call, another output). */
+    onhalt: (fn) => ctx.addEventListener?.('statechange', () => ctx.state !== 'running' && ctx.state !== 'closed' && fn()),
     resume: () => ctx.state !== 'running' && ctx.resume(),
     suspend: () => ctx.suspend(),
     clock,
     // small: half the detail, for listening ahead (a whole song takes a lot of memory)
     decode: (bytes, small) => (small ? new OfflineAudioContext(1, 1, 22050) : ctx).decodeAudioData(bytes),
-    master: (v) => to(master.gain, v * v * 1.2),
+    master(v) {
+      volume = v * v * 1.2;
+      to(master.gain, volume);
+      for (const d of decks) d.own(volume);
+    },
     pads: (v) => to(pads.gain, v),
     level: () => peak(meter),
     /** x: 0 is all deck A, 1 is all deck B. sharp: both stay loud until the very end (for scratching). */

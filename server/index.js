@@ -2,13 +2,12 @@
 // HTTPS for phones, and the built Vue app.
 import express from 'express';
 import https from 'node:https';
-import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ROOT, resolveTools, runYtDlp, runYtDlpFast, runYtDlpLines, friendlyError, isBotCheck, finalError, quickAllowed, quickFailed } from './tools.js';
+import { ROOT, spawn, resolveTools, runYtDlp, runYtDlpFast, runYtDlpLines, friendlyError, isBotCheck, finalError, quickAllowed, quickFailed } from './tools.js';
 import {
   searchSongs,
   searchVideos,

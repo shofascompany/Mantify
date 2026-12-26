@@ -6,11 +6,9 @@ import Icon from '../Icon.vue';
 import DjKnob from './DjKnob.vue';
 import { dj, setEffect, setSlot, setAmount, setKnob, scratch } from '../../store/dj.js';
 import { FX, FX_GROUPS, EFFECT_NAMES, SCRATCHES } from '../../lib/djEngine.js';
-import { COLORS, LETTERS } from './hands.js';
+import { COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
-const HUES = { echo: '#4d8dff', space: '#a66bff', filter: '#2ed3e6', motion: '#1ed760', rhythm: '#ffb02e', grit: '#ff5a5f' };
 const groups = Object.entries(FX_GROUPS).map(([key, name]) => ({ key, name, hue: HUES[key], list: Object.keys(FX).filter((k) => FX[k][1] === key) }));
-const hueOf = (type) => HUES[FX[type]?.[1]] || '#fff';
 
 const deck = ref(dj.front);
 const targets = computed(() => (deck.value === 2 ? [0, 1] : [deck.value]));

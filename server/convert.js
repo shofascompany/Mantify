@@ -1,9 +1,8 @@
 // Song -> MP3. yt-dlp streams the audio straight into ffmpeg, so downloading and
 // converting happen at the same time. A final quick pass writes clean tags + square cover art.
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { lastError, friendlyError, finalError, quickAllowed, quickFailed } from './tools.js';
+import { spawn, lastError, friendlyError, finalError, quickAllowed, quickFailed } from './tools.js';
 
 const LIVE_ERROR = 'This is a live stream or has no audio, so it cannot be converted.';
 const DL_TEMPLATE =

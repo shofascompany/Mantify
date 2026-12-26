@@ -1,5 +1,6 @@
 // Locates (or downloads) the yt-dlp and ffmpeg programs the server needs.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn as start, spawnSync } from 'node:child_process';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -183,6 +184,17 @@ export async function resolveTools(log = console.log) {
   if (wantWinDir) installWinDir(tools, log);
   else if (usingWinDir) updateWinDirIfStale(tools, log);
   return tools;
+}
+
+/** Starts a helper program that lets everything else go first, so music playing on this computer never stops for it. */
+export function spawn(cmd, args, options) {
+  const child = start(cmd, args, options);
+  try {
+    if (child.pid) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+  } catch {
+    // it has ended already, or the system doesn't allow it
+  }
+  return child;
 }
 
 // Runs yt-dlp and resolves with its stdout. Rejects with the last ERROR line.

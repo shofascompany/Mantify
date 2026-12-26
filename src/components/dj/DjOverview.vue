@@ -1,7 +1,10 @@
 <script setup>
-// The whole song at a glance: tap anywhere to jump there.
+// The whole song at a glance: tap anywhere to jump there. The dots are where it shifts by itself: into the next
+// song, or on to another part. Drag them, tap one to change it, or add your own.
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { dj, seekDeck } from '../../store/dj.js';
+import Icon from '../Icon.vue';
+import { dj, seekDeck, addPoint, setPoint, dropPoint, barOf, live, STYLES } from '../../store/dj.js';
+import { formatTime } from '../../lib/format.js';
 import { sharp, COLORS } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true } });
@@ -33,26 +36,192 @@ onMounted(() => {
 });
 onBeforeUnmount(() => ro?.disconnect());
 
+// ---------- the switch points ----------
+const box = ref(null);
+const chosen = ref(''); // the point whose card is open
+const point = computed(() => d.value.points.find((p) => p.id === chosen.value));
+watch(() => d.value.track, () => (chosen.value = ''));
+const dots = computed(() => {
+  const list = d.value.points.flatMap((p) => [{ key: p.id, id: p.id, end: 't', t: p.t, go: p.go }, ...(p.go === 'skip' && p.to != null ? [{ key: `${p.id}to`, id: p.id, end: 'to', t: p.to, go: 'skip' }] : [])]);
+  // The Auto DJ's own choice: take hold of it and it becomes yours.
+  if (dj.auto && props.deck === dj.front && dj.mixAt && !d.value.points.some((p) => p.go === 'next' && Math.abs(p.t - dj.mixAt) < 0.05)) list.push({ key: 'auto', id: '', end: 't', t: dj.mixAt, go: 'next', own: true });
+  return list;
+});
+const held = ref(null); // { key, id, end, t }
+let moved = false;
+const timeAt = (e) => {
+  const r = box.value.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d.value.duration;
+};
+function grab(e, dot) {
+  if (e.button > 0) return;
+  e.currentTarget.setPointerCapture(e.pointerId);
+  moved = false;
+  held.value = { ...dot, x: e.clientX };
+}
+function drag(e) {
+  if (!held.value || (!moved && Math.abs(e.clientX - held.value.x) < 4)) return;
+  moved = true;
+  held.value.t = timeAt(e);
+}
+function letGo() {
+  const h = held.value;
+  held.value = null;
+  if (!h) return;
+  if (h.own) {
+    chosen.value = addPoint(props.deck, h.t) || '';
+    return;
+  }
+  if (moved) setPoint(props.deck, h.id, { [h.end]: h.t });
+  else chosen.value = chosen.value === h.id ? '' : h.id;
+}
+function nudge(dot, n) {
+  if (dot.own) chosen.value = addPoint(props.deck, dot.t + n * barOf(props.deck)) || '';
+  else setPoint(props.deck, dot.id, { [dot.end]: dot.t + n * barOf(props.deck) });
+}
+function create() {
+  // A little ahead of where it is, so you can hear it happen.
+  chosen.value = addPoint(props.deck, Math.min(d.value.duration - 4, live(props.deck) + 4 * barOf(props.deck))) || '';
+}
+const nameOf = (dot) => `${dot.end === 'to' ? 'It goes on from here' : dot.go === 'skip' ? 'It skips from here' : dot.own ? 'The Auto DJ brings in the next song here' : 'The next song comes in here'}, ${formatTime(dot.t)}`;
+
 function tap(e) {
+  if (chosen.value) return void (chosen.value = '');
   const r = e.currentTarget.getBoundingClientRect();
   seekDeck(props.deck, ((e.clientX - r.left) / r.width) * d.value.duration);
 }
 </script>
 
 <template>
+  <div ref="box" class="line" :style="{ '--dk': COLORS[deck] }">
   <div class="over" :style="{ '--dk': COLORS[deck] }" @click="tap">
     <canvas ref="canvas"></canvas>
     <template v-if="d.info">
       <span class="done" :style="{ width: at(d.pos) }"></span>
       <span v-for="(t, n) in d.cues" v-show="t != null" :key="n" class="cue" :style="{ left: at(t || 0) }"></span>
       <span v-if="d.loop" class="loop" :style="{ left: at(d.loop.from), width: at(d.loop.to - d.loop.from) }"></span>
-      <span v-if="dj.auto && deck === dj.front && dj.mixAt" class="mix" :style="{ left: at(dj.mixAt) }" title="The next song comes in here"></span>
+      <span v-for="p in dots" :key="p.key" class="mix" :class="p.go" :style="{ left: at(held?.key === p.key ? held.t : p.t) }"></span>
       <span class="needle" :style="{ left: at(d.pos) }"></span>
+    </template>
+  </div>
+    <template v-if="d.info && !d.info.guess">
+      <button
+        v-for="p in dots" :key="p.key" class="dot" :class="[p.go, p.end, { on: p.id && p.id === chosen, held: held?.key === p.key }]"
+        :style="{ left: at(held?.key === p.key ? held.t : p.t) }" :aria-label="nameOf(p)" :title="`${nameOf(p)}. Drag to move it`"
+        @pointerdown="grab($event, p)" @pointermove="drag" @pointerup="letGo" @pointercancel="held = null"
+        @keydown.left.prevent.stop="nudge(p, -1)" @keydown.right.prevent.stop="nudge(p, 1)" @keydown.enter.prevent="chosen = p.id"
+      ></button>
+      <button class="add" title="Add a switch point: where the song shifts by itself" @click="create"><Icon name="plus" :size="10" /> Switch point</button>
+      <div v-if="point" class="card" role="dialog" aria-label="Switch point">
+        <b>At {{ formatTime(point.t) }}</b>
+        <div class="seg" role="radiogroup" aria-label="What happens here">
+          <button role="radio" :aria-checked="point.go === 'next'" :class="{ on: point.go === 'next' }" @click="setPoint(deck, point.id, { go: 'next' })">Next song</button>
+          <button role="radio" :aria-checked="point.go === 'skip'" :class="{ on: point.go === 'skip' }" @click="setPoint(deck, point.id, { go: 'skip' })">Skip to {{ point.go === 'skip' ? formatTime(point.to) : 'a part' }}</button>
+        </div>
+        <select v-if="point.go === 'next'" :value="point.style" aria-label="Transition" @change="setPoint(deck, point.id, { style: $event.target.value })">
+          <option v-for="([name], k) in STYLES" :key="k" :value="k">{{ name }}</option>
+        </select>
+        <button class="icon-btn" title="Take it away" aria-label="Take this switch point away" @click="dropPoint(deck, point.id)"><Icon name="trash" :size="14" /></button>
+        <button class="icon-btn" title="Close" aria-label="Close" @click="chosen = ''"><Icon name="close" :size="13" /></button>
+      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
+.line {
+  position: relative;
+}
+.dot {
+  position: absolute;
+  z-index: 2;
+  top: 23px;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  display: grid;
+  place-items: center;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.dot::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff4fa3;
+  border: 2px solid #0c0c0e;
+  box-shadow: 0 0 0 1px #ff4fa3;
+  transition: transform 0.12s;
+}
+.dot.skip::before {
+  background: #ffd23e;
+  box-shadow: 0 0 0 1px #ffd23e;
+}
+.dot.to::before {
+  background: #0c0c0e;
+}
+.dot:hover::before,
+.dot.on::before,
+.dot.held::before {
+  transform: scale(1.35);
+}
+.add {
+  position: absolute;
+  z-index: 1;
+  top: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 18px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.09);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.add:hover {
+  color: #fff;
+}
+.card {
+  position: absolute;
+  z-index: 12;
+  top: 50px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #2a2a2f;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+  font-size: 12px;
+}
+.seg {
+  display: flex;
+  gap: 4px;
+  margin-right: auto;
+}
+.seg button,
+.card select {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #3b3b42;
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+}
+.seg .on {
+  background: #fff;
+  color: #000;
+}
 .over {
   position: relative;
   height: 34px;
@@ -99,6 +268,10 @@ canvas {
 }
 .mix {
   width: 2px;
-  background: repeating-linear-gradient(#fff 0 4px, transparent 4px 7px);
+  margin-left: -1px;
+  background: #ff4fa3;
+}
+.mix.skip {
+  background: #ffd23e;
 }
 </style>

@@ -1,9 +1,11 @@
 <script setup>
 // The song's sound running past the needle: bass, middle and treble in shades of the deck's colour, with
-// the beats, the marks and the loop. Both decks use the same time scale, so matched beats line up.
-import { ref } from 'vue';
-import { dj, seen } from '../../store/dj.js';
-import { useFrames, useScratch, sharp, COLORS, LETTERS } from './hands.js';
+// the beats, the marks and the loop. On top: every effect, sound and trick you hear right now. Both decks use the same time scale, so matched beats line up.
+import { ref, computed } from 'vue';
+import { dj, seen, STYLES } from '../../store/dj.js';
+import { beats } from '../../store/djBeats.js';
+import { EFFECT_NAMES, BOOSTS } from '../../lib/djEngine.js';
+import { useFrames, useScratch, sharp, COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true } });
 const canvas = ref(null);
@@ -12,6 +14,35 @@ const TINTS = [
   ['#0c6b32', '#1ed760', '#d9ffe6'],
   ['#8a5200', '#ffb02e', '#fff1d3'],
 ];
+
+const part = (n) => (n >= 1 ? n : `1/${Math.round(1 / n)}`);
+/** What is done to this deck just now: a letter in the colour of its kind, that opens into the whole word. */
+const letters = (name) => name.replace(/[^\p{L}\p{N}+−/ ]/gu, '').split(/[ ]+/).slice(0, 2).map((w) => (/^[+−\d]/.test(w) ? w : w[0].toUpperCase())).join('');
+const opened = ref(''); // tapped open (phones have no mouse)
+const signs = computed(() => {
+  const i = props.deck;
+  const d = dj.decks[i];
+  const out = [];
+  const add = (key, name, hue) => out.push({ key, name, hue, short: letters(name) });
+  if (dj.mixing?.from === i) add('mix', STYLES[dj.mixing.style][0], '#ff4fa3');
+  if (dj.move?.deck === i) add('move', dj.move.name, '#ffd23e');
+  for (const x of dj.played) if (x.deck === i || (x.deck == null && i === dj.front)) add(`p${x.name}`, x.name, '#ffffff');
+  d.fxs.forEach((f) => f.type && EFFECT_NAMES[f.type] !== dj.move?.name && add(`f${f.type}`, EFFECT_NAMES[f.type], hueOf(f.type)));
+  if (d.loop) add('loop', `${d.roll ? 'Roll' : 'Loop'} ${part(d.loop.beats)}`, HUES.rhythm);
+  if (Math.abs(d.filter) > 0.04) add('filter', d.filter > 0 ? 'High-pass filter' : 'Low-pass filter', HUES.filter);
+  if (d.low < -0.6) add('low', 'Bass out', '#ff8a3d');
+  if (d.mid < -0.6) add('mid', 'Middle out', '#ff8a3d');
+  if (d.high < -0.6) add('high', 'Treble out', '#ff8a3d');
+  if (d.vocal > 0.05) add('vocal', 'Less vocals', '#ff8a3d');
+  for (const k in BOOSTS) {
+    const v = dj.boost[i][k];
+    if (d.track && Math.abs(v) > 0.05) add(`b${k}`, `${BOOSTS[k][0]} ${v > 0 ? '+' : '−'}`, '#c6f04d');
+  }
+  if (d.pitch) add('key', `Key ${d.pitch > 0 ? '+' : '−'}${Math.abs(d.pitch)}`, '#7fe3c4');
+  if (i === dj.front && dj.grooving) add('groove', 'Light rhythm', '#ffffff');
+  if (i === dj.front && beats.on) add('beat', `Beat: ${beats.name}`, '#ffffff');
+  return out;
+});
 
 const { held, on } = useScratch(
   () => props.deck,
@@ -41,8 +72,16 @@ useFrames(() => {
     g.fillStyle = `${COLORS[props.deck]}2e`;
     g.fillRect(x(d.loop.from), 0, (d.loop.to - d.loop.from) * pps, h);
   }
-  // beats: the first of every four is brighter
   const beat = 60 / bpm;
+  // where the Auto DJ is at work, and where the next song will come in
+  const zone = (a, b, color) => {
+    if (b < from || a > until) return;
+    g.fillStyle = color;
+    g.fillRect(x(a), 0, (b - a) * pps, h);
+  };
+  if (dj.move?.deck === props.deck) zone(downbeat + (dj.move.end - dj.move.beats) * beat, downbeat + dj.move.end * beat, 'rgba(255,255,255,0.13)');
+  if (props.deck === dj.front && dj.auto && dj.mixAt && dj.coming) zone(dj.mixAt, dj.mixAt + dj.coming.beats * beat, `${COLORS[1 - props.deck]}38`);
+  // beats: the first of every four is brighter
   if (!d.info.guess) for (let n = Math.ceil((Math.max(0, from) - downbeat) / beat); ; n++) {
     const t = downbeat + n * beat;
     if (t > until || t > d.duration) break;
@@ -80,6 +119,19 @@ useFrames(() => {
     g.fillStyle = COLORS[1 - props.deck];
     g.fillRect(x(dj.mixAt) - 1, 0, 2, h);
   }
+  // switch points: where the song shifts
+  g.font = '700 10px sans-serif';
+  for (const p of d.points) {
+    for (const [t, name] of p.go === 'skip' ? [[p.t, 'Skip'], [p.to, 'to here']] : [[p.t, 'Next song']]) {
+      if (t == null || t < from - 1 || t > until) continue;
+      const wide = g.measureText(name).width + 10;
+      g.fillStyle = p.go === 'skip' ? '#ffd23e' : '#ff4fa3';
+      g.fillRect(x(t) - 1, 0, 2, h);
+      g.fillRect(x(t), 0, wide, 14);
+      g.fillStyle = '#000';
+      g.fillText(name, x(t) + 5, 10.5);
+    }
+  }
   // the needle
   g.fillStyle = '#ff3b4e';
   g.fillRect(cx - 1, 0, 2, h);
@@ -90,6 +142,9 @@ useFrames(() => {
   <div class="wave" :class="{ held }" :style="{ '--dk': COLORS[deck] }" v-on="on">
     <span class="tag">{{ LETTERS[deck] }}</span>
     <canvas ref="canvas"></canvas>
+    <TransitionGroup name="sign" tag="div" class="signs" aria-label="What you hear">
+      <span v-for="s in signs" :key="s.key" class="sign" :class="{ open: opened === s.key }" :style="{ '--h': s.hue }" :title="s.name" @pointerdown.stop @click.stop="opened = opened === s.key ? '' : s.key"><b aria-hidden="true">{{ s.short }}</b><em>{{ s.name }}</em></span>
+    </TransitionGroup>
     <span v-if="dj.decks[deck].status === 'empty'" class="hint">Deck {{ LETTERS[deck] }} is empty</span>
     <span v-else-if="dj.decks[deck].status === 'loading'" class="hint">{{ dj.decks[deck].step }}{{ dj.decks[deck].pct ? ` ${Math.round(dj.decks[deck].pct * 100)}%` : '…' }}</span>
   </div>
@@ -127,6 +182,72 @@ canvas {
   color: #000;
   font-size: 12px;
   font-weight: 800;
+}
+.signs {
+  position: absolute;
+  z-index: 1;
+  left: 26px;
+  right: 6px;
+  bottom: 4px;
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* A letter that opens into the whole word under the mouse, or when tapped. */
+.sign {
+  flex: none;
+  display: grid;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 6px;
+  place-items: center;
+  border-radius: 11px;
+  overflow: hidden;
+  background: var(--h);
+  color: #08080a;
+  font-size: 11px;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.sign b,
+.sign em {
+  grid-area: 1 / 1;
+  font-weight: 800;
+  font-style: normal;
+}
+.sign em {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transition: max-width 0.22s ease, opacity 0.16s;
+}
+.sign.open em {
+  max-width: 180px;
+  opacity: 1;
+}
+.sign.open b {
+  opacity: 0;
+}
+@media (hover: hover) {
+  .sign:hover em {
+    max-width: 180px;
+    opacity: 1;
+  }
+  .sign:hover b {
+    opacity: 0;
+  }
+}
+.sign-enter-active,
+.sign-leave-active {
+  transition: opacity 0.18s, transform 0.18s;
+}
+.sign-enter-from,
+.sign-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
 }
 .hint {
   position: absolute;

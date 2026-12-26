@@ -9,6 +9,7 @@ import CoverArt from '../CoverArt.vue';
 import DjWheel from './DjWheel.vue';
 import DjOverview from './DjOverview.vue';
 import DjPads from './DjPads.vue';
+import DjOutput from './DjOutput.vue';
 import { dj, bpmOf, toggleDeck, cueDeck, toggleSync, setKeylock, slideRate, setLoop, scaleLoop, loadDeck, ejectDeck, pauseDeck, setPitch, matchKey, keyOf } from '../../store/dj.js';
 import { formatTime } from '../../lib/format.js';
 import { COLORS, LETTERS, dragged } from './hands.js';
@@ -63,6 +64,7 @@ function drop() {
         <b>{{ keyOf(d) || '–' }}</b>
         <span>{{ d.pitch ? `${d.pitch > 0 ? '+' : ''}${d.pitch}` : d.info?.key || 'Key' }}</span>
       </div>
+      <DjOutput v-if="!dj.auto" :deck="deck" />
       <button v-if="d.track" class="icon-btn" title="Take the song off this deck" aria-label="Take the song off this deck" @click="ejectDeck(deck)"><Icon name="close" :size="14" /></button>
     </header>
 

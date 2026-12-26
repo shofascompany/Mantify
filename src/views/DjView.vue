@@ -1,9 +1,9 @@
 <script setup>
-// The DJ page: a whole screen of its own. Decks (two decks, a mixer and the queue, with Pads, Effects and
-// Beats next to them), Sets (ready-made ones for every occasion, and a song search) and Lyrics. Phones get the
+// The DJ page: a whole screen of its own. Decks (two decks, a mixer and the queue, with Pads, Effects,
+// Boost and Beats next to them), Sets (ready-made ones for every occasion, and a song search) and Lyrics. Phones get the
 // songs and the queue as a tab too. The Auto DJ button lets it all run by itself, on whichever page you are.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
 import RangeSlider from '../components/RangeSlider.vue';
@@ -19,7 +19,8 @@ import DjHow from '../components/dj/DjHow.vue';
 import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
-import { dj, quietPlayer, startEngine, leaveDj, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo } from '../store/dj.js';
+import DjBoost from '../components/dj/DjBoost.vue';
+import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
 import { ui } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
@@ -27,7 +28,7 @@ import { COLORS, LETTERS } from '../components/dj/hands.js';
 
 const router = useRouter();
 const MODES = { decks: 'Decks', sets: 'Sets', lyrics: 'Lyrics', songs: 'Songs' };
-const PARTS = { pads: 'Pads', effects: 'Effects', beats: 'Beats' }; // they belong to the decks
+const PARTS = { pads: 'Pads', effects: 'Effects', boost: 'Boost', beats: 'Beats' }; // they belong to the decks
 const mode = ref('decks');
 const part = ref('decks');
 watch([mode, part], letRollsGo);
@@ -62,6 +63,28 @@ const clock = ref(Date.now());
 const timer = setInterval(() => (clock.value = Date.now()), 500);
 const recorded = computed(() => formatTime((clock.value - dj.recording) / 1000));
 
+// Going back (the arrow, the browser, the phone's own button) asks first.
+const asking = ref(false);
+const stayBtn = ref(null);
+let answer = null;
+let remember = true;
+onBeforeRouteLeave(() => {
+  if (djEmpty() && !dj.recording) return true;
+  if (answer) {
+    choose('stay'); // back again: the card goes away
+    return false;
+  }
+  asking.value = true;
+  nextTick(() => stayBtn.value?.focus());
+  return new Promise((r) => (answer = r));
+});
+/** what: 'stay', 'keep' (find it all as it was) or 'clear' (start afresh next time) */
+function choose(what) {
+  asking.value = false;
+  remember = what === 'keep';
+  answer?.(what !== 'stay');
+  answer = null;
+}
 function leave() {
   if (window.history.state?.back) router.back();
   else router.push('/');
@@ -69,6 +92,13 @@ function leave() {
 
 // The keyboard works the decks here, not the player underneath.
 function onKey(e) {
+  if (asking.value || ui.modal) {
+    if (e.key === 'Escape' && asking.value) {
+      e.stopImmediatePropagation();
+      choose('stay');
+    }
+    return;
+  }
   const tag = (e.target.tagName || '').toLowerCase();
   if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Escape' || tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
   if ((e.key === ' ' || e.key === 'Enter') && tag === 'button') return; // a button answers its own keys
@@ -95,15 +125,16 @@ const hush = (e) => e.target.tagName === 'BUTTON' && e.key !== 'Escape' && e.sto
 onMounted(() => {
   document.addEventListener('keydown', hush);
   window.addEventListener('keydown', listen, true);
-  quietPlayer(); // what was playing pauses as soon as you come in
-  startEngine();
+  window.addEventListener('pagehide', keepDj);
+  enterDj();
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', hush);
   window.removeEventListener('keydown', listen, true);
+  window.removeEventListener('pagehide', keepDj);
   clearInterval(timer);
   stopBeats();
-  leaveDj();
+  leaveDj(remember);
 });
 </script>
 
@@ -130,11 +161,23 @@ onBeforeUnmount(() => {
     </header>
 
     <DjHow v-if="how" @close="how = false" />
+    <Transition name="ask">
+      <div v-if="asking" class="ask" @click.self="choose('stay')">
+        <div class="ask-card" role="alertdialog" aria-modal="true" aria-labelledby="ask-t" aria-describedby="ask-p">
+          <span class="ask-icon"><Icon name="dj" :size="28" /></span>
+          <h2 id="ask-t">Exit the DJ?</h2>
+          <p id="ask-p">The music stops{{ dj.recording ? ' and your recording is saved' : '' }}. Remember this mix and you can carry on from this exact moment for the next hour.</p>
+          <button class="btn btn-white" @click="choose('keep')">Exit and remember</button>
+          <button class="btn ask-clear" @click="choose('clear')">Exit and start afresh next time</button>
+          <button ref="stayBtn" class="btn btn-ghost" @click="choose('stay')">Stay here</button>
+        </div>
+      </div>
+    </Transition>
 
     <p v-if="dj.error" class="error">{{ dj.error }}</p>
 
     <template v-else>
-      <div v-if="!fresh && !(ui.isMobile && !['decks', 'pads', 'effects'].includes(shownMode))" class="waves">
+      <div v-if="!fresh && !(ui.isMobile && !['decks', 'pads', 'effects', 'boost'].includes(shownMode))" class="waves">
         <DjWave :deck="0" />
         <DjWave :deck="1" />
       </div>
@@ -148,6 +191,7 @@ onBeforeUnmount(() => {
 
         <DjSets v-if="shownMode === 'sets'" @mix="showQueue" />
         <DjEffects v-else-if="shownMode === 'effects'" />
+        <DjBoost v-else-if="shownMode === 'boost'" />
         <DjBeats v-else-if="shownMode === 'beats'" />
 
         <template v-else-if="shownMode === 'decks'">
@@ -221,6 +265,64 @@ onBeforeUnmount(() => {
   padding-top: var(--safe-t);
   padding-bottom: var(--safe-b);
   overflow: hidden;
+}
+.ask {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.66);
+}
+.ask-card {
+  width: min(380px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 26px 24px 20px;
+  border-radius: 18px;
+  background: #1d1d22;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  text-align: center;
+}
+.ask-icon {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  color: #000;
+  background: linear-gradient(135deg, #1ed760, #ffb02e);
+}
+.ask-card h2 {
+  font-size: 22px;
+  font-weight: 800;
+}
+.ask-card p {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.ask-card .btn {
+  width: 100%;
+  min-height: 44px;
+}
+.ask-clear {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.ask-enter-active,
+.ask-leave-active {
+  transition: opacity 0.15s;
+}
+.ask-enter-from,
+.ask-leave-to {
+  opacity: 0;
 }
 .glow {
   position: absolute;
@@ -344,7 +446,7 @@ h1 {
 }
 .m-decks .floor {
   flex-direction: column;
-  overflow-y: auto;
+  overflow: hidden auto;
   scrollbar-width: thin;
 }
 .table {

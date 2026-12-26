@@ -1,14 +1,19 @@
 // Shared by the parts of the DJ page: drawing in step with the screen, scratching, and dragging songs.
 import { onMounted, onBeforeUnmount, ref } from 'vue';
 import { hand, letRollsGo } from '../../store/dj.js';
+import { FX } from '../../lib/djEngine.js';
 
 /** The two decks' colours. */
 export const COLORS = ['#1ed760', '#ffb02e'];
 export const LETTERS = ['A', 'B'];
+/** Every kind of effect has its colour. */
+export const HUES = { echo: '#4d8dff', space: '#a66bff', filter: '#2ed3e6', motion: '#1ed760', rhythm: '#ffb02e', grit: '#ff5a5f' };
+export const hueOf = (type) => HUES[FX[type]?.[1]] || '#fff';
 
 const drawers = new Set();
 let running = false;
 let turn = 0;
+let half = false; // every other frame: it changes rarely, or the pictures would stutter
 let slow = 0; // how long a frame takes lately (ms)
 let was = 0;
 function frame(t) {
@@ -17,7 +22,8 @@ function frame(t) {
   slow += (Math.min(100, t - was) - slow) * 0.05;
   was = t;
   // A busy computer draws every other frame: the sound goes first.
-  if (slow > 24 && ++turn % 2) return;
+  if (half ? slow < 19 : slow > 30) half = !half;
+  if (half && ++turn % 2) return;
   for (const fn of drawers) fn();
 }
 // A finger or key that is lost (another window, another tab) lets go of loop rolls.

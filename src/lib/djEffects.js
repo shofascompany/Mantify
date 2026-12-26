@@ -491,6 +491,16 @@ export const EFFECT_NAMES = Object.fromEntries(Object.entries(FX).map(([k, [name
  * One place for an effect in a deck's chain. The song goes in at `input` and out at `output`; with nothing
  * chosen it passes untouched.
  */
+/** The big rooms take a moment to make: do it before anybody needs them, or the first one would hold everything up. */
+export async function warmUp(ctx) {
+  const slot = makeSlot(ctx);
+  for (const type of ['reverb', 'hall', 'wash', 'shimmer', 'dub']) {
+    if (!FX[type]) continue;
+    await new Promise((r) => setTimeout(r, 400));
+    slot.set(type, 0, 0.5);
+  }
+  slot.set('', 0);
+}
 export function makeSlot(ctx) {
   const node = () => ctx.createGain();
   const input = node();
@@ -508,19 +518,19 @@ export function makeSlot(ctx) {
   let clean = open(); // the way past, while there is no effect
   input.connect(clean);
 
-  function take() {
-    // Swap for a clean path in a few milliseconds, let the effect ring out, then take it apart.
+  function take(ease) {
+    // Glide to a clean path, let the effect ring out, then take it apart.
     const old = now;
     now = null;
     clean = open();
     clean.gain.value = 0;
     input.connect(clean);
-    fade(clean.gain, 1, 0.012);
+    fade(clean.gain, 1, ease);
     old.gone = true;
-    fade(old.pass.gain, 0, 0.012);
-    fade(old.send.gain, 0, 0.012);
+    fade(old.pass.gain, 0, ease);
+    fade(old.send.gain, 0, ease);
     const ring = old.tail || 0;
-    old.out.gain.setTargetAtTime(0, ctx.currentTime + ring * 0.6, ring ? ring * 0.12 : 0.012);
+    old.out.gain.setTargetAtTime(0, ctx.currentTime + ring * 0.6, Math.max(ease, ring * 0.12));
     setTimeout(() => {
       for (const stop of old.stops) {
         try {
@@ -532,7 +542,7 @@ export function makeSlot(ctx) {
         input.disconnect(old.send);
         input.disconnect(old.dry);
       } catch {}
-    }, ring * 1000 + 150);
+    }, (ring + ease * 7) * 1000 + 100);
   }
 
   return {
@@ -541,10 +551,13 @@ export function makeSlot(ctx) {
     get type() {
       return now?.type || '';
     },
-    /** type: a name from FX, or '' for none. amount 0..1, beat in seconds, when: the moment of the next beat. */
-    set(type, amount, beat, when = ctx.currentTime) {
+    /**
+     * type: a name from FX, or '' for none. amount 0..1, beat in seconds, when: the moment of the next beat.
+     * ease: how gently it comes and goes (seconds, a third of the whole way).
+     */
+    set(type, amount, beat, when = ctx.currentTime, ease = 0.02) {
       if ((now?.type || '') !== (type || '')) {
-        if (now) take();
+        if (now) take(ease);
         if (type && FX[type]) {
           const send = node();
           const dry = node();
@@ -560,16 +573,18 @@ export function makeSlot(ctx) {
           now = { type, send, dry, pass, out, dial, stops: k.stops, tail: FX[type][3] || 0 };
           // The clean path goes as the new one comes.
           pass.gain.value = 0;
-          fade(pass.gain, 1, 0.008);
+          fade(pass.gain, 1, ease);
+          out.gain.value = 0;
+          fade(out.gain, 1, ease);
           const old = clean;
           clean = null;
-          fade(old.gain, 0, 0.008);
+          fade(old.gain, 0, ease);
           setTimeout(() => {
             old.disconnect();
             try {
               input.disconnect(old);
             } catch {}
-          }, 150);
+          }, ease * 7000 + 100);
         }
       }
       now?.dial(Math.max(0, Math.min(1, amount)), Math.max(0.15, beat || 0.5));

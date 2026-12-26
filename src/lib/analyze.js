@@ -92,7 +92,7 @@ function picture(mono, sr) {
 }
 
 /** How suddenly the sound gets louder at each moment, overall and in the bass: peaks are hits. */
-function onsets(x, sr) {
+function* onsets(x, sr) {
   const n = 512;
   const hop = 128;
   const fft = makeFft(n);
@@ -107,6 +107,7 @@ function onsets(x, sr) {
   const split = Math.max(2, Math.round((160 * n) / sr));
   // Two frames per transform (one in each half of the complex input) saves half the work.
   for (let f = 0; f < frames; f += 2) {
+    if (f % 1500 === 1498) yield;
     const o = f * hop;
     const second = f + 1 < frames;
     for (let i = 0; i < n; i++) {
@@ -153,13 +154,14 @@ function sharpen(x, rate) {
   return out;
 }
 
-function tempo(flux, bass, rate) {
+function* tempo(flux, bass, rate) {
   // 1. Roughly: how well does the song match itself, moved by one beat (and two, and four)?
   const minLag = Math.floor((60 / 200) * rate);
   const maxLag = Math.ceil((60 / 60) * rate);
   const ac = new Float32Array(maxLag * 4 + 2);
   const step = Math.max(1, Math.floor(flux.length / 24000));
   for (let lag = minLag; lag < ac.length; lag++) {
+    if (!(lag % 24)) yield;
     let s = 0;
     for (let i = 0; i + lag < flux.length; i += step) s += flux[i] * flux[i + lag];
     ac[lag] = s / Math.max(1, flux.length - lag);
@@ -207,6 +209,7 @@ function tempo(flux, bass, rate) {
     let top = { b: centre, p: -1 };
     for (let b = centre - span; b <= centre + span + 1e-6; b += inc) {
       const p = power(b);
+      yield;
       if (p > top.p) top = { b, p };
     }
     centre = top.b;
@@ -225,11 +228,13 @@ function tempo(flux, bass, rate) {
     return best / (own / x.length);
   };
   const bar = (bpm) => same(flux, (240 / bpm) * rate) + same(bass, (240 / bpm) * rate);
+  yield;
   const mine = bar(centre);
   let better = { bpm: centre, s: mine * 1.35 };
   for (const r of [3 / 4, 4 / 3, 2 / 3, 3 / 2]) {
     const bpm = centre * r;
     if (bpm < 62 || bpm > 190) continue;
+    yield;
     const s = bar(bpm);
     if (s > better.s) better = { bpm, s };
   }
@@ -245,7 +250,10 @@ function tempo(flux, bass, rate) {
       const mid = Math.round(lag * m);
       const reach = m === 1 ? Math.ceil(lag * 0.012) : 3;
       const s = [];
-      for (let l = mid - reach - 1; l <= mid + reach + 1; l++) s.push(at(l));
+      for (let l = mid - reach - 1; l <= mid + reach + 1; l++) {
+        s.push(at(l));
+        yield;
+      }
       let k = 1;
       for (let i = 1; i < s.length - 1; i++) if (s[i] > s[k]) k = i;
       const bend = s[k - 1] - 2 * s[k] + s[k + 1];
@@ -429,10 +437,47 @@ function structure(x, sr, duration, bpm, downbeat) {
   return { introEnd: time(from), outroStart: Math.min(duration, time(to)), drop: drop.s > full * 0.12 ? time(drop.b) : null, exits };
 }
 
+/** Where a song gets going, from its loudness alone (seconds; 0: right at the start). */
+export function hotSpot(mono, rate) {
+  const w = Math.round(rate / 50);
+  const loud = new Float32Array(Math.floor(mono.length / w));
+  for (let k = 0; k < loud.length; k++) {
+    let s = 0;
+    for (let i = k * w; i < (k + 1) * w; i += 16) s += (mono[i] / 32768) ** 2;
+    loud[k] = s;
+  }
+  const sum = new Float64Array(loud.length + 1);
+  for (let k = 0; k < loud.length; k++) sum[k + 1] = sum[k] + loud[k];
+  const mean = (a, b) => (sum[Math.min(b, loud.length)] - sum[Math.max(0, a)]) / Math.max(1, b - a);
+  const all = [];
+  for (let k = 0; k + 400 < loud.length; k += 50) all.push(mean(k, k + 400));
+  const full = [...all].sort((a, b) => a - b)[Math.floor(all.length * 0.85)] || 0;
+  const last = Math.min(all.length * 0.45, all.length - 75);
+  const n = all.findIndex((v) => v >= full * 0.75);
+  if (n <= 1 || n > last) return 0;
+  // The exact hit: where it gets louder the most, close by.
+  let best = 0;
+  let at = n * 50;
+  for (let k = Math.max(5, n * 50 - 60); k < n * 50 + 110; k++) {
+    const rise = mean(k, k + 12) - mean(k - 5, k);
+    if (rise > best) [best, at] = [rise, k];
+  }
+  return Math.max(0, (at * w) / rate - 0.01);
+}
+
 /** mono: the song at sample rate sr (Float32Array, or Int16Array to save memory). */
 export function analyze(mono, sr) {
+  const steps = analyzing(mono, sr);
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+/** The same in small steps, so whoever runs it can let the music go first. */
+export function* analyzing(mono, sr) {
   const k16 = mono instanceof Int16Array ? 1 / 32768 : 1;
   const wave = picture(mono, sr);
+  yield;
   const by = Math.max(1, Math.round(sr / 11025));
   const low = new Float32Array(Math.floor(mono.length / by));
   let power = 0;
@@ -446,10 +491,12 @@ export function analyze(mono, sr) {
   }
   const rate = sr / by;
   const duration = mono.length / sr;
-  const hits = onsets(low, rate);
+  yield;
+  const hits = yield* onsets(low, rate);
   const flux = sharpen(hits.all, hits.rate);
   const kicks = sharpen(hits.bass, hits.rate);
-  const rough = tempo(flux, kicks, hits.rate);
+  const rough = yield* tempo(flux, kicks, hits.rate);
+  yield;
   const grid = beatGrid(flux, kicks, hits.rate, hits.lead, rough);
   const { bpm, shift, steady } = follow(flux, hits.rate, hits.lead, rough, grid.downbeat);
   const beat = 60 / bpm;
@@ -457,6 +504,7 @@ export function analyze(mono, sr) {
   while (downbeat < 0) downbeat += beat * 4;
   let first = downbeat;
   while (first - beat >= 0) first -= beat;
+  yield;
   const rms = Math.sqrt(power / Math.max(1, low.length));
   let busy = 0;
   for (const v of flux) busy += v;

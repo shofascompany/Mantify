@@ -1,6 +1,6 @@
 // The DJ page's beat machine: 16 steps of drums that run along with whatever plays, exactly on its beat.
 import { reactive, watch } from 'vue';
-import { dj, onTick, beatNow, engineNow, startEngine, sample } from './dj.js';
+import { dj, onTick, beatNow, engineNow, startEngine, drum } from './dj.js';
 
 const KEY = 'mantify.dj.beats';
 export const ROWS = { kick: 'Kick', snare: 'Snare', clap: 'Clap', hat: 'Hi-hat', open: 'Open hat', shaker: 'Shaker', conga: 'Conga', log: 'Log drum' };
@@ -86,7 +86,7 @@ onTick(() => {
     const i = ((s % 16) + 16) % 16;
     const when = now + ((s - pos) / 4) * len + (i % 2 ? beats.swing * 0.33 * (len / 4) : 0);
     if (when < now - 0.02) continue; // the page was busy: better silent than late
-    for (const n of NAMES) if (beats.grid[n][i]) sample(n, { at: Math.max(now, when), gain: LOUD[n] * beats.loud * (i % 4 ? 0.82 : 1) });
+    for (const n of NAMES) if (beats.grid[n][i]) drum(n, { at: Math.max(now, when), gain: LOUD[n] * beats.loud * (i % 4 ? 0.82 : 1) });
   }
   last = Math.max(last, until);
 });

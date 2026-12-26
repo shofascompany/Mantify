@@ -1441,7 +1441,8 @@ function autoTick() {
 }
 
 // ---------- one sound at a time ----------
-const quietPlayer = () => (player.playing || player.loading) && standDown();
+/** One sound at a time: the player stops, here or on the device it plays on. */
+export const quietPlayer = () => (player.playing || player.loading) && standDown();
 export function pauseAll() {
   dj.waiting = false;
   for (const i of [0, 1]) if (dj.decks[i].playing) stop(i);

@@ -18,7 +18,7 @@ import DjAuto from '../components/dj/DjAuto.vue';
 import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
-import { dj, startEngine, startMix, leaveDj, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, startSet, letRollsGo } from '../store/dj.js';
+import { dj, quietPlayer, startEngine, startMix, leaveDj, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, startSet, letRollsGo } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
 import { setsNow } from '../lib/djSets.js';
 import { currentTrack } from '../store/player.js';
@@ -82,6 +82,7 @@ const hush = (e) => e.target.tagName === 'BUTTON' && e.key !== 'Escape' && e.sto
 onMounted(() => {
   document.addEventListener('keydown', hush);
   window.addEventListener('keydown', listen, true);
+  quietPlayer(); // what was playing pauses as soon as you come in
   startEngine();
 });
 onBeforeUnmount(() => {

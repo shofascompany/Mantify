@@ -3,9 +3,12 @@ package com.mantify.app;
 import android.Manifest;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Intent;
+import android.database.ContentObserver;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.MediaRouter2;
 import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -18,6 +21,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -43,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *  - saving downloaded MP3s into the phone's Music/Mantify folder (where music players find them),
  *    sent in pieces so big songs don't use much memory;
  *  - the phone's Wi-Fi address, so the app can look for the Mantify server on the same Wi-Fi;
+ *  - the phone's media volume, and Android's own list of speakers and headphones;
  *  - opening Google's login page in the phone's browser ("Continue with Google").
  */
 @CapacitorPlugin(
@@ -58,9 +63,12 @@ public class DevicePlugin extends Plugin {
     // ---------- audio output route (phone speaker / Bluetooth / headphones) ----------
 
     private AudioDeviceCallback audioCallback;
+    private ContentObserver volumeObserver;
+    private int lastVolume = -1;
 
     @Override
     public void load() {
+        watchVolume();
         // Tell the web view whenever the output changes (headphones plugged in, Bluetooth connected...).
         try {
             AudioManager am = getContext().getSystemService(AudioManager.class);
@@ -85,7 +93,92 @@ public class DevicePlugin extends Plugin {
         try {
             AudioManager am = getContext().getSystemService(AudioManager.class);
             if (am != null && audioCallback != null) am.unregisterAudioDeviceCallback(audioCallback);
+            if (volumeObserver != null) getContext().getContentResolver().unregisterContentObserver(volumeObserver);
         } catch (Exception ignored) {}
+    }
+
+    // ---------- the phone's media volume ----------
+
+    /** Tells the web view when the volume changes: the phone's buttons, or a Bluetooth speaker's own. */
+    private void watchVolume() {
+        try {
+            volumeObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+                @Override
+                public void onChange(boolean self) {
+                    AudioManager am = getContext().getSystemService(AudioManager.class);
+                    if (am == null) return;
+                    int now = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if (now == lastVolume) return;
+                    lastVolume = now;
+                    notifyListeners("volume", volumeState(am));
+                }
+            };
+            getContext().getContentResolver().registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver);
+        } catch (Exception ignored) {}
+    }
+
+    private JSObject volumeState(AudioManager am) {
+        int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        JSObject r = new JSObject();
+        r.put("value", (double) am.getStreamVolume(AudioManager.STREAM_MUSIC) / max);
+        return r;
+    }
+
+    /** -> { value: 0..1 } */
+    @PluginMethod
+    public void getVolume(PluginCall call) {
+        AudioManager am = getContext().getSystemService(AudioManager.class);
+        if (am == null) {
+            call.reject("No volume control.");
+            return;
+        }
+        call.resolve(volumeState(am));
+    }
+
+    /** { value: 0..1 } */
+    @PluginMethod
+    public void setVolume(PluginCall call) {
+        AudioManager am = getContext().getSystemService(AudioManager.class);
+        Double value = call.getDouble("value");
+        if (am == null || value == null || value.isNaN()) {
+            call.reject("No volume control.");
+            return;
+        }
+        try {
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int step = (int) Math.round(Math.max(0, Math.min(1, value)) * max);
+            if (step == 0 && value > 0) step = 1; // quiet, not silent
+            lastVolume = step; // our own change: the web view knows it already
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, step, 0);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("The volume can't be changed right now."); // e.g. Do Not Disturb
+        }
+    }
+
+    /** Opens Android's own list of outputs (phone speaker, headphones, Bluetooth speakers). */
+    @PluginMethod
+    public void switchOutput(PluginCall call) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                if (Build.VERSION.SDK_INT >= 34 && MediaRouter2.getInstance(getContext()).showSystemOutputSwitcher()) {
+                    call.resolve();
+                    return;
+                }
+            } catch (Exception ignored) {}
+            // Older phones: the volume panel (it has the output choice), then the Bluetooth settings.
+            String[] screens = Build.VERSION.SDK_INT >= 29
+                ? new String[] { Settings.Panel.ACTION_VOLUME, Settings.ACTION_BLUETOOTH_SETTINGS }
+                : new String[] { Settings.ACTION_BLUETOOTH_SETTINGS };
+            for (String screen : screens) {
+                try {
+                    getContext().startActivity(new Intent(screen).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    call.resolve();
+                    return;
+                } catch (Exception ignored) {}
+            }
+            call.reject("No output switcher.");
+        });
     }
 
     /** -> { type, name }: where the sound is coming out right now. */

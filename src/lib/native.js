@@ -8,7 +8,7 @@ export const platform = Capacitor.getPlatform(); // web | android | ios
 /** update({ title, artist, album, artwork?, playing, position, duration, speed, canPrev, canNext }), stop() */
 export const MantifyMedia = isNative ? registerPlugin('MantifyMedia') : null;
 
-/** saveStart / saveChunk / saveEnd / saveAbort, localAddresses */
+/** saveStart / saveChunk / saveEnd / saveAbort, localAddresses, getVolume / setVolume, audioOutput / switchOutput */
 export const MantifyDevice = isNative ? registerPlugin('MantifyDevice') : null;
 
 /** Where the latest Android app can be downloaded. */

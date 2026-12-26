@@ -4,7 +4,7 @@
 // belongs to the slide is loaded too.
 import { reactive } from 'vue';
 import { getAudio } from '../store/library.js';
-import { getCached } from '../store/audioCache.js';
+import { getCached, isCached } from '../store/audioCache.js';
 import { apiUrl } from '../store/net.js';
 
 const FADE_MS = 700;
@@ -106,11 +106,11 @@ export function createSoundtrack(tracks) {
     // Songs already on this device can be heard at once: they go first.
     const own = [];
     const rest = [];
-    for (const t of tracks) ((await ownFile(t)) || t.source === 'phone' ? own : rest).push(t);
+    for (const t of tracks) (t.downloaded || t.source === 'phone' || (await isCached(t.youtubeId)) ? own : rest).push(t);
     const queue = [...own, ...rest];
     let loaded = 0;
     const worker = async () => {
-      while (queue.length && loaded < ENOUGH && !closed) if (await load(queue.shift())) loaded++;
+      while (queue.length && (loaded < ENOUGH || own.includes(queue[0])) && !closed) if (await load(queue.shift())) loaded++;
     };
     await Promise.all(Array.from({ length: AT_ONCE }, worker));
     state.ready = true;

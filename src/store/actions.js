@@ -31,6 +31,7 @@ import { player, playList, playTracks, playVideos, playNext, addToQueue, forgetT
 import { downloadTracks, downloadStatus, cancelDownload, cancelAll } from './downloads.js';
 import { account, isLoggedIn, sync, endSession } from './account.js';
 import { flush as flushStats, sendNow as sendListening } from './stats.js';
+import { leaveDevices } from './devices.js';
 import { phoneMusic, scanPhone } from './phoneMusic.js';
 import { openMenu, toast, toastError, promptForm, confirmDialog, pickPlaylist } from './ui.js';
 import { saveToDevice, safeFilename, imageDataUrl } from '../lib/media.js';
@@ -430,6 +431,7 @@ export async function logout() {
     await sendListening();
   } catch {}
   cancelAll();
+  leaveDevices();
   resetPlayer();
   await endSession();
   await clearLibrary();

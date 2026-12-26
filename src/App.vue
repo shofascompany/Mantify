@@ -13,6 +13,7 @@ import ModalHost from './components/ModalHost.vue';
 import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
 import ProfileDrawer from './components/ProfileDrawer.vue';
+import DeviceCard from './components/DeviceCard.vue';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 import { settings } from './store/settings.js';
@@ -27,6 +28,7 @@ if (isNative) {
   NativeApp.addListener('backButton', () => {
     if (ui.modal) return closeModal(null);
     if (ui.menu) return closeMenu();
+    if (ui.devices) return (ui.devices = false);
     if (ui.drawer) return (ui.drawer = false);
     if (ui.nowPlaying) return (ui.nowPlaying = false);
     if (document.fullscreenElement) return document.exitFullscreen().catch(() => {});
@@ -75,6 +77,7 @@ function onKey(e) {
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) return;
   if (e.key === 'Escape') {
     if (ui.menu) closeMenu();
+    else if (ui.devices) ui.devices = false;
     else if (ui.drawer) ui.drawer = false;
     else if (ui.nowPlaying) ui.nowPlaying = false;
     return;
@@ -126,6 +129,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <Transition name="slide-up">
       <NowPlaying v-if="ui.nowPlaying && currentTrack" />
     </Transition>
+    <DeviceCard />
     <ContextMenu />
     <ModalHost />
     <ProfileDrawer v-if="ui.isMobile" />

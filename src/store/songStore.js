@@ -1,12 +1,16 @@
 // Your song store: the songs that are yours (Liked Songs, your playlists, what you play most) are
 // loaded onto this device by themselves, so they start at once and play without internet, before you
 // ever tap them. They go into the same place as the songs kept from playing (store/audioCache.js).
+//  - Before and during the Wrapped season the songs of your Wrapped go first, so its music starts with
+//    it. The first few of those are loaded on mobile data too.
 //  - One song at a time, a few seconds apart: the music service answers bursts with a bot check.
 //  - Only on Wi-Fi (or a cable), never on mobile data or with Data Saver on.
 //  - It steps aside while a song is starting or being downloaded, so it never slows those down.
 //  - It stops when its space is full, and never drops a song you played to make room.
 import { reactive, watch } from 'vue';
+import { stats, wrappedMusic, wrappedSongsToLoad } from './stats.js';
 import { library, likedTracks, getTrack } from './library.js';
+import { account } from './account.js';
 import { player } from './player.js';
 import { activeDownloads } from './downloads.js';
 import { canReachServer, apiUrl } from './net.js';
@@ -30,10 +34,16 @@ function onFreeNetwork() {
   const c = navigator.connection;
   return navigator.onLine && !(c && (c.saveData || c.type === 'cellular' || /(^|-)(2g|3g)$/.test(c.effectiveType || '')));
 }
-const goodMoment = () => canReachServer.value && onFreeNetwork() && !player.loading && !player.waiting && !activeDownloads.value;
+const goodMoment = (soon) => canReachServer.value && (onFreeNetwork() || (soon && navigator.onLine && !navigator.connection?.saveData)) && !player.loading && !player.waiting && !activeDownloads.value;
+
+const WRAPPED_FIRST = 3; // songs that Wrapped can't do without
+const WRAPPED_WAIT_MS = 45000; // Wrapped is offered after this even if its music couldn't be loaded
+let wrappedLate = false;
+/** This year's Wrapped songs, as tracks. */
+const forWrapped = () => wrappedSongsToLoad().map((s) => getTrack(s.id) || { id: s.id, youtubeId: s.yt, source: s.src });
 
 /** Your songs, the ones you'd miss most first. */
-function wanted() {
+function wanted(first) {
   const seen = new Set();
   const out = [];
   const add = (t) => {
@@ -41,6 +51,7 @@ function wanted() {
     seen.add(t.youtubeId);
     out.push(t);
   };
+  first.forEach(add);
   likedTracks.value.forEach(add);
   for (const pl of library.playlists) pl.trackIds.forEach((id) => add(getTrack(id)));
   library.tracks.filter((t) => t.playCount > 1).sort((a, b) => b.playCount - a.playCount).forEach(add);
@@ -49,7 +60,8 @@ function wanted() {
 
 /** Counts what is ready, and returns the next song to load. */
 async function survey() {
-  const list = wanted();
+  const special = forWrapped();
+  const list = wanted(special);
   let ready = 0;
   let next = null;
   for (const t of list) {
@@ -58,7 +70,10 @@ async function survey() {
   }
   songStore.total = list.length;
   songStore.ready = ready;
-  return next;
+  const opening = special[0];
+  wrappedMusic.ready = wrappedLate || !canReachServer.value || !opening || !opening.youtubeId || opening.downloaded || skip.has(opening.youtubeId) || (await isCached(opening.youtubeId));
+  const at = next ? special.findIndex((t) => t.youtubeId === next.youtubeId) : -1;
+  return next && { track: next, wrapped: at >= 0, soon: at >= 0 && at < WRAPPED_FIRST };
 }
 
 function again(ms) {
@@ -68,18 +83,19 @@ function again(ms) {
 
 async function step() {
   if (current) return;
-  const next = await survey();
+  const found = await survey();
+  const next = found?.track;
   songStore.full = !(await hasRoom());
-  if (paused || !next || songStore.full) return; // a change in the library starts it again
-  if (!goodMoment()) return again(WAIT_MS);
+  if (paused || !next || (songStore.full && !found.wrapped)) return; // a change in the library starts it again
+  if (!goodMoment(found.soon)) return again(found.soon ? 3000 : WAIT_MS);
   const ctrl = (current = new AbortController());
-  let wait = GAP_MS;
+  let wait = found.wrapped ? 1000 : GAP_MS;
   try {
     const res = await fetch(apiUrl(`/api/stream/${next.youtubeId}`), { signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-    if (!(await putCached(next.youtubeId, blob, { played: false }))) skip.add(next.youtubeId);
+    if (!(await putCached(next.youtubeId, blob, { played: found.wrapped }))) skip.add(next.youtubeId);
     fails = 0;
   } catch (e) {
     // Stopped to let a song start: the same one is tried again later. Otherwise move on to the next.
@@ -120,5 +136,15 @@ export function initSongStore() {
   watch(
     () => [likedTracks.value.length, library.playlists.reduce((n, p) => n + p.trackIds.length, 0), canReachServer.value],
     () => !current && again(5000),
+  );
+  // This year's listening is known (or another account's): Wrapped's songs come first.
+  watch(
+    () => [account.user?.id, Boolean(stats.loaded[new Date().getFullYear()])],
+    () => {
+      wrappedMusic.ready = wrappedLate = false;
+      setTimeout(() => (wrappedLate = wrappedMusic.ready = true), WRAPPED_WAIT_MS);
+      if (!current && forWrapped().length) again(1500);
+    },
+    { immediate: true },
   );
 }

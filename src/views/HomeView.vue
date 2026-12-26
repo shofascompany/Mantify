@@ -19,7 +19,7 @@ import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, openItem, play
 import { releaseFeed } from '../store/artists.js';
 import { mixes, madeForYou, earlierMixes, mixDayLabel } from '../store/mixes.js';
 import DayShelves from '../components/DayShelves.vue';
-import { wrappedOpen, canMakeWrapped } from '../store/stats.js';
+import { canMakeWrapped } from '../store/stats.js';
 import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 import { plural } from '../lib/format.js';
 
@@ -152,9 +152,7 @@ const isRemotePlaying = (p) => player.playing && player.context?.type === 'remot
 
 const nothingYet = computed(() => !library.tracks.length && !library.playlists.length && !recent.value.length && !showPhoneOffer.value);
 
-// Wrapped comes out at the end of November and stays through December.
 const wrappedYear = new Date().getFullYear();
-const wrappedTime = wrappedOpen(wrappedYear);
 
 // Earlier days' mixes, grouped by the day they were made (newest day first).
 const earlierByDay = computed(() => {
@@ -249,7 +247,7 @@ const earlierByDay = computed(() => {
     </section>
 
     <!-- Wrapped: in season, and only once there's enough listening to make one -->
-    <RouterLink v-if="wrappedTime && canMakeWrapped && filter !== 'videos'" to="/wrapped" class="wrapped-banner">
+    <RouterLink v-if="canMakeWrapped && filter !== 'videos'" to="/wrapped" class="wrapped-banner">
       <span class="wb-shape a" aria-hidden="true"></span>
       <span class="wb-shape b" aria-hidden="true"></span>
       <span class="wb-text">

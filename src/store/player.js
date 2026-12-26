@@ -8,7 +8,7 @@ import { getCached, putCached, isCached, hasCached } from './audioCache.js';
 import { toast, toastError, ui } from './ui.js';
 import { apiUrl, canReachServer } from './net.js';
 import { processCover, imageDataUrl } from '../lib/media.js';
-import { MantifyMedia } from '../lib/native.js';
+import { MantifyMedia, MantifyDevice } from '../lib/native.js';
 import { engine, startEngine } from '../lib/phoneApi.js';
 import { settings } from './settings.js';
 import { trackListening } from './stats.js';
@@ -119,6 +119,8 @@ export const player = reactive({
   source: '', // device | account | stream | video
   sleepAt: null,
   sleepEndOfTrack: false,
+  seeks: 0, // goes up with every jump in the song (your other devices follow it)
+  needsTap: false, // the browser wants a tap before it allows sound
   eq: { enabled: saved.eq?.enabled ?? false, preset: saved.eq?.preset ?? 'Flat', gains: saved.eq?.gains ?? [...EQ_PRESETS.Flat] },
 });
 
@@ -135,7 +137,73 @@ export const upNext = computed(() =>
 export const videoIdOf = (t) => (t && (t.youtubeId || t.videoId)) || null;
 export const hasVideo = (t) => Boolean(videoIdOf(t));
 
-for (const m of allMedia) m.volume = player.muted ? 0 : player.volume;
+// ---------- volume ----------
+// In the Android app the volume is the phone's own media volume (the same as its volume buttons), so
+// it can be read and changed from your other devices too. In a browser it is the player's own.
+let systemVolume = false;
+const level = () => (player.muted ? 0 : systemVolume ? 1 : player.volume);
+function applyVolume() {
+  if (remote) return;
+  for (const m of allMedia) m.volume = level();
+}
+
+// ---------- while another of your devices plays (store/devices.js) ----------
+// Then this device is silent and shows what that one plays: `player` holds its song, queue and
+// position, and every control below is handed to `remote`. It answers true when it dealt with it.
+let remote = null;
+let ownSound = null; // this device's own volume, back when it plays again
+export const isRemote = () => Boolean(remote);
+
+export function startRemote(handler) {
+  if (!remote) ownSound = { volume: player.volume, muted: player.muted };
+  remote = handler;
+  wantPlaying = false;
+  loadToken++;
+  clearTimeout(resumeTimer);
+  clearTimeout(sleepTimer);
+  clearAhead();
+  for (const m of allMedia) {
+    if (!m.getAttribute('src')) continue;
+    m.pause();
+    m.removeAttribute('src');
+    m.load();
+  }
+  if (objectUrl) URL.revokeObjectURL(objectUrl);
+  objectUrl = null;
+  Object.assign(player, { video: false, source: '', buffered: 0, needsTap: false });
+  nativeArtFor = null;
+  MantifyMedia?.stop().catch(() => {});
+}
+
+/** This device is on its own again: paused, on the same song. */
+export function endRemote() {
+  if (!remote) return;
+  remote = null;
+  Object.assign(player, { ...ownSound, playing: false, loading: false, waiting: false, sleepAt: null, sleepEndOfTrack: false });
+  ownSound = null;
+  applyVolume();
+}
+
+/** Loads the current song on this device, from a position. */
+export const playHere = ({ play: autoplay, at = 0 }) => load(Math.max(0, player.index), { autoplay, startAt: at });
+
+applyVolume();
+if (MantifyDevice) {
+  const changed = ({ value }) => {
+    if (!Number.isFinite(value)) return;
+    const mine = { volume: value, muted: value === 0 };
+    if (remote) ownSound = mine;
+    else Object.assign(player, mine);
+    systemVolume = true;
+    applyVolume();
+  };
+  MantifyDevice.getVolume()
+    .then((v) => {
+      changed(v);
+      MantifyDevice.addListener('volume', changed);
+    })
+    .catch(() => {});
+}
 
 // ---------- persistence ----------
 let persistTimer = null;
@@ -156,8 +224,8 @@ function persist() {
           context: player.context,
           time: el.currentTime || player.currentTime || 0,
           video: player.video,
-          volume: player.volume,
-          muted: player.muted,
+          volume: (ownSound || player).volume,
+          muted: (ownSound || player).muted,
           shuffle: player.shuffle,
           smart: player.smart,
           recommended: player.recommended.filter((id) => player.queue.includes(id)),
@@ -176,7 +244,7 @@ watch(() => [player.queue.length, player.index, player.volume, player.muted, pla
 export function initPlayer() {
   const s = loadSaved();
   for (const [id, t] of Object.entries(s.streamTracks || {})) if (!getTrack(id) && t?.id) transient[id] = t;
-  const queue = (s.queue || []).filter((id) => getPlayable(id));
+  const queue = (s.queue || []).filter((id) => getPlayable(id) && !String(id).startsWith('there:'));
   if (!queue.length) return;
   player.queue = queue;
   player.original = s.original ? s.original.filter((id) => getPlayable(id)) : null;
@@ -188,6 +256,7 @@ export function initPlayer() {
 
 /** Stops everything and empties the queue (used when logging out). */
 export function resetPlayer() {
+  endRemote();
   wantPlaying = false;
   clearTimeout(resumeTimer);
   clearAhead();
@@ -215,7 +284,7 @@ function use(target) {
   }
   el.defaultPlaybackRate = player.speed;
   el.playbackRate = player.speed;
-  el.volume = player.muted ? 0 : player.volume;
+  el.volume = level();
 }
 
 function setSource(target, src, startAt) {
@@ -629,7 +698,7 @@ function clearAhead() {
 // The 'playing' event starts the look-ahead once the song is under way.
 watch(
   () => [player.queue.slice(player.index, player.index + 4).join(), player.video, player.repeat, player.shuffle],
-  () => player.playing && !player.loading && fillAheadSoon(800),
+  () => !remote && player.playing && !player.loading && fillAheadSoon(800),
 );
 
 // Songs that have never been downloaded have no colour yet: take it from their picture.
@@ -648,8 +717,9 @@ async function findColor(t) {
 }
 
 export async function play() {
+  if (remote?.('play')) return;
   if (!el.src || isSilent(el)) {
-    if (player.queue.length) return load(Math.max(0, player.index));
+    if (player.queue.length) return load(Math.max(0, player.index), { startAt: player.currentTime || 0 });
     return;
   }
   if (player.eq.enabled) applyEq();
@@ -658,21 +728,33 @@ export async function play() {
     await el.play();
   } catch (e) {
     if (e.name !== 'AbortError') player.playing = false;
+    if (e.name === 'NotAllowedError' && !player.needsTap) {
+      // Browsers stay silent until the page has been tapped once (the music was started from another device).
+      player.needsTap = true;
+      toast('Tap anywhere to start the music here');
+    }
   }
 }
+window.addEventListener('click', () => {
+  if (!player.needsTap) return;
+  player.needsTap = false;
+  if (!remote && el.paused) play();
+});
 
 export const pause = () => {
+  if (remote?.('pause')) return;
   wantPlaying = false; // a real pause: don't fight it with an auto-resume
   clearTimeout(resumeTimer);
   el.pause();
 };
-export const toggle = () => (el.paused ? play() : pause());
+export const toggle = () => ((remote ? !player.playing : el.paused) ? play() : pause());
 
 /** Plays a list of track ids, starting at startIndex. options.video: show videos. */
 export function playList(ids, startIndex = 0, context = null, { video = false } = {}) {
   if (!ids.length) return;
   // Tapping a song to play opens the full player (phones), so you go straight to what's playing.
   if (ui.isMobile) ui.nowPlaying = true;
+  if (remote?.('list', { ids, i: startIndex, context, video })) return;
   player.context = context;
   player.recommended = [];
   if (player.shuffle) {
@@ -705,21 +787,25 @@ export function playVideos(list, startIndex = 0, context = null) {
 /** Plays a whole list in random order. */
 export function shufflePlay(ids, context = null) {
   if (!ids.length) return;
+  const first = Math.floor(Math.random() * ids.length);
+  if (remote?.('list', { ids, i: first, context, shuffle: true })) return;
   player.shuffle = true;
-  playList(ids, Math.floor(Math.random() * ids.length), context);
+  playList(ids, first, context);
 }
 
 export function jumpTo(i) {
-  if (i >= 0 && i < player.queue.length) load(i);
+  if (i < 0 || i >= player.queue.length || remote?.('jump', i)) return;
+  load(i);
 }
 
 export function next() {
-  if (!player.queue.length) return;
+  if (!player.queue.length || remote?.('next')) return;
   if (player.index < player.queue.length - 1) load(player.index + 1);
   else load(0, { autoplay: player.repeat === 'all' || player.playing });
 }
 
 export function prev() {
+  if (remote?.('prev')) return;
   if (el.currentTime > 3 || player.index <= 0) {
     seek(0);
     return;
@@ -728,26 +814,38 @@ export function prev() {
 }
 
 export function seek(t) {
-  if (!Number.isFinite(t)) return;
+  if (!Number.isFinite(t) || remote?.('seek', Math.max(0, t))) return;
+  player.seeks++;
   el.currentTime = Math.max(0, Math.min(t, el.duration || t));
   player.currentTime = el.currentTime;
   updatePosition();
 }
-export const seekBy = (d) => seek(el.currentTime + d);
+export const seekBy = (d) => seek((remote ? player.currentTime : el.currentTime) + d);
 
 export function setVolume(v) {
   player.volume = Math.max(0, Math.min(1, v));
   player.muted = player.volume === 0;
-  for (const m of allMedia) m.volume = player.volume;
+  if (remote?.('volume', { volume: player.volume, muted: player.muted })) return;
+  if (systemVolume) MantifyDevice.setVolume({ value: player.volume }).catch(() => {});
+  applyVolume();
 }
 export function toggleMute() {
   player.muted = !player.muted;
-  if (!player.muted && player.volume === 0) player.volume = 0.5;
-  for (const m of allMedia) m.volume = player.muted ? 0 : player.volume;
+  if (!player.muted && player.volume === 0) return setVolume(0.5);
+  if (remote?.('volume', { volume: player.volume, muted: player.muted })) return;
+  applyVolume();
+}
+
+/** The volume as set on another device. */
+export function setSound({ volume, muted }) {
+  if (volume !== player.volume) setVolume(volume);
+  player.muted = Boolean(muted);
+  applyVolume();
 }
 
 export function setSpeed(s) {
   player.speed = s;
+  if (remote?.('speed', s)) return;
   for (const m of allMedia) {
     m.defaultPlaybackRate = s;
     m.playbackRate = s;
@@ -757,6 +855,7 @@ export function setSpeed(s) {
 
 export function cycleRepeat() {
   player.repeat = player.repeat === 'off' ? 'all' : player.repeat === 'all' ? 'one' : 'off';
+  remote?.('repeat', player.repeat);
 }
 
 /** Switches the current song between its video and sound only, keeping the position. */
@@ -767,6 +866,7 @@ export function setVideoMode(on) {
   if (on === player.video) return;
   if (on && !canReachServer.value && !ahead.get(aheadKey(t, true))?.url) return toast('Videos need an internet connection.');
   const at = el.currentTime || player.currentTime;
+  remote?.('video'); // a video is watched here, so the music comes to this device
   load(player.index, { autoplay: player.playing || on, startAt: at, video: on });
 }
 
@@ -812,6 +912,7 @@ export function setSmartHooks(hooks) {
 
 /** The shuffle button: off -> shuffle -> Smart Shuffle -> off (Smart Shuffle needs the server). */
 export function toggleShuffle() {
+  if (remote?.('shuffle')) return;
   if (!player.shuffle) {
     setShuffle(true);
     return;
@@ -856,6 +957,7 @@ export function removeRecommended() {
 export function addToQueue(list) {
   const ids = idsFor(list);
   if (!player.queue.length) return playList(ids, 0, null);
+  if (remote?.('add', ids)) return;
   player.queue.push(...ids);
   if (player.original) player.original.push(...ids);
 }
@@ -863,6 +965,7 @@ export function addToQueue(list) {
 export function playNext(list) {
   const ids = idsFor(list);
   if (!player.queue.length) return playList(ids, 0, null);
+  if (remote?.('playnext', ids)) return;
   player.queue.splice(player.index + 1, 0, ...ids);
   if (player.original) {
     const at = player.original.indexOf(player.queue[player.index]);
@@ -871,7 +974,7 @@ export function playNext(list) {
 }
 
 export function removeFromQueue(i) {
-  if (i === player.index || i < 0 || i >= player.queue.length) return;
+  if (i === player.index || i < 0 || i >= player.queue.length || remote?.('remove', i)) return;
   const [id] = player.queue.splice(i, 1);
   if (i < player.index) player.index--;
   if (player.original) {
@@ -881,12 +984,14 @@ export function removeFromQueue(i) {
 }
 
 export function clearUpNext() {
+  if (remote?.('clear')) return;
   player.queue.splice(player.index + 1);
   if (player.original) player.original = [...player.queue];
 }
 
 /** Called when a song can no longer be played at all (an imported file was deleted). */
 export function forgetTrack(id) {
+  if (remote) return; // the song plays on another device
   const wasCurrent = player.queue[player.index] === id;
   const before = player.queue.slice(0, player.index).filter((x) => x === id).length;
   player.queue = player.queue.filter((x) => x !== id);
@@ -924,7 +1029,7 @@ export function detachVideo(box) {
 
 // ---------- media events ----------
 let lastPersist = 0;
-const mine = (e) => e.target === el && !isSilent(el);
+const mine = (e) => !remote && e.target === el && !isSilent(el);
 
 function updateBuffered() {
   const b = el.buffered;
@@ -1009,6 +1114,7 @@ for (const m of allMedia) {
     if (!mine(e)) return;
     player.waiting = false;
     player.loading = false;
+    player.needsTap = false;
     retriedId = null; // this song is playing: forget earlier failures
     failStreak = 0;
     // Now that this song is under way, load the next songs (sooner when this one plays from memory).
@@ -1143,7 +1249,7 @@ async function nativeArtwork(t) {
   }
 }
 async function nativeSync() {
-  if (!MantifyMedia) return;
+  if (!MantifyMedia || remote) return;
   const t = currentTrack.value;
   if (!t) {
     nativeArtFor = null;
@@ -1183,6 +1289,7 @@ if (MantifyMedia) {
 }
 
 function updateMediaSession() {
+  if (remote) return;
   nativeSync();
   const t = currentTrack.value;
   if (!ms || !t || typeof MediaMetadata === 'undefined') return;
@@ -1227,6 +1334,7 @@ watch(currentTrack, updateMediaSession);
 // ---------- sleep timer ----------
 let sleepTimer = null;
 export function setSleepTimer(minutes) {
+  if (remote?.('sleep', minutes)) return;
   cancelSleep(false);
   if (minutes === 'end') {
     player.sleepEndOfTrack = true;
@@ -1238,6 +1346,7 @@ export function setSleepTimer(minutes) {
   toast(`Sleep timer set for ${minutes} minutes`);
 }
 export function cancelSleep(pauseNow = true) {
+  if (remote?.('sleep', null)) return;
   clearTimeout(sleepTimer);
   sleepTimer = null;
   const wasEnd = player.sleepEndOfTrack;
@@ -1255,7 +1364,7 @@ function fadeOutAndStop() {
     if (step >= 25) {
       clearInterval(iv);
       pause();
-      m.volume = player.muted ? 0 : player.volume;
+      m.volume = level();
       player.sleepAt = null;
       toast('Sleep timer: goodnight');
     }

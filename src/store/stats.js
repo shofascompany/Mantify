@@ -4,10 +4,10 @@
 // One Wrapped for all your devices: each device sends its own year to your account (the "listening"
 // table on Supabase, one row per device), and Wrapped adds up every device logged in to the account.
 // What the other devices played is kept here too, so Wrapped works offline as well.
-import { reactive, computed, watch } from 'vue';
+import { ref, reactive, computed, watch } from 'vue';
 import * as db from '../lib/db.js';
 import { account } from './account.js';
-import { history, library } from './library.js';
+import { history, library, getTrack } from './library.js';
 import { genreOf } from './genres.js';
 import { supabase, accountsReady } from '../lib/supabase.js';
 
@@ -357,9 +357,38 @@ function mergeInto(a, b) {
 // ---------- the Wrapped itself ----------
 export const WRAPPED_MIN_MINUTES = 20;
 
-/** True when Wrapped should be offered: it is the season (late November and December) and this account
- *  has listened enough this year, on all its devices together. Every link to Wrapped uses this. */
-export const canMakeWrapped = computed(() => wrappedOpen(new Date().getFullYear()) && (stats.loaded[new Date().getFullYear()]?.ms || 0) >= WRAPPED_MIN_MINUTES * 60000);
+const clock = ref(Date.now()); // so that Wrapped appears (and goes) on time in an app that stays open
+setInterval(() => (clock.value = Date.now()), 20000);
+
+/** ready: Wrapped's first song is on this device, so its music starts with it (store/songStore.js sets it). */
+export const wrappedMusic = reactive({ ready: false });
+
+const enoughThisYear = () => (stats.loaded[new Date().getFullYear()]?.ms || 0) >= WRAPPED_MIN_MINUTES * 60000;
+
+/** True while Wrapped is out. */
+export const wrappedSeason = computed(() => wrappedOpen(new Date(clock.value).getFullYear(), new Date(clock.value)));
+
+/** True when Wrapped should be offered: it is out, this account has listened enough this year (on all
+ *  its devices together), and its music is ready to play. Every link to Wrapped uses this. */
+export const canMakeWrapped = computed(() => wrappedSeason.value && enoughThisYear() && wrappedMusic.ready);
+
+/** The songs heard behind Wrapped, in the order they're needed: the opening one first. */
+export function wrappedSongs(w) {
+  const top = w.allSongs.slice(0, 15).filter(canSound);
+  const artist = w.topArtists[0]?.name.toLowerCase();
+  const theirs = artist && w.allSongs.find((s) => s.a.toLowerCase().includes(artist));
+  const list = [top[1], top[0], w.first, theirs, ...top].filter((s) => s && canSound(s));
+  return [...new Map(list.map((s) => [s.id, s])).values()];
+}
+export const canSound = (s) => Boolean(s && (s.yt || (s.src === 'phone' && s.mid) || getTrack(s.id)?.downloaded));
+
+/** This year's Wrapped songs, from the day it starts being put together until it closes; otherwise none. */
+export function wrappedSongsToLoad() {
+  const now = new Date();
+  const year = now.getFullYear();
+  if (now < wrappedOpensOn(year) - WRAPPED_PREPARE_MS || !enoughThisYear()) return [];
+  return wrappedSongs(buildWrapped(stats.loaded[year]));
+}
 
 /** Loads this year's totals at startup and after logging in or out, so canMakeWrapped is right. */
 export function initStats() {
@@ -374,17 +403,19 @@ export function initStats() {
   );
 }
 
-// Wrapped comes out at the end of November (the 24th) and stays all December. The rest of the year it
-// is not shown at all, past years included. Change WRAPPED_FROM_MONTH / WRAPPED_FROM_DAY to move the date.
-const WRAPPED_FROM_MONTH = 10; // November (0 = January)
-const WRAPPED_FROM_DAY = 24;
+// Wrapped opens on the first Wednesday after American Thanksgiving, at 12:00 UTC (7 in the morning in
+// New York), and closes when the year ends. That is the day the big yearly recaps have come out every
+// year since 2021: 2024: 4 December, 2025: 3 December, 2026: 2 December, 2027: 1 December.
+const WRAPPED_HOUR_UTC = 12;
+const WRAPPED_PREPARE_MS = 17 * 864e5; // its songs are loaded from the middle of November
 
-/** The day this year's Wrapped opens. */
+/** The moment a year's Wrapped opens. */
 export function wrappedOpensOn(year) {
-  return new Date(year, WRAPPED_FROM_MONTH, WRAPPED_FROM_DAY);
+  const firstThursday = 1 + ((4 - new Date(Date.UTC(year, 10, 1)).getUTCDay() + 7) % 7);
+  return new Date(Date.UTC(year, 10, firstThursday + 21 + 6, WRAPPED_HOUR_UTC));
 }
 
-/** True while a year's Wrapped can be opened: only from late November to the end of December. */
+/** True while a year's Wrapped can be opened: only from its opening day to the end of December. */
 export function wrappedOpen(year, now = new Date()) {
   const y = now.getFullYear();
   return year <= y && now >= wrappedOpensOn(y);

@@ -7,6 +7,7 @@ import PlayButton from './PlayButton.vue';
 import { player, currentTrack, toggle, next, prev } from '../store/player.js';
 import { downloadStatus } from '../store/downloads.js';
 import { ui } from '../store/ui.js';
+import { activeElsewhere } from '../store/devices.js';
 import { likeTrack } from '../store/actions.js';
 
 const t = computed(() => currentTrack.value);
@@ -46,7 +47,8 @@ function open() {
     <CoverArt :track="t" class="m-cover" />
     <div class="m-text">
       <div class="m-title ellipsis">{{ t.title }}</div>
-      <div class="m-artist ellipsis">
+      <div v-if="activeElsewhere" class="m-artist m-there"><Icon name="devices" :size="13" /><span class="ellipsis">{{ activeElsewhere.name }}</span></div>
+      <div v-else class="m-artist ellipsis">
         <Icon v-if="dl?.state === 'done'" name="download-done" :size="11" class="accent-text dl" />
         <span v-else-if="dl?.state === 'working'" class="dl dl-pct">{{ Math.round(dl.pct * 100) }}%</span>
         {{ player.video ? 'Video · ' : '' }}{{ t.artist }}
@@ -103,6 +105,13 @@ function open() {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+.m-there {
+  color: var(--accent);
+  font-weight: 600;
+}
+.m-there .icon {
+  flex: none;
 }
 .dl {
   flex: none;

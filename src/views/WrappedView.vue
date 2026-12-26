@@ -1,7 +1,7 @@
 <script setup>
 // Mantify Wrapped: your year in music as full-screen stories (tap right for the next one, left
-// for the one before, hold to pause), then a summary card. It comes out at the end of November each
-// year and stays through December; past years can be opened then too. Built from your listening (see stats.js).
+// for the one before, hold to pause), then a summary card. It opens in the first days of December
+// (see wrappedOpensOn in stats.js) and closes with the year; past years can be opened then too. Built from your listening (see stats.js).
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -9,7 +9,7 @@ import CoverArt from '../components/CoverArt.vue';
 import UserAvatar from '../components/UserAvatar.vue';
 import { account, isLoggedIn } from '../store/account.js';
 import { library, getTrack, createPlaylist, findPlaylistByOrigin } from '../store/library.js';
-import { statsFor, yearsWithListening, buildWrapped, wrappedOpen, wrappedOpensOn, WRAPPED_MIN_MINUTES, flush } from '../store/stats.js';
+import { statsFor, yearsWithListening, buildWrapped, wrappedOpen, wrappedOpensOn, wrappedSeason, wrappedSongs, canSound, WRAPPED_MIN_MINUTES, flush } from '../store/stats.js';
 import { wantGenre } from '../store/genres.js';
 import { playTracks, player, play, pause, prepareStreams } from '../store/player.js';
 import { createSoundtrack } from '../lib/soundtrack.js';
@@ -33,7 +33,7 @@ const wrapped = computed(() => (data.value ? buildWrapped(data.value, previous.v
 const firstName = computed(() => String(account.user?.name || '').split(' ')[0] || 'there');
 const opensOn = computed(() => wrappedOpensOn(thisYear));
 const daysToGo = computed(() => Math.max(1, Math.ceil((opensOn.value - now) / 86400000)));
-const opensLabel = computed(() => opensOn.value.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }));
+const opensLabel = computed(() => opensOn.value.toLocaleString('en-GB', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }));
 const soFarMinutes = ref(0);
 
 async function open() {
@@ -74,7 +74,7 @@ async function open() {
   startTimer();
 }
 onMounted(open);
-watch(() => [props.year, isLoggedIn.value], open);
+watch(() => [props.year, isLoggedIn.value, wrappedSeason.value], open);
 
 // ---------- pictures ----------
 function trackFor(s) {
@@ -226,7 +226,6 @@ function close() {
 const muted = ref(false);
 const hidden = ref(document.hidden);
 let resumeAfter = false; // something was playing when Wrapped opened: it goes on afterwards
-const canSound = (s) => Boolean(s && (s.yt || (s.src === 'phone' && s.mid) || getTrack(s.id)?.downloaded));
 const sounding = computed(() => (wrapped.value?.allSongs || []).slice(0, 15).filter(canSound));
 /** The song behind a slide: your top song, first song and top artist play on their own slides; the other
  *  slides share the rest of your top songs, two slides each. (The quiz doesn't give its answer away.) */
@@ -250,8 +249,7 @@ function startMusic() {
   }
   music.value?.close();
   waited = 0;
-  const songs = [...slides.value.map(songFor), ...sounding.value].filter(Boolean);
-  const list = [...new Map(songs.map((s) => [s.id, trackFor(s)])).values()];
+  const list = wrappedSongs(wrapped.value).map(trackFor);
   prepareStreams(list.slice(0, 8));
   music.value = createSoundtrack(list);
   playHeard();

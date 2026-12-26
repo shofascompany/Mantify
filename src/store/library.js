@@ -167,6 +167,7 @@ async function collect(id) {
 
 export async function toggleLike(x) {
   const t = resolveTrack(x);
+  if (t.source === 'remote') throw new Error('This song is only on your other device.');
   const liked = !t.liked;
   const rec = await saveTrack(t, { liked, likedAt: liked ? Date.now() : null });
   if (!liked) await collect(rec.id);

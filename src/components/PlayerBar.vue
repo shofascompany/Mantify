@@ -10,6 +10,7 @@ import PlayButton from './PlayButton.vue';
 import AudioOutput from './AudioOutput.vue';
 import DevicePicker from './DevicePicker.vue';
 import { player, currentTrack, toggle, next, prev, seek, setVolume, toggleMute, toggleShuffle, cycleRepeat, hasVideo, setVideoMode } from '../store/player.js';
+import { activeElsewhere } from '../store/devices.js';
 import { downloadStatus } from '../store/downloads.js';
 import { ui, togglePanel } from '../store/ui.js';
 import { likeTrack, openTrackMenu, openVideo } from '../store/actions.js';
@@ -121,7 +122,7 @@ function coverClick() {
       <button class="icon-btn" :class="{ active: currentTrack && ui.panel === 'sound' }" :title="sleeping ? 'Sleep timer is on' : 'Equalizer, speed & sleep timer'" :disabled="!currentTrack" @click="togglePanel('sound')">
         <Icon :name="sleeping ? 'moon' : 'sliders'" :size="16" />
       </button>
-      <AudioOutput />
+      <AudioOutput v-if="!activeElsewhere" />
       <DevicePicker :size="16" />
       <button class="icon-btn" :title="player.muted ? 'Unmute' : 'Mute'" @click="toggleMute"><Icon :name="volIcon" :size="16" /></button>
       <div class="vol">
@@ -130,11 +131,29 @@ function coverClick() {
       <button v-if="currentTrack" class="icon-btn" title="More" @click="openTrackMenu($event, currentTrack)"><Icon name="more" :size="16" /></button>
       <button class="icon-btn" title="Full screen" :disabled="!currentTrack" @click="ui.nowPlaying = true"><Icon name="maximize" :size="16" /></button>
     </div>
+    <button v-if="activeElsewhere" class="elsewhere" @click="ui.devices = true"><Icon name="devices" :size="12" /><span class="ellipsis">Playing on {{ activeElsewhere.name }}</span></button>
   </footer>
 </template>
 
 <style scoped>
+/* the device with the music, under the buttons on the right */
+.elsewhere {
+  position: absolute;
+  right: 16px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 28%;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.elsewhere .icon {
+  flex: none;
+}
 .pbar {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(180px, 30%) minmax(0, 40%) minmax(180px, 30%);
   align-items: center;

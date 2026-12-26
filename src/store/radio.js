@@ -3,7 +3,7 @@
 // (shuffle with recommended songs mixed in between yours). Recommendations come from the catalog
 // through the Mantify server; this file picks a varied set from them.
 import { watch, toRaw } from 'vue';
-import { player, playTracks, addToQueue, idsFor, insertRecommended, removeRecommended, setSmartHooks } from './player.js';
+import { player, isRemote, playTracks, addToQueue, idsFor, insertRecommended, removeRecommended, setSmartHooks } from './player.js';
 import { getTrack, resolveTrack } from './library.js';
 import { getSimilar } from './catalog.js';
 import { settings } from './settings.js';
@@ -160,6 +160,7 @@ async function extendQueue() {
 watch(
   () => [player.index, player.queue.length, player.playing],
   () => {
+    if (isRemote()) return; // the device that plays keeps its own queue going
     if (!settings.autoplay || !player.playing || player.repeat !== 'off' || !canReachServer.value) return;
     if (player.index < 0 || player.index < player.queue.length - 2) return;
     extendQueue();

@@ -18,7 +18,7 @@ const status = computed(() => {
   if (next.value.status === 'loading') return `Getting the next song ready${pct(next.value)}`;
   if (next.value.status !== 'ready') return !dj.seed ? 'Choose the first song' : dj.line.length ? 'Choosing the best next song…' : 'Finding songs with the same vibe…';
   if (!dj.decks.some((d) => d.playing)) return 'Paused';
-  return mixIn.value == null ? '' : mixIn.value < 1 ? 'The next song comes in now' : `${dj.coming ? STYLES[dj.coming.style][0] : 'Next song'} in ${formatTime(mixIn.value)}`;
+  return mixIn.value == null ? '' : mixIn.value < 1 ? 'The next song comes in now' : `${dj.coming ? STYLES[dj.coming.style][0] : 'Next song'}${dj.coming?.style === 'words' ? ` “${dj.coming.match.word}”` : ''} in ${formatTime(mixIn.value)}`;
 });
 </script>
 

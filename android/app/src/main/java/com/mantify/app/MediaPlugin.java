@@ -1,9 +1,14 @@
 package com.mantify.app;
 
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.SystemClock;
 import android.util.Base64;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -85,6 +90,26 @@ public class MediaPlugin extends Plugin {
     public void stop(PluginCall call) {
         PlaybackService.state.playing = false;
         PlaybackService.shutdown();
+        call.resolve();
+    }
+
+    /** { on }: the screen lies on its side with the system bars hidden (the DJ page), or is as it was. */
+    @PluginMethod
+    public void sideways(PluginCall call) {
+        final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+        getBridge()
+            .executeOnMainThread(() -> {
+                Activity activity = getActivity();
+                if (activity == null) return;
+                activity.setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
+                if (on) {
+                    bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(WindowInsetsCompat.Type.systemBars());
+                } else {
+                    bars.show(WindowInsetsCompat.Type.systemBars());
+                }
+            });
         call.resolve();
     }
 

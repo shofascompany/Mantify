@@ -119,7 +119,7 @@ function tap(e) {
           <button role="radio" :aria-checked="point.go === 'skip'" :class="{ on: point.go === 'skip' }" @click="setPoint(deck, point.id, { go: 'skip' })">Skip to {{ point.go === 'skip' ? formatTime(point.to) : 'a part' }}</button>
         </div>
         <select v-if="point.go === 'next'" :value="point.style" aria-label="Transition" @change="setPoint(deck, point.id, { style: $event.target.value })">
-          <option v-for="([name], k) in STYLES" :key="k" :value="k">{{ name }}</option>
+          <template v-for="([name], k) in STYLES" :key="k"><option v-if="k !== 'words'" :value="k">{{ name }}</option></template>
         </select>
         <button class="icon-btn" title="Take it away" aria-label="Take this switch point away" @click="dropPoint(deck, point.id)"><Icon name="trash" :size="14" /></button>
         <button class="icon-btn" title="Close" aria-label="Close" @click="chosen = ''"><Icon name="close" :size="13" /></button>

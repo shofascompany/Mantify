@@ -20,13 +20,16 @@ import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
 import DjBoost from '../components/dj/DjBoost.vue';
-import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo } from '../store/dj.js';
+import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, addPoint, dropPoint, barOf } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
 import { ui } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
 import { COLORS, LETTERS } from '../components/dj/hands.js';
+import { flat, lieDown, standUp } from '../lib/sideways.js';
+import { lyricsOf } from '../store/lyrics.js';
 
 const router = useRouter();
+const phone = computed(() => ui.isMobile || flat.value);
 const MODES = { decks: 'Decks', sets: 'Sets', lyrics: 'Lyrics', songs: 'Songs' };
 const PARTS = { pads: 'Pads', effects: 'Effects', boost: 'Boost', beats: 'Beats' }; // they belong to the decks
 const mode = ref('decks');
@@ -38,10 +41,58 @@ function open(m) {
   mode.value = m;
   part.value = 'decks';
 }
-const shownMode = computed(() => (mode.value === 'decks' || (mode.value === 'songs' && !ui.isMobile) ? part.value : mode.value));
-const modes = computed(() => Object.entries(MODES).filter(([k]) => k !== 'songs' || ui.isMobile));
+const shownMode = computed(() => (mode.value === 'decks' || (mode.value === 'songs' && !phone.value) ? part.value : mode.value));
+const modes = Object.entries(MODES).filter(([k]) => k !== 'songs');
+
+// Phones: one menu at the top instead of rows of buttons.
+const menu = ref(false);
+const places = computed(() => ({
+  ...(flat.value ? { d0: 'Both decks' } : { d0: 'Deck A', d1: 'Deck B' }),
+  d2: 'Mixer',
+  ...PARTS,
+  songs: 'Songs and queue',
+  sets: 'Sets',
+  lyrics: 'Lyrics',
+}));
+const place = computed(() => (mode.value !== 'decks' ? mode.value : part.value !== 'decks' ? part.value : `d${flat.value && phoneDeck.value === 1 ? 0 : phoneDeck.value}`));
+function goTo(k) {
+  menu.value = false;
+  if (MODES[k]) return open(k);
+  mode.value = 'decks';
+  if (PARTS[k]) part.value = k;
+  else phoneShow(+k[1]);
+}
+const hint = ref(!sessionStorage.getItem('dj.upright')); // "turn your phone"
+function upright() {
+  hint.value = false;
+  sessionStorage.setItem('dj.upright', '1');
+}
+
+// The words: choose a line, and the next song comes in after it.
+const lines = computed(() => {
+  const l = lyricsOf(dj.decks[words.value].track);
+  return l.synced ? l.lines : [];
+});
+const endOf = (n) => Math.min(lines.value[n + 1]?.t ?? Infinity, lines.value[n].t + 7);
+const pointAt = (n) => dj.decks[words.value].points.find((p) => p.go === 'next' && Math.abs(p.t - endOf(n)) <= barOf(words.value) / 2 + 0.01);
+const marked = computed(() => {
+  // (short lines: a point belongs to the one that ends closest to it)
+  const out = [];
+  for (const p of dj.decks[words.value].points) {
+    if (p.go !== 'next') continue;
+    let best = -1;
+    lines.value.forEach((_, n) => (best < 0 || Math.abs(endOf(n) - p.t) < Math.abs(endOf(best) - p.t)) && (best = n));
+    if (best >= 0 && Math.abs(endOf(best) - p.t) <= barOf(words.value)) out.push(best);
+  }
+  return out;
+});
+function markLine(n) {
+  const p = marked.value.includes(n) && dj.decks[words.value].points.filter((x) => x.go === 'next').sort((a, b) => Math.abs(a.t - endOf(n)) - Math.abs(b.t - endOf(n)))[0];
+  if (p || pointAt(n)) dropPoint(words.value, (p || pointAt(n)).id);
+  else addPoint(words.value, endOf(n));
+}
 function showQueue() {
-  open(ui.isMobile ? 'songs' : 'decks');
+  open(phone.value ? 'songs' : 'decks');
   nextTick(seeQueue);
 }
 /** On a short screen the queue is below the decks: a new one comes into view. */
@@ -126,6 +177,7 @@ onMounted(() => {
   document.addEventListener('keydown', hush);
   window.addEventListener('keydown', listen, true);
   window.addEventListener('pagehide', keepDj);
+  lieDown();
   enterDj();
 });
 onBeforeUnmount(() => {
@@ -134,20 +186,28 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide', keepDj);
   clearInterval(timer);
   stopBeats();
+  standUp();
   leaveDj(remember);
 });
 </script>
 
 <template>
-  <div class="dj" :class="`m-${shownMode}`" :style="glow">
+  <div class="dj" :class="[`m-${shownMode}`, { flat, phone }]" :style="glow">
     <div class="glow" aria-hidden="true"></div>
     <header class="bar">
       <button class="icon-btn back" aria-label="Leave the DJ page" title="Leave the DJ page" @click="leave"><Icon name="chevron-left" :size="22" /></button>
-      <h1><Icon name="dj" :size="22" /><span>DJ</span></h1>
-      <nav class="modes" role="tablist" aria-label="Mode">
+      <h1 v-if="!phone"><Icon name="dj" :size="22" /><span>DJ</span></h1>
+      <div v-else class="go">
+        <button class="go-btn" aria-haspopup="menu" :aria-expanded="menu" @click="menu = !menu"><Icon name="dj" :size="17" /><span class="ellipsis">{{ places[place] }}</span><Icon name="chevron-down" :size="15" /></button>
+        <div v-if="menu" class="go-away" @click="menu = false"></div>
+        <div v-if="menu" class="go-menu" role="menu" aria-label="Parts of the DJ page">
+          <button v-for="(name, k) in places" :key="k" role="menuitemradio" :aria-checked="place === k" :class="{ on: place === k }" @click="goTo(k)">{{ name }}</button>
+        </div>
+      </div>
+      <nav v-if="!phone" class="modes" role="tablist" aria-label="Mode">
         <button v-for="[k, name] in modes" :key="k" role="tab" :aria-selected="mode === k" :class="{ on: mode === k }" @click="open(k)">{{ name }}</button>
       </nav>
-      <nav v-if="mode === 'decks' && !ui.isMobile" class="modes parts" aria-label="Parts of the decks">
+      <nav v-if="mode === 'decks' && !phone" class="modes parts" aria-label="Parts of the decks">
         <button v-for="(name, k) in PARTS" :key="k" :aria-pressed="part === k" :class="{ on: part === k }" @click="part = part === k ? 'decks' : k">{{ name }}</button>
       </nav>
       <div class="right">
@@ -177,25 +237,24 @@ onBeforeUnmount(() => {
     <p v-if="dj.error" class="error">{{ dj.error }}</p>
 
     <template v-else>
-      <div v-if="!fresh && !(ui.isMobile && !['decks', 'pads', 'effects', 'boost'].includes(shownMode))" class="waves">
+      <p v-if="phone && !flat && hint" class="turn"><Icon name="phone" :size="16" /><span>Turn your phone sideways to see both decks</span><button class="icon-btn" aria-label="Close" @click="upright"><Icon name="close" :size="13" /></button></p>
+      <div v-if="!fresh && !(phone && !['decks', 'pads', 'effects', 'boost'].includes(shownMode))" class="waves">
         <DjWave :deck="0" />
         <DjWave :deck="1" />
       </div>
 
       <main class="floor">
-        <div v-if="ui.isMobile && mode === 'decks'" class="which">
-          <button v-for="i in [0, 1]" :key="i" :class="{ on: part === 'decks' && phoneDeck === i }" :style="{ '--dk': COLORS[i] }" @click="phoneShow(i)">Deck {{ LETTERS[i] }}</button>
-          <button :class="{ on: part === 'decks' && phoneDeck === 2 }" @click="phoneShow(2)">Mixer</button>
-          <button v-for="(name, k) in PARTS" :key="k" :class="{ on: part === k }" @click="part = k">{{ name }}</button>
-        </div>
-
         <DjSets v-if="shownMode === 'sets'" @mix="showQueue" />
         <DjEffects v-else-if="shownMode === 'effects'" />
         <DjBoost v-else-if="shownMode === 'boost'" />
         <DjBeats v-else-if="shownMode === 'beats'" />
 
         <template v-else-if="shownMode === 'decks'">
-          <template v-if="!ui.isMobile">
+          <div v-if="flat" class="pair">
+            <DjMixer v-if="phoneDeck === 2" class="grow" />
+            <template v-else><DjDeck v-for="i in [0, 1]" :key="i" :deck="i" :pads="false" /></template>
+          </div>
+          <template v-else-if="!phone">
             <div v-if="!full" class="table">
               <DjDeck :deck="0" />
               <DjMixer />
@@ -213,7 +272,7 @@ onBeforeUnmount(() => {
         <div v-else-if="shownMode === 'pads'" class="live">
           <section v-for="i in [0, 1]" :key="i" class="side">
             <div class="side-top">
-              <DjWheel v-if="!ui.isMobile" :deck="i" class="side-wheel" />
+              <DjWheel v-if="!phone" :deck="i" class="side-wheel" />
               <div class="side-names">
                 <b class="ellipsis">{{ dj.decks[i].track?.title || `Deck ${LETTERS[i]}` }}</b>
                 <span class="ellipsis">{{ dj.decks[i].track?.artist || 'Load a song from the list' }}</span>
@@ -233,15 +292,16 @@ onBeforeUnmount(() => {
               <span class="ellipsis">{{ dj.decks[words].track?.artist }}</span>
             </div>
           </div>
-          <LyricsPanel big :track="dj.decks[words].track" :time="dj.decks[words].pos" @seek="seekDeck(words, $event)" />
+          <p v-if="lines.length" class="words-tip">Tap <Icon name="next" :size="12" /> next to a line, and the next song comes in after those words.</p>
+          <LyricsPanel big markable :marked="marked" :track="dj.decks[words].track" :time="dj.decks[words].pos" @seek="seekDeck(words, $event)" @mark="markLine" />
         </div>
 
         <DjSongList v-else class="s-list" />
       </main>
 
-      <DjPilot v-if="dj.auto && ui.isMobile" class="pilot-row" />
+      <DjPilot v-if="dj.auto && phone && !flat" class="pilot-row" />
       <footer class="cross">
-        <div class="side-l"><DjPilot v-if="dj.auto && !ui.isMobile" /></div>
+        <div class="side-l"><DjPilot v-if="dj.auto && (!phone || flat)" /></div>
         <button v-for="i in [0]" :key="i" class="end" :style="{ '--dk': COLORS[0] }" title="All deck A" @click="setCross(0)">A</button>
         <RangeSlider live class="xf" :model-value="dj.cross" label="Crossfader" @update:model-value="setCross" />
         <button class="end" :style="{ '--dk': COLORS[1] }" title="All deck B" @click="setCross(1)">B</button>
@@ -341,6 +401,80 @@ onBeforeUnmount(() => {
   height: 56px;
   flex: none;
   padding: 0 14px;
+}
+.go {
+  position: relative;
+  min-width: 0;
+}
+.go-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-radius: 9px;
+  background: #fff;
+  color: #000;
+  font-size: 14px;
+  font-weight: 800;
+}
+.go-away {
+  position: fixed;
+  inset: 0;
+  z-index: 24;
+}
+.go-menu {
+  position: absolute;
+  z-index: 25;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  min-width: 200px;
+  max-height: calc(100vh - 70px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: 12px;
+  background: #2a2a2f;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.75);
+}
+.go-menu button {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 700;
+}
+.go-menu button.on {
+  background: var(--accent);
+  color: #000;
+}
+.turn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 6px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.turn span {
+  flex: 1;
+}
+.words-tip {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.words-tip .icon {
+  display: inline;
+  vertical-align: -1px;
 }
 .back {
   width: 40px;
@@ -635,22 +769,10 @@ h1 {
   }
   .bar {
     display: grid;
-    grid-template-columns: auto auto 1fr;
-    grid-template-rows: 44px auto;
+    grid-template-columns: auto minmax(0, auto) 1fr;
     height: auto;
-    gap: 4px 8px;
-    padding: 4px 10px 8px;
-  }
-  .modes {
-    grid-row: 2;
-    grid-column: 1 / -1;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .modes button {
-    flex: 1 0 auto;
-    padding: 0 11px;
-    font-size: 13px;
+    gap: 6px;
+    padding: 6px 10px 8px 6px;
   }
   .waves {
     height: 104px;
@@ -671,13 +793,6 @@ h1 {
     flex-direction: column;
     gap: 8px;
   }
-  .which {
-    flex: none;
-    display: flex;
-    gap: 5px;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
   .pick {
     flex: none;
     display: flex;
@@ -696,21 +811,6 @@ h1 {
   }
   .side-l {
     display: none;
-  }
-  .which button {
-    --dk: #fff;
-    flex: 1 0 auto;
-    padding: 0 9px;
-    height: 34px;
-    border-radius: 8px;
-    font-weight: 700;
-    font-size: 13px;
-    color: var(--dk);
-    background: color-mix(in srgb, var(--dk) 14%, transparent);
-  }
-  .which button.on {
-    background: var(--dk);
-    color: #000;
   }
   .live {
     grid-template-columns: minmax(0, 1fr);
@@ -734,5 +834,118 @@ h1 {
   .cross {
     height: 48px;
   }
+}
+/* A phone on its side: both decks at once, everything a size smaller. */
+.flat {
+  padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+}
+.flat .desk {
+  display: none;
+}
+.flat .bar {
+  display: flex;
+  height: 42px;
+  gap: 8px;
+  padding: 0 8px 0 2px;
+}
+.flat .go-menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  min-width: 380px;
+}
+.flat .waves {
+  height: 62px;
+}
+.flat .floor {
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 0;
+}
+.flat .pair {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+.flat .pair > * {
+  flex: 1 1 0;
+}
+.flat .live {
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-height: 0;
+}
+.flat .side {
+  gap: 6px;
+}
+.flat .side-top {
+  gap: 10px;
+}
+.flat .side-names b {
+  font-size: 14px;
+}
+.flat .side-names span {
+  font-size: 12px;
+}
+.flat .side-play {
+  height: 30px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.flat .side :deep(.pad) {
+  min-height: 30px;
+}
+.flat .words {
+  gap: 4px;
+  max-width: none;
+  width: 100%;
+  padding: 0 12px;
+}
+.flat .words-cover {
+  width: 32px;
+}
+.flat .words-names {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+}
+.flat .words-names b {
+  font-size: 15px;
+}
+.flat .cross {
+  height: 42px;
+  gap: 8px;
+  padding: 0 8px;
+}
+.flat .side-l {
+  display: block;
+  flex: 1.3 1 0;
+}
+.flat .side-l:empty {
+  display: none;
+}
+.flat .xf {
+  flex: 1;
+}
+.flat .ask {
+  padding: 8px;
+}
+.flat .ask-card {
+  width: min(560px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  padding: 16px 18px;
+}
+.flat .ask-icon {
+  display: none;
+}
+.flat .ask-card h2,
+.flat .ask-card p {
+  grid-column: 1 / -1;
+}
+.flat .ask-card .btn-ghost {
+  grid-column: 1 / -1;
 }
 </style>

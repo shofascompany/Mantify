@@ -17,6 +17,7 @@ import { getCached, putCached } from './audioCache.js';
 import { apiUrl, canReachServer } from './net.js';
 import { trackListening } from './stats.js';
 import { toast, toastError } from './ui.js';
+import { lyricsOf, wantLyrics } from './lyrics.js';
 import { saveToDevice } from '../lib/media.js';
 import { similarVibe } from './vibe.js';
 import { artistNames, songKey } from './songs.js';
@@ -46,10 +47,11 @@ export const STYLES = {
   cue: ['Cue drum-in', 'The new song is tapped in on its first beat, then runs'],
   scratch: ['Scratch in', 'The new song is scratched over the old one, then let go'],
   cut: ['Quick cut', 'Straight to the next song, right on the beat'],
+  words: ['Word match', 'Leaves after a line, and comes in on a line with the same word in the next song'],
 };
 const TOGETHER = ['blend', 'bass', 'turns', 'filter', 'drop', 'loop']; // both beats are heard at once
 const MATCHED = [...TOGETHER, 'cue']; // needs two songs with about the same tempo
-const AT_ONCE = ['drop', 'loop', 'roll', 'cut', 'cue', 'scratch']; // the new song takes over in one moment
+const AT_ONCE = ['drop', 'loop', 'roll', 'cut', 'cue', 'scratch', 'words']; // the new song takes over in one moment
 
 /** How much the Auto DJ does between the mixes. */
 export const FEELS = {
@@ -827,7 +829,7 @@ function watchPoints() {
   if (['empty', 'error'].includes(other.status) && p.t - onward(i) < 90 && !(beat % 10)) prepareNext(true);
   if (onward(i) < p.t - 0.25 || !known(o)) return;
   passed[i].add(p.id);
-  dj.coming = chooseMix(i, o, p.style);
+  dj.coming = chooseMix(i, o, p.style, false);
   begin(true);
 }
 
@@ -1250,8 +1252,55 @@ function entryOf(info, alone = true) {
   if (alone && Object.keys(spots).length > 1 && info.introEnd < 1) spots[info.introEnd] = 1;
   return Number(pickOne(spots));
 }
-/** How these two songs go together best -> { style, beats, word }. */
-function chooseMix(f, b, want = dj.style) {
+// Words that are in every song say nothing.
+const PLAIN = new Set('that this with your youre what when have just like dont know from they them then will want cant come been were here there where yeah wont aint gonna wanna gotta cause because into make take some would could should about over more than only ever every never still these those their very much been being does done didnt doesnt every each tell said says look need'.split(' '));
+const wordsOf = (text) => [...new Set((text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').match(/\p{L}{4,}/gu) || []).filter((w) => !PLAIN.has(w)))];
+const WORD_BEATS = 8; // so long before the word the next song starts to come in
+/** A line in this song and one in the next with the same word -> { word, out (the end of the line), in }, or null. */
+function wordMatch(f, b) {
+  const [x, y] = [f, b].map((i) => lyricsOf(dj.decks[i].track));
+  if (!x.synced || !y.synced) return null;
+  const from = dj.decks[f];
+  const to = dj.decks[b];
+  const lead = (WORD_BEATS + 4) * beatOf(f);
+  const stay = { best: 60, short: 40, whole: 0 }[dj.length] * from.rate;
+  const first = Math.max(onward(f) + lead, (from.from ?? 0) + stay, dj.length === 'whole' ? from.info.outroStart * 0.75 : 0);
+  const last = Math.min(from.info.outroStart + 4, from.duration - 6);
+  const where = new Map(); // word -> its lines in the next song
+  for (const l of y.lines) {
+    if (l.t > to.duration * 0.5 || to.duration - l.t < 60) break;
+    wordsOf(l.text).forEach((w, n) => where.set(w, [...(where.get(w) || []), { t: l.t, first: n === 0 }]));
+  }
+  let best = null;
+  x.lines.forEach((l, k) => {
+    const out = Math.min(x.lines[k + 1]?.t ?? Infinity, l.t + 7);
+    if (out < first || out > last) return;
+    const mine = wordsOf(l.text);
+    const shared = mine.filter((w) => where.has(w));
+    for (const w of shared) {
+      for (const into of where.get(w)) {
+        const both = shared.filter((v) => where.get(v).some((z) => z.t === into.t)).length;
+        const score = Math.min(w.length, 9) / 9 + both + (mine.at(-1) === w ? 0.6 : 0) + (into.first ? 0.5 : 0) - (out - first) / 120;
+        if (!best || score > best.score) best = { word: w, out, in: into.t, score };
+      }
+    }
+  });
+  return best;
+}
+const asked = new Set();
+/** Gets the words of both songs; when they turn out to share some, the mix is planned again. */
+async function askWords(f, b) {
+  const [x, y] = [dj.decks[f].track, dj.decks[b].track];
+  const pair = `${x.id}|${y.id}`;
+  if (asked.has(pair) || !['smart', 'words'].includes(dj.style)) return;
+  asked.add(pair);
+  await Promise.all([wantLyrics(x), wantLyrics(y)]);
+  for (let k = 0; k < 40 && [x, y].some((t) => lyricsOf(t).state === 'loading'); k++) await new Promise((r) => setTimeout(r, 400));
+  const same = dj.decks[f].track === x && dj.decks[b].track === y && dj.front === f;
+  if (same && dj.auto && !dj.mixing && dj.coming && dj.mixAt - onward(f) > 15 && wordMatch(f, b)) planMix();
+}
+/** How these two songs go together best -> { style, beats, word, match }. byWords: may it go by the words? */
+function chooseMix(f, b, want = dj.style, byWords = true) {
   const from = dj.decks[f];
   const to = dj.decks[b];
   const canMatch = Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH;
@@ -1284,6 +1333,9 @@ function chooseMix(f, b, want = dj.style) {
     club: { loop: 0, roll: 0, cut: 0.3 }, // (they chop the music up: only when it may be wild)
     wild: { blend: 0.4, turns: 1.5, drop: 1.8, loop: 1.6, roll: 2, cut: 1.5, wash: 0.7, cue: 1.5, scratch: 2 },
   }[dj.feel];
+  const match = byWords ? wordMatch(f, b) : null;
+  if (match) w.words = 1.5 + match.score;
+  if (want === 'words' && !match) want = 'smart'; // these two share no words
   for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (lastStyles.at(-1) === k ? 0.05 : lastStyles.at(-2) === k ? 0.35 : 1);
   if (!STYLES[want]) want = 'smart';
   let style = want === 'smart' ? pickOne(w) || 'echo' : want;
@@ -1293,14 +1345,14 @@ function chooseMix(f, b, want = dj.style) {
   // How long: as long as the outro and the intro leave room for.
   const room = Math.min(outro > 8 ? outro : 64, Math.max(16, intro || 32));
   const auto = { blend: room >= 56 && dj.feel !== 'wild' ? 64 : room >= 30 ? 32 : 16, bass: room >= 30 && dj.feel !== 'wild' ? 32 : 16, turns: 32, filter: room >= 30 && dj.feel === 'smooth' ? 32 : 16, drop: drop >= 32 && dj.feel !== 'wild' ? 32 : 16, loop: 16 }[style];
-  let beats = { roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8 }[style] ?? (dj.bars ? dj.bars * 4 : auto);
+  let beats = { roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8, words: WORD_BEATS }[style] ?? (dj.bars ? dj.bars * 4 : auto);
   if (style === 'turns') beats = Math.max(16, Math.min(32, beats));
   if (style === 'drop') beats = Math.max(4, Math.min(beats, Math.floor(drop / 4) * 4));
   // A shout now and then, one that suits the night.
   const words = dj.voice ? wordsFor(dj.set).filter((k) => !saidLately.includes(k)) : [];
-  const word = words.length && Math.random() < { smooth: 0.05, club: 0.25, wild: 0.45 }[dj.feel] ? words[Math.floor(Math.random() * words.length)] : null;
+  const word = style !== 'words' && words.length && Math.random() < { smooth: 0.05, club: 0.25, wild: 0.45 }[dj.feel] ? words[Math.floor(Math.random() * words.length)] : null;
   if (word) engine.readyWord(word);
-  return { style, beats, word };
+  return { style, beats, word, match: style === 'words' ? match : null };
 }
 const saidLately = [];
 
@@ -1311,9 +1363,12 @@ function planMix() {
   const o = dj.decks[1 - i];
   if (!dj.auto) return (dj.mixAt = dj.coming = null);
   const out = wayOut(i); // you have said where
-  dj.coming = known(i) && known(1 - i) && !o.playing && !o.used ? chooseMix(i, 1 - i, out && out.style !== 'smart' ? out.style : dj.style) : null;
+  dj.coming = known(i) && known(1 - i) && !o.playing && !o.used ? chooseMix(i, 1 - i, out && out.style !== 'smart' ? out.style : dj.style, !out) : null;
+  if (dj.coming && !out) askWords(i, 1 - i);
   if (!d.info) return (dj.mixAt = null);
   if (out) return void (dj.mixAt = Math.min(out.t, Math.max(0, d.duration - 2)));
+  // By the words: it leaves on the bar after the line.
+  if (dj.coming?.match) return void (dj.mixAt = snapBar(i, dj.coming.match.out - 0.15, Math.ceil) - WORD_BEATS * beatOf(i));
   const fade = (dj.coming?.beats ?? (dj.bars || 8) * 4) * beatOf(i);
   const here = engine ? onward(i) : 0;
   const soon = here + 4 * beatOf(i);
@@ -1469,7 +1524,10 @@ function begin(soon = false) {
   const b = 1 - f;
   const from = dj.decks[f];
   const to = dj.decks[b];
-  const { style, beats, word } = dj.coming || chooseMix(f, b);
+  let next = dj.coming || chooseMix(f, b, dj.style, false);
+  // Somewhere else than planned (you couldn't wait): then the words don't fit.
+  if (next.match && !(Math.abs(onward(f) - dj.mixAt) < 1.5)) next = chooseMix(f, b, dj.style, false);
+  const { style, beats, word, match } = next;
   lastStyles.push(style);
   if (lastStyles.length > 4) lastStyles.shift();
   letGo();
@@ -1477,7 +1535,7 @@ function begin(soon = false) {
   settling = null; // its tempo holds still now: the new song is matched to it
   lock(b);
   resetSound(b);
-  const together = TOGETHER.includes(style);
+  const together = TOGETHER.includes(style) || (style === 'words' && Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH && Math.min(from.info.steady ?? 1, to.info.steady ?? 1) >= 0.5);
   if (Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH) setRate(b, matchRate(b));
   else {
     folds[0] = folds[1] = 1;
@@ -1505,7 +1563,12 @@ function begin(soon = false) {
   let tb = T;
   let start = entry;
   if (style === 'drop') start = Math.max(0, drop - len * to.rate);
-  else if (together) {
+  else if (style === 'words') {
+    // The line is sung right after it has taken over.
+    const line = Math.max(0, snapBar(b, match.in - 0.1, Math.floor));
+    start = together ? Math.max(0, line - len * to.rate) : line;
+    tb = T + len - (line - start) / to.rate;
+  } else if (together) {
     // (a bass swap: its beat lands on the swap; taking turns: on its first turn)
     start = snapBar(b, entry - len * (style === 'bass' ? 0.5 : style === 'turns' ? 0.25 : 1) * to.rate);
     while (start < 0) start += 4 * beatOf(b);
@@ -1562,6 +1625,7 @@ function begin(soon = false) {
     }
     deck.cross(rest, beatLen);
   }
+  if (match) show(`“${match.word}”`, { at: T, secs: len + 3, deck: f });
   to.playing = true;
   to.from = start;
   const hard = Math.min(from.info.energy, to.info.energy);
@@ -1576,7 +1640,7 @@ function begin(soon = false) {
 }
 /** The sounds and the shout of a mix, all timed to the moment the new song takes over. */
 function mixSounds(m, word) {
-  const land = m.turns ? m.turns.at(-1).at : m.style === 'bass' ? m.at + m.len / 2 : TOGETHER.includes(m.style) ? m.at + m.len : m.tb;
+  const land = m.turns ? m.turns.at(-1).at : m.style === 'words' ? m.at + m.len : m.style === 'bass' ? m.at + m.len / 2 : TOGETHER.includes(m.style) ? m.at + m.len : m.tb;
   if (dj.sounds) {
     // One sound that leads up to it, one that lands: no more.
     const g = { smooth: 0.18, club: 0.36, wild: 0.5 }[dj.feel];
@@ -1699,6 +1763,10 @@ function mixOn() {
       if (fancy) colour('reverb', 0.4);
     });
     cross(now < m.tb - 0.06 ? 0 : 0.7 + 0.3 * part(p, 0.6, 1), true);
+  } else if (m.style === 'words') {
+    // The next song is already there underneath; the last words ring on over it.
+    cross(dj.decks[b].sync ? 0.4 * part(p, 0.1, 0.85) : 0);
+    if (left < 2.5) colour(m.leave, 0.55 * part(-left, -2.5, -0.3));
   } else if (m.style === 'cue' || m.style === 'scratch') {
     // The new song's first beat over the old one, which makes room; then it's alone.
     cross(m.style === 'cue' ? 0.42 * part(p, 0.2, 0.48) : 0.5 * part(p, 0.5, 0.72));

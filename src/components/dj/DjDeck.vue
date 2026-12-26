@@ -327,4 +327,75 @@ function drop() {
     gap: 6px;
   }
 }
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1100px) {
+  .deck {
+    gap: 3px;
+    padding: 6px 8px;
+    overflow: visible;
+  }
+  .head {
+    gap: 7px;
+  }
+  .cover,
+  .letter {
+    width: 30px;
+    height: 30px;
+    font-size: 16px;
+  }
+  .title {
+    font-size: 13px;
+  }
+  .artist {
+    font-size: 11px;
+    margin: 0;
+  }
+  .num b {
+    font-size: 15px;
+  }
+  .num span {
+    font-size: 9px;
+  }
+  .head .icon-btn {
+    width: 28px;
+    height: 28px;
+  }
+  .body,
+  .flip .body {
+    flex-wrap: nowrap;
+    align-content: stretch;
+    gap: 8px;
+    overflow: hidden;
+  }
+  .flip .body {
+    flex-direction: row-reverse;
+  }
+  .wheel {
+    width: min(24vh, 12vw);
+  }
+  .tempo {
+    width: 40px;
+    gap: 2px;
+  }
+  .tempo .rs {
+    min-height: 30px;
+  }
+  .tempo .mini {
+    height: 20px;
+    padding: 0 4px;
+    font-size: 10px;
+  }
+  .work {
+    flex: 1;
+    justify-content: center;
+    gap: 4px;
+  }
+  .loops > * {
+    flex: 1 0 auto;
+    height: 26px;
+    padding: 0 6px;
+  }
+  .t {
+    height: 32px;
+  }
+}
 </style>

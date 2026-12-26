@@ -5,7 +5,9 @@ import DjKnob from './DjKnob.vue';
 import { dj, setKnob, level } from '../../store/dj.js';
 import { ui } from '../../store/ui.js';
 import { useFrames, COLORS, LETTERS } from './hands.js';
+import { flat } from '../../lib/sideways.js';
 
+const size = () => (flat.value ? 46 : ui.isMobile ? 56 : 34);
 const bars = [];
 const held = [0, 0];
 useFrames(() => {
@@ -20,9 +22,9 @@ useFrames(() => {
   <section class="mixer" aria-label="Mixer">
     <div v-for="i in [0, 1]" :key="i" class="ch" :class="{ flip: i === 1 }">
       <div class="knobs">
-        <DjKnob :model-value="dj.decks[i].gain" :min="0" :max="2" :rest="1" :size="ui.isMobile ? 56 : 34" label="Gain" :color="COLORS[i]" @update:model-value="setKnob(i, 'gain', $event)" />
-        <DjKnob v-for="[k, name] in [['high', 'High'], ['mid', 'Mid'], ['low', 'Low']]" :key="k" :model-value="dj.decks[i][k]" :size="ui.isMobile ? 56 : 34" :label="name" :color="COLORS[i]" @update:model-value="setKnob(i, k, $event)" />
-        <DjKnob :model-value="dj.decks[i].filter" :size="ui.isMobile ? 56 : 34" label="Filter" :color="COLORS[i]" @update:model-value="setKnob(i, 'filter', $event)" />
+        <DjKnob :model-value="dj.decks[i].gain" :min="0" :max="2" :rest="1" :size="size()" label="Gain" :color="COLORS[i]" @update:model-value="setKnob(i, 'gain', $event)" />
+        <DjKnob v-for="[k, name] in [['high', 'High'], ['mid', 'Mid'], ['low', 'Low']]" :key="k" :model-value="dj.decks[i][k]" :size="size()" :label="name" :color="COLORS[i]" @update:model-value="setKnob(i, k, $event)" />
+        <DjKnob :model-value="dj.decks[i].filter" :size="size()" label="Filter" :color="COLORS[i]" @update:model-value="setKnob(i, 'filter', $event)" />
       </div>
       <div class="col">
         <div class="fade">
@@ -134,6 +136,33 @@ useFrames(() => {
   .voice {
     width: 60px;
     font-size: 11px;
+  }
+}
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1100px) {
+  .mixer {
+    gap: 0;
+    padding: 8px;
+  }
+  .ch {
+    flex: 1;
+    justify-content: space-evenly;
+  }
+  .ch + .ch {
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  .knobs {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    align-content: space-evenly;
+    justify-items: center;
+    gap: 4px 14px;
+  }
+  .fade {
+    min-height: 60px;
+  }
+  .col {
+    width: 60px;
+    gap: 6px;
   }
 }
 </style>

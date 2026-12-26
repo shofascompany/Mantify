@@ -114,7 +114,6 @@ function start(t) {
   from.value = 'line';
   q.value = '';
   box.value?.scrollTo(0, 0);
-  box.value?.parentElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 function menu(e, row) {
   const t = row.track;

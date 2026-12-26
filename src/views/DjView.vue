@@ -41,8 +41,11 @@ const shownMode = computed(() => (mode.value === 'decks' || (mode.value === 'son
 const modes = computed(() => Object.entries(MODES).filter(([k]) => k !== 'songs' || ui.isMobile));
 function showQueue() {
   open(ui.isMobile ? 'songs' : 'decks');
-  nextTick(() => document.querySelector('.d-list')?.scrollIntoView({ block: 'nearest' }));
+  nextTick(seeQueue);
 }
+/** On a short screen the queue is below the decks: a new one comes into view. */
+const seeQueue = () => document.querySelector('.d-list')?.scrollIntoView({ block: 'nearest' });
+watch(() => dj.seed, seeQueue, { flush: 'post' });
 const full = ref(false); // only the song list, without the decks
 const how = ref(false); // the Auto DJ's settings are open
 const fresh = computed(() => !dj.decks.some((d) => d.track) && !dj.seed);

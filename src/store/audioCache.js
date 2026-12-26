@@ -79,13 +79,15 @@ export async function hasRoom() {
 }
 
 /** Keeps a song's audio on this device, dropping the least recently played ones to stay under the cap.
+ *  played: false for songs loaded before anyone played them; those are always dropped first.
  *  Returns false when it could not be kept (the device is out of space). */
-export async function putCached(id, blob) {
+export async function putCached(id, blob, { played = true } = {}) {
   if (!id || !blob || blob.size < MIN_BYTES) return false;
   await load();
   try {
-    await db.put(STORE, { id, blob, size: blob.size, at: Date.now() });
-    idx.set(id, { size: blob.size, at: Date.now() });
+    const at = played ? Date.now() : 1;
+    await db.put(STORE, { id, blob, size: blob.size, at });
+    idx.set(id, { size: blob.size, at });
     let t = total();
     const limit = await cap();
     if (t > limit) {

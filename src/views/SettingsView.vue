@@ -162,7 +162,7 @@ async function clearCached() {
         <Icon name="refresh" :size="22" class="row-ic" />
         <div class="grow">
           <div class="label">Bring your playlists</div>
-          <div class="sub">Add the playlists you made in another music app, and new ones by themselves.</div>
+          <div class="sub">Add the playlists you made in another music app.</div>
         </div>
         <Icon name="chevron-right" :size="20" class="chev" />
       </router-link>

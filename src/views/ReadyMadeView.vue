@@ -11,9 +11,11 @@ import { player, playTracks, toggle } from '../store/player.js';
 import { saveRemotePlaylist, openItemMenu } from '../store/actions.js';
 import { toast, toastError } from '../store/ui.js';
 import { plural } from '../lib/format.js';
+import { playlistsFor } from '../lib/calendar.js';
 
 const router = useRouter();
 const SECTIONS = [
+  ...playlistsFor().lists.map((l) => [l.title, l.q]), // today's come first
   ['Top hits', 'top hits playlist'],
   ['Amapiano', 'amapiano playlist'],
   ['Afrobeats', 'afrobeats playlist'],
@@ -83,7 +85,7 @@ async function play(p) {
     <p class="muted lead">Pick one and press play, or tap + to keep it in Your Library.</p>
     <p v-if="!canReachServer" class="muted">Playlists show up here when you're online.</p>
 
-    <section v-for="(s, i) in SECTIONS" v-show="s.state !== 'done' || s.items.length" :key="s.title" :data-i="i" class="section">
+    <section v-for="(s, i) in SECTIONS" v-show="s.state !== 'done' || s.items.length" :key="s.q" :data-i="i" class="section">
       <div class="section-head"><h2 class="section-title">{{ s.title }}</h2></div>
       <button v-if="s.state === 'error'" class="btn btn-outline btn-sm" @click="load(s)">Try again</button>
       <div v-else-if="!s.items.length" class="shelf"><div v-for="n in 6" :key="n" class="skeleton sk-card"></div></div>

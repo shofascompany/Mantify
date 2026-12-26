@@ -79,7 +79,7 @@ async function step() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const blob = await res.blob();
     if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-    if (!(await putCached(next.youtubeId, blob))) skip.add(next.youtubeId);
+    if (!(await putCached(next.youtubeId, blob, { played: false }))) skip.add(next.youtubeId);
     fails = 0;
   } catch (e) {
     // Stopped to let a song start: the same one is tried again later. Otherwise move on to the next.

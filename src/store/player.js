@@ -510,27 +510,29 @@ async function fetchAhead(key, src) {
   await entry.loading;
 }
 
-// Keep a copy of a song that was streamed (not loaded ahead), so playing it again is instant. Waits a
-// few seconds and only caches the song still playing, so quickly-skipped songs don't use data for nothing.
+// Keep a copy of a song that was streamed (not loaded ahead), so it never has to load again. Waits a
+// few seconds, so songs skipped at once don't use data for nothing. A copy that fails is tried again.
 const caching = new Set();
-function cacheStreamSoon(t) {
+function cacheStreamSoon(t, tries = 0) {
   if (!t?.youtubeId || t.downloaded || navigator.connection?.saveData) return;
   const id = t.youtubeId;
   if (caching.has(id)) return;
   caching.add(id);
+  let failed = false;
   setTimeout(async () => {
     try {
-      if ((await isCached(id)) || currentTrack.value?.youtubeId !== id || !canReachServer.value) return;
+      if ((await isCached(id)) || (!tries && currentTrack.value?.youtubeId !== id)) return;
       const res = await fetch(apiUrl(`/api/stream/${id}`));
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       if (blob.size > 20000) await putCached(id, blob);
     } catch {
-      /* no copy kept; streaming still works */
+      failed = true; // streaming still works
     } finally {
       caching.delete(id);
+      if (failed && tries < 3) cacheStreamSoon(t, tries + 1);
     }
-  }, 4000);
+  }, tries ? 60000 * tries : 4000);
 }
 
 // ---------- looking songs up before they're chosen ----------

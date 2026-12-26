@@ -596,6 +596,7 @@ textarea.input {
     gap: 12px;
     margin: 0 -16px;
     padding: 0 16px 4px;
+    scroll-padding: 0 16px; /* the first card lines up with the title */
   }
   .card-grid {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

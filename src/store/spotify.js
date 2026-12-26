@@ -8,6 +8,7 @@ import { App as NativeApp } from '@capacitor/app';
 import * as db from '../lib/db.js';
 import { isNative } from '../lib/native.js';
 import { spotifyReady, spotifyLogin, forgetSpotify, isSpotifyReturn, finishSpotifyLogin, myPlaylists, playlistSongs, SpotifyLoggedOut } from '../lib/spotify.js';
+import { readPlaylistFiles } from '../lib/playlistFile.js';
 import { library, createPlaylist, addToPlaylist, updatePlaylist, getPlaylist, findPlaylistByOrigin } from './library.js';
 import { searchCatalog } from './catalog.js';
 import { canReachServer } from './net.js';
@@ -18,6 +19,7 @@ import { plural } from '../lib/format.js';
 const GAP_MS = 1200; // between two songs looked up
 const EVERY_MS = 30 * 60e3;
 const SAVE_EVERY = 10; // songs
+const WAITING = 'playlistsWaiting'; // playlists from a file still being added: [{ owner, id, name, description, songs }]
 const KNOWN = 'spotifyKnown'; // playlists copied at some time (one you deleted here stays deleted)
 
 const owner = () => account.user?.email || '';
@@ -56,12 +58,13 @@ export function bestMatch(song, results) {
 const originId = (id) => `spotify:${id}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** p: { id, name, description, version, songs? } (songs: already known, from a file). */
 async function copy(p, going) {
   let pl = findPlaylistByOrigin(originId(p.id));
   if (pl?.origin.version && pl.origin.version === p.version) return 0;
   const seen = new Set(pl?.origin.seen || []);
   let missing = pl?.origin.missing || 0;
-  const songs = (await playlistSongs(p.id)).filter((s) => !seen.has(s.id));
+  const songs = (p.songs || (await playlistSongs(p.id))).filter((s) => !seen.has(s.id));
   const isNew = !pl;
   if (isNew) pl = await createPlaylist(p.name, [], { description: p.description, origin: { type: 'spotify', id: originId(p.id), seen: [], missing: 0, version: '' } });
   const id = pl.id;
@@ -125,6 +128,43 @@ export async function syncSpotify({ manual = false } = {}) {
   }
 }
 
+/** Adds the playlists of files from another music app (see lib/playlistFile.js). */
+export async function addPlaylistFiles(files) {
+  const lists = await readPlaylistFiles(files);
+  const waiting = (await db.getMeta(WAITING).catch(() => null)) || [];
+  for (const p of lists) waiting.push({ ...p, owner: owner(), id: `file:${p.name.trim().toLowerCase()}` });
+  await db.setMeta(WAITING, waiting);
+  toast(`Adding ${plural(lists.length, 'playlist')}. You can keep using Mantify.`);
+  addWaiting();
+}
+
+/** Works through the waiting playlists; what is left carries on the next time the app opens. */
+async function addWaiting() {
+  if (spotify.busy || !canReachServer.value) return;
+  const who = owner();
+  const going = () => owner() === who && canReachServer.value;
+  const left = async () => (await db.getMeta(WAITING).catch(() => null)) || [];
+  let next = (await left()).find((p) => p.owner === who);
+  if (!next || spotify.busy) return;
+  spotify.busy = true;
+  spotify.error = '';
+  let changed = 0;
+  try {
+    await sync();
+    for (; next && going(); next = (await left()).find((p) => p.owner === who)) {
+      const { id } = next;
+      changed += await copy({ ...next, version: '' }, going);
+      if (going()) await db.setMeta(WAITING, (await left()).filter((p) => p.owner !== who || p.id !== id));
+    }
+    if (changed) toast(`${plural(changed, 'playlist')} added to Your Library`);
+  } catch {
+    spotify.error = "The rest of your playlists couldn't be added right now. Mantify tries again by itself.";
+    setTimeout(addWaiting, 5 * 60e3);
+  } finally {
+    Object.assign(spotify, { busy: false, now: '', done: 0, total: 0 });
+  }
+}
+
 /** Songs of your Spotify playlists that the catalog doesn't have. */
 export const missingSongs = () => library.playlists.reduce((n, p) => n + (p.origin?.type === 'spotify' ? p.origin.missing || 0 : 0), 0);
 
@@ -152,6 +192,8 @@ async function phoneReturned(url) {
 }
 
 export function initSpotify() {
+  setTimeout(addWaiting, 25000);
+  watch([canReachServer, owner], () => setTimeout(addWaiting, 5000));
   if (!spotifyReady) return;
   if (isNative) {
     NativeApp.addListener('appUrlOpen', ({ url }) => phoneReturned(url));

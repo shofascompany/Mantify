@@ -68,7 +68,9 @@ The **Continue with Google** button then works on the PC and in the Android app 
 
 ## Spotify playlists
 
-**Your Library > Bring playlists from another app** copies the playlists you made on Spotify, and later new ones by themselves. Spotify asks for an app of your own first (the owner needs Premium; up to five more people can be added under User Management):
+**Your Library > Bring playlists from another app** rebuilds the playlists you made on Spotify. On [spotify.com/account/privacy](https://www.spotify.com/account/privacy/), request your **Account data** (free accounts too), and choose the .zip it emails you on that page. A .csv with one song per line works as well.
+
+Optional: connecting directly, which also adds new playlists by themselves. Spotify asks for an app of your own first (the owner needs Premium; up to five more people can be added under User Management):
 
 1. On [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard), create an app and choose **Web API**. Under **Redirect URIs** add `mantify-playlists://callback`, `http://127.0.0.1:2000/my-playlists` and `http://127.0.0.1:5000/my-playlists`.
 2. Copy its **Client ID** (not the Client secret) into `src/lib/spotify.config.js`, then build again.

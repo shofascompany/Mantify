@@ -18,6 +18,7 @@ import { toast, toastError } from '../store/ui.js';
 import { openTrackMenu, openPlaylistMenu, openVideo, newPlaylist, openItem, playItem, isItemPlaying, openItemMenu } from '../store/actions.js';
 import { releaseFeed } from '../store/artists.js';
 import { mixes, madeForYou, earlierMixes, mixDayLabel } from '../store/mixes.js';
+import DayShelves from '../components/DayShelves.vue';
 import { wrappedOpen, canMakeWrapped } from '../store/stats.js';
 import { phoneMusic, allowPhoneMusic } from '../store/phoneMusic.js';
 import { plural } from '../lib/format.js';
@@ -110,15 +111,10 @@ function pickGenres(n) {
   for (let i = 0; i < GENRE_POOL.length && out.length < n; i++) out.push(GENRE_POOL[(start + i) % GENRE_POOL.length]);
   return out;
 }
-// On Sundays, lead with gospel / worship.
-const SUNDAY = [
-  { key: 'gospel', title: 'Sunday gospel', type: 'songs', q: 'gospel worship songs' },
-  { key: 'worshiplists', title: 'Praise & worship playlists', type: 'playlists', q: 'praise worship gospel playlist' },
-];
 const SHELVES = (() => {
   const list = [
     { key: 'hits', title: 'Popular songs right now', type: 'songs', q: 'top hits this week' },
-    ...(dow === 0 ? SUNDAY : []),
+    ...(dow === 0 ? [{ key: 'gospel', title: 'Gospel songs', type: 'songs', q: 'gospel worship songs' }] : []),
     ...pickGenres(6),
     { key: 'videos', title: 'Music videos', type: 'videos', q: 'new official music video' },
     { key: 'lists', title: 'Popular playlists', type: 'playlists', q: 'top hits playlist' },
@@ -263,6 +259,9 @@ const earlierByDay = computed(() => {
       </span>
       <span class="wb-go">Let's go <Icon name="arrow-right" :size="16" /></span>
     </RouterLink>
+
+    <!-- playlists for today: the season, the special day, the day of the week -->
+    <DayShelves v-if="filter !== 'videos'" />
 
     <!-- 3. recommendations: one of your mixes (a different one each day), then all of them -->
     <section v-if="featured && filter !== 'videos'" class="section">

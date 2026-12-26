@@ -1,65 +1,42 @@
 <script setup>
-// Where the songs come from: the line that's coming up, a search of the whole catalog, and everything in
-// Your Library. Any song can go on a deck, play next, or start a new mix.
+// Where the songs come from: the queue, a search of the whole catalog, and everything in Your Library.
+// Choosing a song makes a new queue with its vibe. In the queue, press and hold a song to move it (or drop
+// it on a deck).
 import { ref, computed, watch } from 'vue';
 import Icon from '../Icon.vue';
 import CoverArt from '../CoverArt.vue';
-import { dj, LINE, loadDeck, addToLine, removeFromLine, startMix, bpmOf } from '../../store/dj.js';
+import { dj, LINE, loadDeck, addToLine, removeFromLine, moveInLine, playNextUp, dropNext, nextIsUp, startQueue, bpmOf } from '../../store/dj.js';
 import { djSongs, mixCost } from '../../store/djSongs.js';
 import { library, likedTracks, downloadedTracks, phoneTracks, recentlyPlayed, tracksFor, resolveTrack } from '../../store/library.js';
 import { player, getPlayable } from '../../store/player.js';
-import { searchCatalog } from '../../store/catalog.js';
-import { openMenu, pickPlaylist } from '../../store/ui.js';
+import { ui, openMenu, pickPlaylist } from '../../store/ui.js';
+import { useReorder } from '../../lib/reorder.js';
+import { useSongSearch } from './search.js';
 import { formatTime, plural } from '../../lib/format.js';
 import { COLORS, LETTERS, dragged } from './hands.js';
 
-const props = defineProps({ start: { type: String, default: 'line' } });
-const emit = defineEmits(['mix']);
-const from = ref(props.start); // line | search | liked | downloads | phone | recent | queue | pl:<id>
+const props = defineProps({ full: { type: Boolean, default: null } }); // null: it can't be made bigger
+const emit = defineEmits(['full']);
+const from = ref(dj.seed ? 'line' : 'recent'); // line | search | liked | downloads | phone | recent | queue | pl:<id>
 const q = ref('');
-const found = ref([]);
-const busy = ref(false);
-const problem = ref('');
+const { found, busy, problem } = useSongSearch(q, () => (from.value = 'search'));
 const shown = ref(120);
 
-let timer = null;
-let run = 0;
-watch(q, (text) => {
-  clearTimeout(timer);
-  const mine = ++run;
-  problem.value = '';
-  if (!text.trim()) {
-    found.value = [];
-    busy.value = false;
-    return;
-  }
-  from.value = 'search';
-  busy.value = true;
-  timer = setTimeout(async () => {
-    try {
-      const r = await searchCatalog('songs', text);
-      if (mine === run) found.value = r.filter((x) => x.kind === 'song' || x.kind === 'video');
-    } catch (e) {
-      if (mine === run) problem.value = e.message;
-    } finally {
-      if (mine === run) busy.value = false;
-    }
-  }, 350);
-});
 watch(from, () => (shown.value = 120));
+watch(() => dj.seed, () => dj.seed && !q.value && (from.value = 'line')); // a new queue
 
 const sources = computed(() =>
   [
-    dj.seed && ['line', 'Up next', dj.line.length],
+    dj.seed && ['line', 'Queue', dj.line.length],
     q.value.trim() && ['search', 'Search'],
-    player.queue.length && ['queue', 'Playing queue'],
+    player.queue.length && ['queue', 'From the player'],
     recentlyPlayed.value.length && ['recent', 'Recent'],
     likedTracks.value.length && ['liked', 'Liked Songs'],
     downloadedTracks.value.length && ['downloads', 'Downloads'],
     phoneTracks.value.length && ['phone', 'On this phone'],
   ].filter(Boolean),
 );
-if (props.start !== 'line' && !sources.value.some(([k]) => k === props.start)) from.value = sources.value[0]?.[0] || props.start;
+if (!sources.value.some(([k]) => k === from.value)) from.value = sources.value[0]?.[0] || 'recent';
 const playlist = computed(() => (from.value.startsWith('pl:') ? library.playlists.find((p) => p.id === from.value.slice(3)) : null));
 function choosePlaylist(e) {
   openMenu(
@@ -100,31 +77,57 @@ function fit(t) {
   const cost = mixCost({ ...front.info, bpm: bpmOf(front) }, info);
   return cost < 4.5 ? 'good' : cost < 9 ? 'ok' : '';
 }
-const free = () => (dj.decks[0].playing ? 1 : 0);
+/** The songs on the decks, the one people hear first. */
+const onDecks = computed(() =>
+  [dj.front, 1 - dj.front]
+    .map((i) => ({ i, d: dj.decks[i] }))
+    .filter(({ d }) => d.track)
+    .map(({ i, d }) => {
+      const next = i !== dj.front && nextIsUp();
+      return { i, d, next, says: d.playing ? 'Playing' : d.status === 'loading' ? `${d.step}…` : next ? 'Next' : 'Ready' };
+    }),
+);
+
+const box = ref(null);
+const { drag, hold, styleOf } = useReorder({
+  box,
+  keys: () => (inLine.value ? dj.line.map((x) => x.key) : []),
+  lowest: () => (onDecks.value.some((x) => x.next) ? -1 : 0), // -1: before the song that is ready to go next
+  move: (key, to) => (to < 0 ? playNextUp(key) : moveInLine(key, to)),
+  outside(e, key) {
+    const deck = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-deck]');
+    const row = dj.line.find((x) => x.key === key);
+    if (deck && row) load(+deck.dataset.deck, row);
+  },
+});
+const nextShift = computed(() => (drag.value?.to === -1 ? { transform: `translateY(${drag.value.h}px)`, transition: 'transform 0.15s' } : null));
+const step = (row, n, by) => inLine.value && moveInLine(row.key, n + by);
+
+/** A song from the queue goes next; any other song makes a new queue with its vibe. */
 function choose(row) {
-  if (!dj.seed && !dj.decks.some((d) => d.track)) return start(row.track);
-  if (dj.auto) {
-    if (inLine.value) removeFromLine(row.key);
-    addToLine(row.track, true);
-  } else loadDeck(free(), row.track);
+  if (!inLine.value) return start(row.track);
+  if (dj.auto) playNextUp(row.key);
+  else load(dj.decks[0].playing ? 1 : 0, row);
 }
 function start(t) {
-  startMix(t);
+  startQueue(t);
   from.value = 'line';
   q.value = '';
-  emit('mix');
+  box.value?.scrollTo(0, 0);
+  box.value?.parentElement.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 function menu(e, row) {
   const t = row.track;
   openMenu(
     e,
     [
-      { label: 'Start a new mix from this song', icon: 'sparkle', run: () => start(t) },
+      { label: 'New queue from this song', icon: 'sparkle', run: () => start(t) },
       ...LETTERS.map((l, i) => ({ label: `Load on deck ${l}`, icon: 'album', run: () => load(i, row) })),
       { label: 'Add to playlist', icon: 'plus', run: () => pickPlaylist([t]) },
       dj.seed && !inLine.value && { label: 'Play next', icon: 'play-next', run: () => addToLine(t, true) },
-      dj.seed && !inLine.value && { label: 'Add to the end of the mix', icon: 'queue', run: () => addToLine(t) },
-      inLine.value && { label: 'Take out of the mix', icon: 'trash', run: () => removeFromLine(row.key) },
+      dj.seed && !inLine.value && { label: 'Add to the end of the queue', icon: 'queue', run: () => addToLine(t) },
+      inLine.value && { label: 'Play next', icon: 'play-next', run: () => playNextUp(row.key) },
+      inLine.value && { label: 'Remove from the queue', icon: 'trash', run: () => removeFromLine(row.key) },
     ],
     { title: t.title, subtitle: t.artist },
   );
@@ -146,21 +149,45 @@ function load(i, row) {
       <div class="from">
         <button v-for="[k, name, n] in sources" :key="k" class="chip" :class="{ on: from === k }" @click="from = k">{{ name }}<b v-if="n != null">{{ n }}</b></button>
         <button v-if="library.playlists.length" class="chip" :class="{ on: playlist }" @click="choosePlaylist">{{ playlist?.name || 'Playlists' }} <Icon name="chevron-down" :size="12" /></button>
+        <button v-if="props.full != null" class="icon-btn size" :title="props.full ? 'Show the decks' : 'Show only the list'" :aria-label="props.full ? 'Show the decks' : 'Show only the list'" @click="emit('full', !props.full)"><Icon :name="props.full ? 'minimize' : 'maximize'" :size="16" /></button>
       </div>
     </div>
 
-    <div class="rows">
+    <div ref="box" class="rows" :class="{ queue: inLine }">
       <div class="row head">
         <span></span><span>Title</span><span class="c">BPM</span><span class="c">Key</span><span class="c len">Length</span><span></span>
       </div>
+      <template v-if="inLine">
+        <div v-for="x in onDecks" :key="`d${x.i}`" class="row deck-row" :style="[{ '--dk': COLORS[x.i] }, x.next && nextShift]">
+          <CoverArt :track="x.d.track" class="cv" />
+          <div class="tx">
+            <div class="ellipsis tt">{{ x.d.track.title }}</div>
+            <div class="ellipsis ar"><b>{{ LETTERS[x.i] }} · {{ x.says }}</b> {{ x.d.track.artist }}</div>
+          </div>
+          <span class="c">{{ bpmOf(x.d) ? Math.round(bpmOf(x.d)) : '–' }}</span>
+          <span class="c">{{ x.d.info?.camelot || '–' }}</span>
+          <span class="c len">{{ x.d.duration ? formatTime(x.d.duration) : '' }}</span>
+          <span class="go">
+            <button class="icon-btn add" title="Add to playlist" :aria-label="`Add ${x.d.track.title} to a playlist`" @click="pickPlaylist([x.d.track])"><Icon name="plus-circle" :size="18" /></button>
+            <button v-if="x.next" class="icon-btn" title="Choose another song" aria-label="Take this song out" @click="dropNext"><Icon name="close" :size="16" /></button>
+            <span v-else class="gap"></span>
+            <span class="gap"></span>
+          </span>
+        </div>
+      </template>
       <div
         v-for="(row, n) in rows.slice(0, shown)"
         :key="row.key"
         class="row"
-        :class="{ next: inLine && n === 0 && dj.auto }"
+        :class="{ moves: inLine, lifted: drag?.key === row.key }"
+        :style="inLine ? styleOf(row.key, n) : null"
+        :title="inLine ? 'Hold and move to change the order' : 'Make a queue with the vibe of this song'"
         role="button"
         tabindex="0"
-        draggable="true"
+        :draggable="!inLine"
+        @pointerdown="inLine && hold($event, row.key)"
+        @keydown.alt.up.prevent="step(row, n, -1)"
+        @keydown.alt.down.prevent="step(row, n, 1)"
         @dragstart="dragged = row.track"
         @dragend="dragged = null"
         @click="choose(row)"
@@ -176,8 +203,9 @@ function load(i, row) {
         <span class="c" :class="fit(row.track)">{{ djSongs[row.track.id]?.camelot || '–' }}</span>
         <span class="c len">{{ row.track.duration ? formatTime(row.track.duration) : '' }}</span>
         <span class="go">
-          <button v-for="i in [0, 1]" :key="i" class="to" :style="{ '--dk': COLORS[i] }" :title="`Load on deck ${LETTERS[i]}`" :aria-label="`Load on deck ${LETTERS[i]}`" @click.stop="load(i, row)">{{ LETTERS[i] }}</button>
+          <template v-if="!(inLine && ui.isMobile)"><button v-for="i in [0, 1]" :key="i" class="to" :style="{ '--dk': COLORS[i] }" :title="`Load on deck ${LETTERS[i]}`" :aria-label="`Load on deck ${LETTERS[i]}`" @click.stop="load(i, row)">{{ LETTERS[i] }}</button></template>
           <button class="icon-btn add" title="Add to playlist" :aria-label="`Add ${row.track.title} to a playlist`" @click.stop="pickPlaylist([row.track])"><Icon name="plus-circle" :size="18" /></button>
+          <button v-if="inLine" class="icon-btn" title="Remove from the queue" :aria-label="`Remove ${row.track.title} from the queue`" @click.stop="removeFromLine(row.key)"><Icon name="close" :size="16" /></button>
           <button class="icon-btn" aria-label="More" @click.stop="menu($event, row)"><Icon name="more" :size="16" /></button>
         </span>
       </div>
@@ -185,9 +213,10 @@ function load(i, row) {
       <p v-if="inLine && dj.filling" class="note"><span class="spinner"></span> Finding songs with the same vibe… {{ dj.line.length }} of {{ LINE }}</p>
       <p v-else-if="busy" class="note"><span class="spinner"></span> Searching…</p>
       <p v-else-if="problem" class="note">{{ problem }}</p>
-      <p v-else-if="!rows.length" class="note">{{ from === 'line' ? (dj.seed ? 'More songs are added as soon as they are found.' : 'Choose a song and a mix starts from it.') : from === 'search' ? 'No songs found.' : 'Search for a song to start with.' }}</p>
-      <p v-else-if="inLine" class="note">{{ plural(dj.line.length, 'song') }} waiting. New ones are added as these play, so the mix never ends.</p>
+      <p v-else-if="!rows.length" class="note">{{ from === 'line' ? (dj.seed ? 'More songs are added as soon as they are found.' : 'Choose a song and a queue with its vibe is made.') : from === 'search' ? 'No songs found.' : 'Search for a song to start with.' }}</p>
+      <p v-else-if="inLine" class="note">{{ plural(dj.line.length, 'song') }} waiting. New ones are added as these play, so the music never ends.</p>
     </div>
+    <div v-if="drag?.out" class="ghost ellipsis" :style="{ left: `${drag.x}px`, top: `${drag.y}px` }">{{ dj.line.find((x) => x.key === drag.key)?.track.title }}</div>
   </section>
 </template>
 
@@ -275,8 +304,42 @@ function load(i, row) {
 .row:not(.head):hover {
   background: rgba(255, 255, 255, 0.07);
 }
-.row.next {
-  background: rgba(255, 255, 255, 0.05);
+.size {
+  width: 34px;
+  height: 34px;
+  flex: none;
+}
+.moves {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.row.lifted,
+.row.lifted:hover {
+  background: #35353b;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  cursor: grabbing;
+}
+.deck-row {
+  cursor: default;
+}
+.deck-row b {
+  color: var(--dk);
+}
+.gap {
+  width: 28px;
+}
+.ghost {
+  position: fixed;
+  z-index: 30;
+  max-width: 240px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #fff;
+  color: #000;
+  font-size: 14px;
+  font-weight: 700;
+  transform: translate(-50%, -130%);
+  pointer-events: none;
 }
 .row.head {
   position: sticky;
@@ -290,6 +353,10 @@ function load(i, row) {
 }
 .row.head span:last-child {
   width: 124px;
+}
+.queue .row.head span:last-child,
+.queue .go {
+  width: 156px;
 }
 .go .icon-btn {
   width: 28px;
@@ -371,6 +438,10 @@ function load(i, row) {
   }
   .row.head span:last-child {
     width: 128px;
+  }
+  .queue .row.head span:last-child,
+  .queue .go {
+    width: 92px;
   }
   .to {
     width: 28px;

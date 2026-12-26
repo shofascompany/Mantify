@@ -1,12 +1,24 @@
 <script setup>
-// Ready-made sets: choose the occasion and a mix for it starts. Anything typed in the box works too.
+// Ready-made sets: choose the occasion and a mix for it starts. The box finds sets and songs; a song makes
+// a queue with its vibe, and any other words make a set of their own.
 import { ref, computed } from 'vue';
 import Icon from '../Icon.vue';
-import { dj, startSet } from '../../store/dj.js';
+import CoverArt from '../CoverArt.vue';
+import { dj, startSet, startQueue, addToLine } from '../../store/dj.js';
+import { resolveTrack } from '../../store/library.js';
+import { pickPlaylist } from '../../store/ui.js';
+import { formatTime } from '../../lib/format.js';
+import { useSongSearch } from './search.js';
 import { SET_GROUPS, setsNow, setFrom } from '../../lib/djSets.js';
 
 const emit = defineEmits(['mix']);
 const q = ref('');
+const { found, busy, problem } = useSongSearch(q);
+const songs = computed(() => found.value.slice(0, 8).map(resolveTrack));
+function song(t) {
+  startQueue(t);
+  emit('mix');
+}
 const today = setsNow();
 const groups = computed(() => {
   const t = q.value.trim().toLowerCase();
@@ -22,11 +34,26 @@ const typed = () => q.value.trim() && go(setFrom(q.value));
 <template>
   <section class="sets" aria-label="Ready-made sets">
     <form class="ask" @submit.prevent="typed">
-      <Icon name="sparkle" :size="18" />
-      <input v-model="q" type="text" placeholder="Type any occasion, mood, place or sound" aria-label="Type any occasion, mood, place or sound" />
-      <button type="submit" :disabled="!q.trim() || !!dj.finding">{{ dj.finding && !q ? 'Start' : dj.finding ? 'Finding…' : 'Start' }}</button>
+      <Icon name="search" :size="18" />
+      <input v-model="q" type="text" placeholder="Search songs, occasions or moods" aria-label="Search songs, occasions or moods" />
+      <button type="submit" title="Puts a set together for these words" :disabled="!q.trim() || !!dj.finding">{{ q && dj.finding ? 'Finding…' : 'Start a set' }}</button>
     </form>
     <div class="scroll">
+      <div v-if="q.trim()" class="g">
+        <h3>Songs</h3>
+        <div class="songs">
+          <div v-for="(t, n) in songs" :key="`${t.id}:${n}`" class="song" role="button" tabindex="0" title="Make a queue with the vibe of this song" @click="song(t)" @keydown.enter.self="song(t)">
+            <CoverArt :track="t" class="cv" />
+            <span class="tx"><b class="ellipsis">{{ t.title }}</b><span class="ellipsis">{{ t.artist }}</span></span>
+            <span class="len">{{ t.duration ? formatTime(t.duration) : '' }}</span>
+            <button v-if="dj.seed" class="icon-btn" title="Add to the queue" :aria-label="`Add ${t.title} to the queue`" @click.stop="addToLine(t)"><Icon name="queue" :size="18" /></button>
+            <button class="icon-btn" title="Add to playlist" :aria-label="`Add ${t.title} to a playlist`" @click.stop="pickPlaylist([t])"><Icon name="plus-circle" :size="18" /></button>
+          </div>
+        </div>
+        <p v-if="busy && !songs.length" class="none"><span class="spinner"></span> Searching…</p>
+        <p v-else-if="problem" class="none">{{ problem }}</p>
+        <p v-else-if="!songs.length" class="none">No songs found.</p>
+      </div>
       <div v-for="g in groups" :key="g.group" class="g">
         <h3>{{ g.group }}</h3>
         <div class="tiles">
@@ -37,7 +64,6 @@ const typed = () => q.value.trim() && go(setFrom(q.value));
           </button>
         </div>
       </div>
-      <p v-if="!groups.length" class="none">Press Start and a set for “{{ q.trim() }}” is put together.</p>
     </div>
   </section>
 </template>
@@ -136,11 +162,53 @@ h3 {
 .tile.on {
   box-shadow: 0 0 0 3px #fff;
 }
+.songs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 2px 16px;
+}
+.song {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.song:hover,
+.song:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+.cv {
+  width: 44px;
+  flex: none;
+}
+.tx {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  color: var(--muted);
+}
+.tx b {
+  font-size: 15px;
+  color: #fff;
+}
+.len {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .none {
   color: var(--muted);
   padding: 20px 4px;
 }
 @media (max-width: 899px) {
+  .songs {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;

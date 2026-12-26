@@ -357,6 +357,7 @@ function onDo({ from, to, n, action, value }) {
     sleep: () => (value == null ? P.cancelSleep(false) : P.setSleepTimer(value)),
     jump: () => P.jumpTo(at(value)),
     remove: () => P.removeFromQueue(at(value)),
+    move: () => P.moveInQueue(at(value), value.to),
     clear: () => P.clearUpNext(),
     add: () => P.addToQueue(unpackAll(value).map(getTrack)),
     playnext: () => P.playNext(unpackAll(value).map(getTrack)),
@@ -592,6 +593,12 @@ function control(action, value) {
       player.queue.splice(value, 1);
       if (value < player.index) player.index--;
       send(action, { i: value + shown.base, key });
+      return true;
+    }
+    case 'move': {
+      const key = keyOf(getTrack(player.queue[value.from]));
+      player.queue.splice(value.to, 0, ...player.queue.splice(value.from, 1));
+      send(action, { i: value.from + shown.base, key, to: value.to + shown.base });
       return true;
     }
     case 'clear':

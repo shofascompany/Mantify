@@ -245,8 +245,6 @@ export async function createEngine() {
     master: (v) => to(master.gain, v * v * 1.1),
     pads: (v) => to(pads.gain, v),
     level: () => peak(meter),
-    /** The spectrum of the whole mix: fills `into` (bytes) and tells how wide one step is in Hz. */
-    spectrum: (into) => (meter.getByteFrequencyData(into), sr / meter.fftSize),
     /** x: 0 is all deck A, 1 is all deck B. sharp: both stay loud until the very end (for scratching). */
     crossfade(x, sharp, quick) {
       const t = quick || sharp ? 0.004 : 0.035;

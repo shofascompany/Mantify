@@ -1,14 +1,26 @@
 <script setup>
+// What plays next. Press and hold a song to move it.
+import { ref } from 'vue';
 import Icon from './Icon.vue';
 import CoverArt from './CoverArt.vue';
 import EqBars from './EqBars.vue';
-import { player, currentTrack, upNext, jumpTo, removeFromQueue, clearUpNext } from '../store/player.js';
+import { player, currentTrack, upNext, jumpTo, removeFromQueue, moveInQueue, clearUpNext } from '../store/player.js';
 import { openTrackMenu } from '../store/actions.js';
 import { settings } from '../store/settings.js';
+import { useReorder } from '../lib/reorder.js';
+
+const box = ref(null);
+const keyOf = (item) => `${item.i}-${item.track.id}`;
+const { drag, hold, styleOf } = useReorder({
+  box,
+  keys: () => upNext.value.map(keyOf),
+  move: (key, to) => moveInQueue(upNext.value.find((x) => keyOf(x) === key).i, upNext.value[to].i),
+  still: (e, key) => openTrackMenu(e, upNext.value.find((x) => keyOf(x) === key).track), // held, but not moved
+});
 </script>
 
 <template>
-  <div class="queue">
+  <div ref="box" class="queue">
     <template v-if="currentTrack">
       <h3 class="q-label">Now playing</h3>
       <div class="q-row current" @contextmenu.prevent="openTrackMenu($event, currentTrack)">
@@ -29,9 +41,15 @@ import { settings } from '../store/settings.js';
         <button v-if="upNext.length" class="clear" @click="clearUpNext">Clear queue</button>
       </div>
       <div
-        v-for="item in upNext"
-        :key="`${item.i}-${item.track.id}`"
-        class="q-row"
+        v-for="(item, n) in upNext"
+        :key="keyOf(item)"
+        class="q-row moves"
+        :class="{ lifted: drag?.key === keyOf(item) }"
+        :style="styleOf(keyOf(item), n)"
+        title="Hold and move to change the order"
+        @pointerdown="hold($event, keyOf(item))"
+        @keydown.alt.up.prevent="moveInQueue(item.i, item.i - 1)"
+        @keydown.alt.down.prevent="moveInQueue(item.i, item.i + 1)"
         role="button"
         tabindex="0"
         @click="jumpTo(item.i)"
@@ -100,6 +118,15 @@ import { settings } from '../store/settings.js';
 .q-row:hover,
 .q-row:focus-visible {
   background: rgba(255, 255, 255, 0.1);
+}
+.q-row.moves {
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.q-row.lifted {
+  background: #333;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+  cursor: grabbing;
 }
 .q-row.current {
   cursor: default;

@@ -992,6 +992,15 @@ export function removeFromQueue(i) {
   }
 }
 
+/** Moves a song that is still to come to another place in the queue. */
+export function moveInQueue(from, to) {
+  const last = player.queue.length - 1;
+  if (from <= player.index || from > last) return;
+  to = Math.max(player.index + 1, Math.min(last, to));
+  if (from === to || remote?.('move', { from, to })) return;
+  player.queue.splice(to, 0, ...player.queue.splice(from, 1));
+}
+
 export function clearUpNext() {
   if (remote?.('clear')) return;
   player.queue.splice(player.index + 1);

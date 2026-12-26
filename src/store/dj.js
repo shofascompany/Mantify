@@ -108,7 +108,7 @@ export const dj = reactive({
   quantize: true,
   range: 0.08, // how far the tempo sliders go
   // the automatic DJ
-  auto: false,
+  auto: pref('auto', [true, false], false),
   front: 0, // the deck people hear
   style: 'smart',
   feel: pref('feel', Object.keys(FEELS), 'club'),
@@ -130,8 +130,8 @@ export const dj = reactive({
   recording: 0, // when it started
 });
 watch(
-  () => [dj.feel, dj.length, dj.sounds, dj.voice, dj.loopFor],
-  ([feel, length, sounds, voice, loopFor]) => localStorage.setItem(PREFS, JSON.stringify({ feel, length, sounds, voice, loopFor })),
+  () => [dj.auto, dj.feel, dj.length, dj.sounds, dj.voice, dj.loopFor],
+  ([auto, feel, length, sounds, voice, loopFor]) => localStorage.setItem(PREFS, JSON.stringify({ auto, feel, length, sounds, voice, loopFor })),
 );
 
 let engine = null;
@@ -172,7 +172,6 @@ export const live = (i) => (engine ? engine.decks[i].now() : 0);
 export const seen = (i) => (engine ? engine.decks[i].shown() : 0);
 /** Where the song would be without the loop roll: what counts for the phrases. */
 const onward = (i) => engine.decks[i].under();
-export const spectrum = (into) => (engine ? engine.spectrum(into) : 0);
 export const level = (i) => (engine ? (i < 0 ? engine.level() : engine.decks[i].level()) : 0);
 
 // ---------- getting a song ----------
@@ -734,11 +733,51 @@ async function fill() {
 
 export function addToLine(item, next = false) {
   const x = bring(resolveTrack(item), next);
-  if (next) dj.line.unshift(x);
-  else dj.line.push(x);
-  toast(next ? 'Plays next' : 'Added to the mix');
+  dj.line.push(x);
+  if (next) playNextUp(x.key);
+  else toast('Added to the queue');
 }
 export const removeFromLine = (key) => (dj.line = dj.line.filter((x) => x.key !== key));
+/** Moves a waiting song to another place. An order somebody chose is kept: up to there it plays exactly like that. */
+export function moveInLine(key, to) {
+  const line = [...dj.line];
+  const from = line.findIndex((x) => x.key === key);
+  if (from < 0) return;
+  const [x] = line.splice(from, 1);
+  const at = Math.max(0, Math.min(line.length, to));
+  line.splice(at, 0, x);
+  line.slice(0, at + 1).forEach((y) => (y.pinned = true));
+  dj.line = line;
+}
+/** Is the next song on its deck already? (automatic DJ) */
+export const nextIsUp = () => {
+  const d = dj.decks[1 - dj.front];
+  return dj.auto && !dj.mixing && Boolean(d.track) && !d.playing && !d.used;
+};
+/** This waiting song goes next. The one that was ready goes back in the queue, when there is time for that. */
+export function playNextUp(key) {
+  const x = dj.line.find((y) => y.key === key);
+  if (!x) return;
+  x.pinned = true;
+  const rest = dj.line.filter((y) => y.key !== key);
+  const f = dj.front;
+  const time = dj.mixAt == null ? Infinity : (dj.mixAt - live(f)) / dj.decks[f].rate;
+  const up = nextIsUp();
+  const swap = up && time > 25;
+  if (swap) {
+    rest.unshift(bring(dj.decks[1 - f].track, true));
+    ejectDeck(1 - f);
+  }
+  dj.line = [x, ...rest];
+  if (swap) planMix();
+  toast(up && !swap ? 'Plays after the next song' : 'Plays next');
+}
+/** Takes the song that was ready to go next off its deck; another one takes its place. */
+export function dropNext() {
+  if (!nextIsUp()) return;
+  ejectDeck(1 - dj.front);
+  planMix();
+}
 
 let pool = []; // songs of the ready-made set that aren't in the line yet
 const LONG = /\b(mix|mixtape|megamix|full album|compilation|playlist|karaoke|instrumental|hour|1h)\b/i;
@@ -770,7 +809,7 @@ export async function startSet(set) {
     if (!songs.length) return toastError(`No songs found for “${set.name}”`);
     if (set.calm) dj.feel = 'smooth';
     else if (dj.feel === 'smooth') dj.feel = 'club';
-    startMix(songs.shift(), { set, songs });
+    startQueue(songs.shift(), { set, songs, auto: true });
     return true;
   } catch (e) {
     toastError(e.message || 'The songs could not be loaded.');
@@ -779,23 +818,64 @@ export async function startSet(set) {
   }
 }
 
-/** Starts an automatic mix from a song. */
-export async function startMix(item, { set = null, songs = [] } = {}) {
-  const t = resolveTrack(item);
-  if (!t) return;
-  if (!(await startEngine())) return toastError(dj.error);
-  quietPlayer();
+/** An empty queue with a new first song: it decides what fits. */
+function newLine(t, set, songs) {
   fillRun++;
   clearTimeout(retryFill);
   heard.length = 0;
   heardIds.clear();
   heardSongs.clear();
-  Object.assign(dj, { auto: true, seed: t, set, line: [], filling: false, mixing: null, mixAt: null, coming: null, waiting: false, front: 0 });
+  Object.assign(dj, { seed: t, set, line: [], filling: false, mixAt: null, coming: null, waiting: false });
   pool = songs;
   lastStyles = [];
+  noteHeard(t);
+}
+/** A new queue from a song: songs with its vibe line up behind it. What plays keeps going until the new song
+ *  is ready. Then the Auto DJ mixes it in; without the Auto DJ it waits on the free deck for you. */
+export async function startQueue(item, { set = null, songs = [], auto = dj.auto } = {}) {
+  const t = resolveTrack(item);
+  if (!t) return;
+  if (!(await startEngine())) return toastError(dj.error);
+  if (dj.mixing) finish();
+  const loud = dj.cross > 0.5 ? 1 : 0;
+  const f = [loud, 1 - loud].find((i) => dj.decks[i].playing);
+  if (f == null) return startMix(t, { set, songs, auto });
+  const b = 1 - f;
+  letGo();
+  newLine(t, set, songs);
+  // The song that plays now isn't part of the new vibe, but it shouldn't come back either.
+  const now = dj.decks[f].track;
+  heardIds.add(catalogId(now));
+  heardSongs.add(songKey(now));
+  dj.front = f;
+  dj.auto = auto;
+  if (auto) setCross(f);
+  const run = fillRun;
+  choosing = true; // the free deck is taken
+  fill();
+  const ok = await loadDeck(b, t, { whole: auto });
+  if (run !== fillRun) return;
+  choosing = false;
+  if (!ok) {
+    if (dj.decks[b].status === 'error') toastError(dj.decks[b].step);
+    return;
+  }
+  if (!dj.auto) return dj.decks[f].playing ? toast(`Ready on deck ${b ? 'B' : 'A'}`) : void takeOver(b);
+  if (dj.mixing || dj.front !== f || !dj.decks[f].playing) return; // (it ran out: the next tick goes on by itself)
+  if (known(f) && known(b)) begin(true);
+  else goOn(f);
+}
+
+/** Starts a mix from a song, at once. */
+export async function startMix(item, { set = null, songs = [], auto = true } = {}) {
+  const t = resolveTrack(item);
+  if (!t) return;
+  if (!(await startEngine())) return toastError(dj.error);
+  quietPlayer();
+  Object.assign(dj, { auto, mixing: null, front: 0 });
+  newLine(t, set, songs);
   choosing = false;
   ejectDeck(1);
-  noteHeard(t);
   fill();
   setCross(0);
   if (await loadDeck(0, t)) {
@@ -815,9 +895,9 @@ export function setAuto(on) {
     return;
   }
   const i = [0, 1].find((k) => dj.decks[k].playing) ?? [0, 1].find((k) => ready(k));
-  if (i == null) return toast('Choose a song to start the mix');
-  dj.front = i;
   dj.auto = true;
+  if (i == null) return; // it starts with the first song
+  dj.front = i;
   if (!dj.seed) {
     dj.seed = dj.decks[i].track;
     noteHeard(dj.seed);
@@ -953,6 +1033,7 @@ function planMix() {
   const i = dj.front;
   const d = dj.decks[i];
   const o = dj.decks[1 - i];
+  if (!dj.auto) return (dj.mixAt = dj.coming = null);
   dj.coming = known(i) && known(1 - i) && !o.playing && !o.used ? chooseMix(i, 1 - i) : null;
   if (!d.info) return (dj.mixAt = null);
   const fade = (dj.coming?.beats ?? (dj.bars || 8) * 4) * beatOf(i);
@@ -1337,6 +1418,12 @@ function began(i) {
   const d = dj.decks[i];
   d.from ??= live(i);
   d.used = true;
+  if (dj.auto && !dj.seed) {
+    // Loaded by hand: this song sets the vibe.
+    dj.seed = d.track;
+    noteHeard(d.track);
+    fill();
+  }
   planMix();
   tellPhone();
   markPlayed(d.track.id);
@@ -1353,11 +1440,31 @@ function goOn(i) {
   engine.decks[1 - i].play({ pos: to.from });
   to.playing = true;
 }
+/** Plays a deck as the song people hear now. */
+async function takeOver(i) {
+  setCross(i);
+  await playDeck(i);
+  dj.front = i;
+  began(i);
+}
+/** Without the Auto DJ: a song has run out and nothing else plays, so the queue simply goes on. */
+async function carryOn(i) {
+  if (!dj.seed) return;
+  const o = 1 - i;
+  if (ready(o) && live(o) < dj.decks[o].duration / 2) return takeOver(o);
+  if (choosing || !dj.line.length) return;
+  const [x] = dj.line.splice(0, 1);
+  noteHeard(x.track);
+  fill();
+  if ((await loadDeck(i, x.track)) && !dj.auto && !dj.decks[o].playing && !dj.decks[i].playing) takeOver(i);
+}
 function ended(i) {
   const d = dj.decks[i];
   if (d.roll) roll(i, 0);
   d.playing = false;
-  if (!dj.auto || i !== dj.front || dj.mixing || dj.decks[1 - i].playing) return;
+  if (dj.mixing || dj.decks[1 - i].playing) return;
+  if (!dj.auto) return void carryOn(i);
+  if (i !== dj.front) return;
   // It ran out before the mix: go on as soon as the next song is there.
   if (ready(1 - i)) goOn(i);
   else dj.waiting = true;

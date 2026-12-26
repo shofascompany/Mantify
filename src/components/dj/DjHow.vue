@@ -1,0 +1,104 @@
+<script setup>
+// How the Auto DJ works: how much it does, how it mixes and how long songs stay.
+import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { dj, STYLES, FEELS, LENGTHS, setFeel } from '../../store/dj.js';
+
+const emit = defineEmits(['close']);
+const BARS = { 0: 'Auto', 4: '4 bars', 8: '8 bars', 16: '16 bars' };
+const el = ref(null);
+const away = (e) => !el.value?.contains(e.target) && !e.target.closest?.('.pilot-set') && emit('close');
+const esc = (e) => e.key === 'Escape' && emit('close');
+onMounted(() => {
+  window.addEventListener('pointerdown', away, true);
+  window.addEventListener('keydown', esc);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', away, true);
+  window.removeEventListener('keydown', esc);
+});
+</script>
+
+<template>
+  <section ref="el" class="how" aria-label="Auto DJ settings">
+    <h3>How much it does</h3>
+    <div class="seg" role="radiogroup" aria-label="How much the Auto DJ does">
+      <button v-for="([name, about], k) in FEELS" :key="k" role="radio" :aria-checked="dj.feel === k" :class="{ on: dj.feel === k }" :title="about" @click="setFeel(k)">{{ name }}</button>
+    </div>
+    <div class="seg">
+      <button role="switch" :aria-checked="dj.sounds" :class="{ on: dj.sounds }" title="Risers, crashes, rolls and other sounds in the mixes" @click="dj.sounds = !dj.sounds">Sounds</button>
+      <button role="switch" :aria-checked="dj.voice" :class="{ on: dj.voice }" title="A shout now and then" @click="dj.voice = !dj.voice">Shouts</button>
+    </div>
+    <h3>When it changes songs</h3>
+    <div class="seg" role="radiogroup" aria-label="How much of each song">
+      <button v-for="([name, about], k) in LENGTHS" :key="k" role="radio" :aria-checked="dj.length === k" :class="{ on: dj.length === k }" :title="about" @click="dj.length = k">{{ name }}</button>
+    </div>
+    <h3>Transition</h3>
+    <div class="styles" role="radiogroup" aria-label="How songs are mixed">
+      <button v-for="([name, about], k) in STYLES" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="dj.style = k">{{ name }}</button>
+    </div>
+    <h3>Length of a transition</h3>
+    <div class="seg" role="radiogroup" aria-label="Length of a transition">
+      <button v-for="(name, n) in BARS" :key="n" role="radio" :aria-checked="dj.bars === +n" :class="{ on: dj.bars === +n }" @click="dj.bars = +n">{{ name }}</button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.how {
+  position: absolute;
+  z-index: 20;
+  top: calc(var(--safe-t, 0px) + 54px);
+  right: 14px;
+  width: min(420px, calc(100vw - 20px));
+  max-height: calc(100% - 80px);
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+  border-radius: 12px;
+  background: #242428;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
+}
+h3 {
+  margin: 14px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.seg {
+  display: flex;
+  gap: 6px;
+}
+.seg + .seg {
+  margin-top: 6px;
+}
+.seg button {
+  flex: 1;
+}
+button {
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+button.on {
+  background: #fff;
+  color: #000;
+}
+.doing:not(.on) {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.styles {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+@media (max-width: 899px) {
+  .how {
+    right: 10px;
+  }
+}
+</style>

@@ -1,7 +1,7 @@
 <script setup>
-// The DJ page: a whole screen of its own. Auto (an endless mix that runs by itself), Sets (ready-made ones
-// for every occasion), Decks (two decks and a mixer), Pads (for playing live), Effects, Beats (a drum
-// machine) and Lyrics. Phones get the song list as a tab too.
+// The DJ page: a whole screen of its own. Decks (two decks, a mixer and the queue, with Pads, Effects and
+// Beats next to them), Sets (ready-made ones for every occasion, and a song search) and Lyrics. Phones get the
+// songs and the queue as a tab too. The Auto DJ button lets it all run by itself, on whichever page you are.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
@@ -14,34 +14,44 @@ import DjMixer from '../components/dj/DjMixer.vue';
 import DjPads from '../components/dj/DjPads.vue';
 import DjWheel from '../components/dj/DjWheel.vue';
 import DjSongList from '../components/dj/DjSongList.vue';
-import DjAuto from '../components/dj/DjAuto.vue';
+import DjPilot from '../components/dj/DjPilot.vue';
+import DjHow from '../components/dj/DjHow.vue';
 import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
-import { dj, quietPlayer, startEngine, startMix, leaveDj, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, startSet, letRollsGo } from '../store/dj.js';
+import { dj, quietPlayer, startEngine, leaveDj, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
-import { setsNow } from '../lib/djSets.js';
-import { currentTrack } from '../store/player.js';
 import { ui } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
 import { COLORS, LETTERS } from '../components/dj/hands.js';
 
 const router = useRouter();
-const KEY = 'mantify.dj.mode';
-const MODES = { auto: 'Auto', sets: 'Sets', decks: 'Decks', pads: 'Pads', effects: 'Effects', beats: 'Beats', lyrics: 'Lyrics', songs: 'Songs' };
-const mode = ref(MODES[localStorage.getItem(KEY)] ? localStorage.getItem(KEY) : 'auto');
-watch(mode, (m) => {
-  localStorage.setItem(KEY, m);
-  letRollsGo();
-  nextTick(() => document.querySelector('.modes .on')?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }));
-});
-const now = setsNow();
-const ALONE = ['songs', 'sets', 'beats']; // these work before a song is chosen
-const shownMode = computed(() => (mode.value === 'songs' && !ui.isMobile ? 'auto' : mode.value));
+const MODES = { decks: 'Decks', sets: 'Sets', lyrics: 'Lyrics', songs: 'Songs' };
+const PARTS = { pads: 'Pads', effects: 'Effects', beats: 'Beats' }; // they belong to the decks
+const mode = ref('decks');
+const part = ref('decks');
+watch([mode, part], letRollsGo);
+/** Decks always leads back to the decks themselves. */
+function open(m) {
+  if (m === 'decks' && mode.value !== m && dj.decks[dj.front].track) phoneDeck.value = dj.front; // the one that plays
+  mode.value = m;
+  part.value = 'decks';
+}
+const shownMode = computed(() => (mode.value === 'decks' || (mode.value === 'songs' && !ui.isMobile) ? part.value : mode.value));
 const modes = computed(() => Object.entries(MODES).filter(([k]) => k !== 'songs' || ui.isMobile));
+function showQueue() {
+  open(ui.isMobile ? 'songs' : 'decks');
+  nextTick(() => document.querySelector('.d-list')?.scrollIntoView({ block: 'nearest' }));
+}
+const full = ref(false); // only the song list, without the decks
+const how = ref(false); // the Auto DJ's settings are open
 const fresh = computed(() => !dj.decks.some((d) => d.track) && !dj.seed);
 const words = computed(() => (dj.decks[dj.front].track ? dj.front : 1 - dj.front));
 const phoneDeck = ref(0); // phones show one deck at a time
+function phoneShow(n) {
+  part.value = 'decks';
+  phoneDeck.value = n;
+}
 
 const glow = computed(() => ({ '--ca': dj.decks[0].track?.color || COLORS[0], '--cb': dj.decks[1].track?.color || COLORS[1], '--x': dj.cross }));
 
@@ -101,66 +111,53 @@ onBeforeUnmount(() => {
       <button class="icon-btn back" aria-label="Leave the DJ page" title="Leave the DJ page" @click="leave"><Icon name="chevron-left" :size="22" /></button>
       <h1><Icon name="dj" :size="22" /><span>DJ</span></h1>
       <nav class="modes" role="tablist" aria-label="Mode">
-        <button v-for="[k, name] in modes" :key="k" role="tab" :aria-selected="shownMode === k" :class="{ on: shownMode === k }" @click="mode = k">{{ name }}</button>
+        <button v-for="[k, name] in modes" :key="k" role="tab" :aria-selected="mode === k" :class="{ on: mode === k }" @click="open(k)">{{ name }}</button>
+      </nav>
+      <nav v-if="mode === 'decks' && !ui.isMobile" class="modes parts" aria-label="Parts of the decks">
+        <button v-for="(name, k) in PARTS" :key="k" :aria-pressed="part === k" :class="{ on: part === k }" @click="part = part === k ? 'decks' : k">{{ name }}</button>
       </nav>
       <div class="right">
-        <button v-if="shownMode !== 'auto'" class="flag autos" role="switch" :aria-checked="dj.auto" :class="{ on: dj.auto }" title="Mixes, effects and knobs by itself" @click="setAuto(!dj.auto)"><Icon name="sparkle" :size="14" /> {{ dj.move && !ui.isMobile ? dj.move.name : 'Auto DJ' }}</button>
+        <div class="autos" :class="{ on: dj.auto }">
+          <button class="flag" role="switch" :aria-checked="dj.auto" title="Mixes, effects and knobs by itself" @click="setAuto(!dj.auto)"><Icon name="sparkle" :size="14" /> Auto DJ</button>
+          <button class="flag pilot-set" aria-label="Auto DJ settings" title="Auto DJ settings" :aria-expanded="how" @click="how = !how"><Icon name="chevron-down" :size="14" /></button>
+        </div>
         <button class="flag rec" :class="{ on: dj.recording }" :aria-label="dj.recording ? 'Stop recording and save it' : 'Record this mix'" :title="dj.recording ? 'Stop recording and save it' : 'Record this mix'" @click="toggleRecording"><i></i><span>{{ dj.recording ? recorded : 'Record' }}</span></button>
         <label class="vol desk" title="Volume of the mix"><Icon name="volume" :size="16" /><RangeSlider live :model-value="dj.master" label="Volume of the mix" @update:model-value="setMaster" /></label>
       </div>
     </header>
 
+    <DjHow v-if="how" @close="how = false" />
+
     <p v-if="dj.error" class="error">{{ dj.error }}</p>
 
-    <!-- nothing chosen yet -->
-    <div v-else-if="fresh && !ALONE.includes(shownMode)" class="hello">
-      <div class="hello-in">
-        <h2>Choose the first song</h2>
-        <p>It sets the vibe. 99 songs like it line up behind it, each one is mixed into the next on the beat, and new songs keep coming for as long as you play.</p>
-        <button v-if="currentTrack" class="from" @click="startMix(currentTrack)">
-          <CoverArt :track="currentTrack" class="from-cover" />
-          <span class="from-text"><b class="ellipsis">Start from {{ currentTrack.title }}</b><span class="ellipsis">{{ currentTrack.artist }}</span></span>
-          <Icon name="play" :size="20" />
-        </button>
-        <h3>Or start a ready-made set</h3>
-        <div class="now">
-          <button v-for="s in now" :key="s.name" :style="{ '--a': s.colors[0], '--b': s.colors[1] }" :disabled="!!dj.finding" @click="startSet(s)">{{ dj.finding === s.name ? 'Finding songs…' : s.name }}</button>
-          <button class="every" @click="mode = 'sets'">All sets</button>
-        </div>
-      </div>
-      <DjSongList start="recent" class="hello-list" @mix="mode === 'songs' && (mode = 'auto')" />
-    </div>
-
     <template v-else>
-      <div v-if="!fresh && !(ui.isMobile && !['auto', 'decks', 'pads', 'effects'].includes(shownMode))" class="waves">
+      <div v-if="!fresh && !(ui.isMobile && !['decks', 'pads', 'effects'].includes(shownMode))" class="waves">
         <DjWave :deck="0" />
         <DjWave :deck="1" />
       </div>
 
       <main class="floor">
-        <template v-if="shownMode === 'auto'">
-          <DjAuto class="a-main" />
-          <DjSongList v-if="!ui.isMobile" class="a-list" />
-        </template>
+        <div v-if="ui.isMobile && mode === 'decks'" class="which">
+          <button v-for="i in [0, 1]" :key="i" :class="{ on: part === 'decks' && phoneDeck === i }" :style="{ '--dk': COLORS[i] }" @click="phoneShow(i)">Deck {{ LETTERS[i] }}</button>
+          <button :class="{ on: part === 'decks' && phoneDeck === 2 }" @click="phoneShow(2)">Mixer</button>
+          <button v-for="(name, k) in PARTS" :key="k" :class="{ on: part === k }" @click="part = k">{{ name }}</button>
+        </div>
 
-        <DjSets v-else-if="shownMode === 'sets'" @mix="mode = 'auto'" />
+        <DjSets v-if="shownMode === 'sets'" @mix="showQueue" />
         <DjEffects v-else-if="shownMode === 'effects'" />
         <DjBeats v-else-if="shownMode === 'beats'" />
 
         <template v-else-if="shownMode === 'decks'">
           <template v-if="!ui.isMobile">
-            <div class="table">
+            <div v-if="!full" class="table">
               <DjDeck :deck="0" />
               <DjMixer />
               <DjDeck :deck="1" />
             </div>
-            <DjSongList class="d-list" />
+            <DjSongList class="d-list" :full="full" @full="full = $event" />
           </template>
           <div v-else class="one">
-            <div class="which" role="tablist">
-              <button v-for="i in [0, 1]" :key="i" role="tab" :aria-selected="phoneDeck === i" :class="{ on: phoneDeck === i }" :style="{ '--dk': COLORS[i] }" @click="phoneDeck = i">Deck {{ LETTERS[i] }}</button>
-              <button role="tab" :aria-selected="phoneDeck === 2" :class="{ on: phoneDeck === 2 }" style="--dk: #fff" @click="phoneDeck = 2">Mixer</button>
-            </div>
+            <button v-if="fresh" class="pick" @click="open('songs')"><Icon name="search" :size="16" /> Choose the first song</button>
             <DjDeck v-if="phoneDeck < 2" :key="phoneDeck" :deck="phoneDeck" class="grow" />
             <DjMixer v-else class="grow" />
           </div>
@@ -180,6 +177,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
+        <p v-else-if="shownMode === 'lyrics' && !dj.decks[words].track" class="error">The words show here once a song is on a deck.</p>
         <div v-else-if="shownMode === 'lyrics'" class="words">
           <div class="words-head">
             <CoverArt v-if="dj.decks[words].track" :track="dj.decks[words].track" class="words-cover" />
@@ -191,15 +189,19 @@ onBeforeUnmount(() => {
           <LyricsPanel big :track="dj.decks[words].track" :time="dj.decks[words].pos" @seek="seekDeck(words, $event)" />
         </div>
 
-        <DjSongList v-else class="s-list" @mix="mode = 'auto'" />
+        <DjSongList v-else class="s-list" />
       </main>
 
-      <footer v-if="!fresh" class="cross">
+      <DjPilot v-if="dj.auto && ui.isMobile" class="pilot-row" />
+      <footer class="cross">
+        <div class="side-l"><DjPilot v-if="dj.auto && !ui.isMobile" /></div>
         <button v-for="i in [0]" :key="i" class="end" :style="{ '--dk': COLORS[0] }" title="All deck A" @click="setCross(0)">A</button>
         <RangeSlider live class="xf" :model-value="dj.cross" label="Crossfader" @update:model-value="setCross" />
         <button class="end" :style="{ '--dk': COLORS[1] }" title="All deck B" @click="setCross(1)">B</button>
-        <button class="flag desk" :class="{ on: dj.sharp }" title="Both decks stay loud until the very end, for scratching" @click="setSharp(!dj.sharp)">Sharp</button>
-        <button class="flag desk" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="dj.quantize = !dj.quantize">On beat</button>
+        <div class="side-r desk">
+          <button class="flag" :class="{ on: dj.sharp }" title="Both decks stay loud until the very end, for scratching" @click="setSharp(!dj.sharp)">Sharp</button>
+          <button class="flag" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="dj.quantize = !dj.quantize">On beat</button>
+        </div>
       </footer>
     </template>
   </div>
@@ -337,14 +339,10 @@ h1 {
   gap: 12px;
   padding: 12px 14px 0;
 }
-.a-main {
-  flex: 1.25;
-}
-.a-list {
-  flex: 1;
-}
 .m-decks .floor {
   flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .table {
   display: grid;
@@ -354,7 +352,7 @@ h1 {
 }
 .d-list {
   flex: 1;
-  min-height: 120px;
+  min-height: 240px;
 }
 .live {
   flex: 1;
@@ -480,84 +478,41 @@ h1 {
   color: var(--dk);
   background: color-mix(in srgb, var(--dk) 16%, transparent);
 }
-.hello {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 1.1fr;
-  gap: 40px;
-  padding: 12px 14px 14px 40px;
+.parts button.on {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
-.hello-in {
-  align-self: center;
-  max-width: 520px;
-}
-.hello h2 {
-  font-size: clamp(30px, 4vw, 56px);
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  line-height: 1.02;
-}
-.hello p {
-  margin-top: 16px;
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--muted);
-}
-.from {
+.autos {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  width: 100%;
-  max-width: 440px;
-  margin-top: 26px;
-  padding: 10px 20px 10px 10px;
-  border-radius: 12px;
-  text-align: left;
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.07);
+}
+.autos .flag {
+  border-radius: 0;
+  background: none;
+}
+.autos .pilot-set {
+  padding: 0 8px;
+  border-left: 1px solid rgba(0, 0, 0, 0.4);
+}
+.autos.on {
   background: var(--accent);
+}
+.autos.on .flag {
   color: #000;
 }
-.from:hover {
-  background: var(--accent-hover);
-}
-.from-cover {
-  width: 52px;
-  flex: none;
-}
-.from-text {
-  flex: 1;
+.side-l,
+.side-r {
+  flex: 1 1 0;
   min-width: 0;
+}
+.side-r {
   display: flex;
-  flex-direction: column;
-}
-.from-text b {
-  font-size: 16px;
-}
-
-.hello h3 {
-  margin: 28px 0 10px;
-  font-size: 16px;
-}
-.now {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   gap: 8px;
-  max-width: 440px;
 }
-.now button {
-  min-height: 56px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  text-align: left;
-  font-size: 14px;
-  font-weight: 800;
-  background: linear-gradient(135deg, var(--a), var(--b));
-}
-.now button:hover {
-  filter: brightness(1.12);
-}
-.now .every {
-  background: rgba(255, 255, 255, 0.1);
+.side-l .pilot {
+  max-width: 400px;
 }
 @media (max-width: 1240px) {
   .modes button {
@@ -592,52 +547,11 @@ h1 {
     padding: 0 11px;
     font-size: 13px;
   }
-  .hello h3 {
-    margin: 14px 0 8px;
-    font-size: 14px;
-  }
-  .now {
-    display: flex;
-    max-width: none;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .now button {
-    flex: none;
-    min-height: 44px;
-  }
   .waves {
     height: 104px;
   }
   .floor {
     padding: 8px 8px 0;
-  }
-  .m-auto .floor {
-    padding: 0;
-  }
-  .hello {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    padding: 8px 8px 8px;
-  }
-  .hello-in {
-    align-self: stretch;
-    max-width: none;
-    padding: 4px 8px 0;
-  }
-  .hello h2 {
-    font-size: 28px;
-  }
-  .hello p {
-    margin-top: 8px;
-    font-size: 14px;
-  }
-  .from {
-    margin-top: 14px;
-  }
-  .hello-list {
-    flex: 1;
   }
   .one {
     flex: 1;
@@ -648,12 +562,40 @@ h1 {
     gap: 8px;
     overflow-y: auto;
   }
+  .floor {
+    flex-direction: column;
+    gap: 8px;
+  }
   .which {
+    flex: none;
     display: flex;
-    gap: 6px;
+    gap: 5px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pick {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    border-radius: 10px;
+    background: var(--accent);
+    color: #000;
+    font-weight: 800;
+  }
+  .pilot-row {
+    flex: none;
+    margin: 6px 8px 0;
+  }
+  .side-l {
+    display: none;
   }
   .which button {
-    flex: 1;
+    --dk: #fff;
+    flex: 1 0 auto;
+    padding: 0 9px;
     height: 34px;
     border-radius: 8px;
     font-weight: 700;

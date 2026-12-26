@@ -40,6 +40,7 @@ function drop() {
 <template>
   <section
     class="deck"
+    :data-deck="deck"
     :class="{ over, flip: deck === 1, front: dj.auto && dj.front === deck }"
     :style="{ '--dk': COLORS[deck] }"
     :aria-label="`Deck ${LETTERS[deck]}`"

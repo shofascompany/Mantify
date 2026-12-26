@@ -58,7 +58,8 @@ const typed = () => q.value.trim() && go(setFrom(q.value));
         <h3>{{ g.group }}</h3>
         <div class="tiles">
           <button v-for="s in g.sets" :key="s.name" class="tile" :class="{ on: dj.set?.name === s.name, busy: dj.finding === s.name }" :style="{ '--a': s.colors[0], '--b': s.colors[1] }" :disabled="!!dj.finding" @click="go(s)">
-            <span>{{ s.name }}</span>
+            <img v-if="s.pic" :src="s.pic" alt="" loading="lazy" decoding="async" draggable="false" @error="$event.target.remove()" />
+            <span class="nm">{{ s.name }}</span>
             <span v-if="dj.finding === s.name" class="spinner"></span>
             <Icon v-else name="play" :size="16" class="p" />
           </button>
@@ -140,8 +141,9 @@ h3 {
   align-items: flex-end;
   justify-content: space-between;
   gap: 8px;
-  height: 84px;
+  height: 112px;
   padding: 12px;
+  overflow: hidden;
   border-radius: 10px;
   text-align: left;
   font-size: 15px;
@@ -149,6 +151,31 @@ h3 {
   line-height: 1.15;
   background: linear-gradient(135deg, var(--a), var(--b));
   transition: transform 0.12s;
+}
+.tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.3s;
+}
+/* The picture goes over into the colour of its group, so the name can always be read. */
+.tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, color-mix(in srgb, var(--b) 45%, #000) 0, color-mix(in srgb, color-mix(in srgb, var(--b) 45%, #000) 62%, transparent) 32%, transparent 68%);
+}
+.tile > :not(img) {
+  position: relative;
+  z-index: 1;
+}
+.nm {
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+.tile:hover:not(:disabled) img {
+  transform: scale(1.05);
 }
 .tile:hover:not(:disabled) {
   transform: translateY(-2px);
@@ -214,7 +241,7 @@ h3 {
     gap: 8px;
   }
   .tile {
-    height: 68px;
+    height: 96px;
     font-size: 14px;
   }
 }

@@ -202,6 +202,9 @@ Choir | gospel choir classics | amen`,
 };
 const CALM = /slow|love songs|chill|focus|lo-fi|worship songs|dinner|sunset|date night|first dance|neo soul|ballad|sleep/i;
 
+/** A set's picture: public/dj-sets/<its name in small letters>.webp (where they come from: see README there). */
+const picOf = (name) => `${import.meta.env.BASE_URL}dj-sets/${name.toLowerCase().normalize('NFD').replace(/[^a-z0-9 -]/g, '').replace(/ +/g, '-')}.webp`;
+
 export const SET_GROUPS = Object.entries(SETS).map(([group, { colors, list, faith }]) => ({
   group,
   colors,
@@ -210,7 +213,7 @@ export const SET_GROUPS = Object.entries(SETS).map(([group, { colors, list, fait
     .split('\n')
     .map((line) => {
       const [name, q, words = ''] = line.split('|').map((s) => s.trim());
-      return { name, q, colors, faith: Boolean(faith), calm: CALM.test(`${name} ${q}`), words: words.split(' ').filter(Boolean) };
+      return { name, q, colors, pic: picOf(name), faith: Boolean(faith), calm: CALM.test(`${name} ${q}`), words: words.split(' ').filter(Boolean) };
     }),
 }));
 export const ALL_SETS = SET_GROUPS.flatMap((g) => g.sets);

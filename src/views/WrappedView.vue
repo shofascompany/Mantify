@@ -2,7 +2,7 @@
 // Mantify Wrapped: your year in music as full-screen stories (tap right for the next one, left
 // for the one before, hold to pause), then a summary card. It comes out at the end of November each
 // year and stays through December; past years can be opened then too. Built from your listening (see stats.js).
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
@@ -98,13 +98,33 @@ const topArtistSong = computed(() => {
   return a ? wrapped.value.allSongs.find((s) => s.a.toLowerCase().includes(a.name.toLowerCase())) : null;
 });
 
+// ---------- the quiz: which song did you play most? ----------
+const answer = ref(null);
+const quiz = computed(() => {
+  const [best, ...others] = wrapped.value?.topSongs || [];
+  if (!best || others.length < 2 || others[0].n >= best.n) return null; // needs one clear winner
+  const list = [best, ...others.slice(0, 2)];
+  const turn = best.t.length % 3; // the right answer isn't always in the same place
+  return [...list.slice(turn), ...list.slice(0, turn)];
+});
+function guess(s) {
+  if (answer.value) return;
+  answer.value = s.id;
+  progress.value = Math.min(progress.value, 0.6); // time to see the answer
+}
+
 // ---------- the slides ----------
 const slides = computed(() => {
   const w = wrapped.value;
   if (!w) return [];
-  const list = ['intro', 'minutes'];
+  const list = ['intro', 'minutes', 'plays', 'months'];
+  if (w.bigDay) list.push('bigday');
+  if (w.streak.days) list.push('streak');
+  list.push('week', 'clock');
   if (w.genres.length) list.push('genres');
   if (w.newArtists > 0) list.push('discover');
+  if (w.first) list.push('first');
+  if (quiz.value) list.push('quiz');
   if (w.topSongs.length) list.push('song', 'songs');
   if (w.topArtists.length) list.push('artist', 'artists');
   list.push('personality', 'summary');
@@ -117,13 +137,17 @@ const current = computed(() => slides.value[index.value]);
 const SLIDE_MS = 7000;
 
 let raf = 0;
+let waited = 0;
 let lastT = 0;
 function tick(t) {
   if (!lastT) lastT = t;
   const dt = t - lastT;
   lastT = t;
-  if (!paused.value && !document.hidden && current.value !== 'summary') {
-    progress.value += dt / SLIDE_MS;
+  // The intro waits a moment for the first song, so the music is there from the start.
+  if (current.value === 'intro' && !musicReady.value) waited += dt;
+  const hold = current.value === 'intro' && !musicReady.value && waited < 8000;
+  if (!paused.value && !document.hidden && !hold && current.value !== 'summary') {
+    progress.value += dt / (current.value === 'quiz' ? 11000 : SLIDE_MS);
     if (progress.value >= 1) go(1);
   }
   raf = requestAnimationFrame(tick);
@@ -154,6 +178,7 @@ function restart() {
   index.value = 0;
   progress.value = 0;
   paused.value = false;
+  answer.value = null;
 }
 
 // Tap left / right, hold to pause.
@@ -200,44 +225,45 @@ function close() {
 // ---------- the music: your own top songs play behind the stories ----------
 const muted = ref(false);
 const hidden = ref(document.hidden);
-let music = null;
 let resumeAfter = false; // something was playing when Wrapped opened: it goes on afterwards
 const canSound = (s) => Boolean(s && (s.yt || (s.src === 'phone' && s.mid) || getTrack(s.id)?.downloaded));
 const sounding = computed(() => (wrapped.value?.allSongs || []).slice(0, 15).filter(canSound));
-/** The song behind a slide: each one covers a pair of slides, and your top song and artist get their own. */
+/** The song behind a slide: your top song, first song and top artist play on their own slides; the other
+ *  slides share the rest of your top songs, two slides each. (The quiz doesn't give its answer away.) */
 function songFor(slide) {
   const top = sounding.value;
-  const pick = (i) => top[i] || top[0] || null;
-  if (slide === 'song' || slide === 'songs') return canSound(wrapped.value.topSongs[0]) ? wrapped.value.topSongs[0] : pick(0);
-  if (slide === 'artist' || slide === 'artists') return canSound(topArtistSong.value) ? topArtistSong.value : pick(0);
-  if (slide === 'genres' || slide === 'discover') return pick(2);
-  if (slide === 'personality' || slide === 'summary') return pick(3);
-  return pick(1);
+  const own = (s) => (canSound(s) ? s : null);
+  if (slide === 'song' || slide === 'songs') return own(wrapped.value.topSongs[0]) || top[0] || null;
+  if (slide === 'artist' || slide === 'artists') return own(topArtistSong.value) || top[0] || null;
+  if (slide === 'first' && own(wrapped.value.first)) return wrapped.value.first;
+  const others = top.slice(1);
+  return others.length ? others[Math.floor(slides.value.indexOf(slide) / 2) % others.length] : top[0] || null;
 }
-const heard = computed(() => {
-  const on = phase.value === 'story' && !paused.value && !muted.value && !hidden.value && !player.playing;
-  return on && wrapped.value ? songFor(current.value) : null;
-});
+const music = shallowRef(null);
+const musicReady = computed(() => !music.value || music.value.state.ready);
+const soundOn = computed(() => phase.value === 'story' && !paused.value && !muted.value && !hidden.value && !player.playing);
+const heard = computed(() => (phase.value === 'story' && wrapped.value ? songFor(current.value)?.id || null : null));
 function startMusic() {
   if (player.playing) {
     resumeAfter = true;
     pause();
   }
-  music?.close();
-  music = createSoundtrack();
-  const songs = [...new Map(slides.value.map(songFor).filter(Boolean).map((s) => [s.id, trackFor(s)])).values()];
-  prepareStreams(songs);
+  music.value?.close();
+  waited = 0;
+  const songs = [...slides.value.map(songFor), ...sounding.value].filter(Boolean);
+  const list = [...new Map(songs.map((s) => [s.id, trackFor(s)])).values()];
+  prepareStreams(list.slice(0, 8));
+  music.value = createSoundtrack(list);
   playHeard();
-  music.prepare(songs);
 }
-const playHeard = () => music?.show(heard.value ? trackFor(heard.value) : null);
-watch(() => heard.value?.id, playHeard);
+const playHeard = () => music.value?.set(heard.value, soundOn.value);
+watch([heard, soundOn], playHeard);
 const onHide = () => (hidden.value = document.hidden);
 document.addEventListener('visibilitychange', onHide);
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onHide);
-  music?.close();
-  music = null;
+  music.value?.close();
+  music.value = null;
   if (resumeAfter && !player.playing) play();
 });
 
@@ -245,6 +271,17 @@ onBeforeUnmount(() => {
 const fmt = (n) => Number(n || 0).toLocaleString();
 const hourLabel = (h) => `${h % 12 || 12} ${h < 12 ? 'AM' : 'PM'}`;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+/** Bar heights in percent, the tallest 100. */
+const bars = (list) => {
+  const max = Math.max(...list, 1);
+  return list.map((v) => (v ? Math.max(4, Math.round((v / max) * 100)) : 2));
+};
+const songsADay = computed(() => Math.max(1, Math.round(wrapped.value.plays / Math.max(1, wrapped.value.activeDays))));
+const growth = computed(() => {
+  const w = wrapped.value;
+  return w.minutesBefore >= WRAPPED_MIN_MINUTES ? Math.round((w.minutes / w.minutesBefore - 1) * 100) : null;
+});
 const dayLabel = (d) => d.toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
 const timesLabel = (n) => (n === 1 ? 'once' : n === 2 ? 'twice' : `${fmt(n)} times`);
 
@@ -321,7 +358,7 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
                 <p class="kicker a2">Hey {{ firstName }},</p>
                 <h1 class="huge a3">Your {{ year }}<br />Wrapped<br />is here.</h1>
                 <p class="lead a4">Let's look back at the music that made your year.</p>
-                <p class="hint a5">Tap to continue</p>
+                <p class="hint a5">{{ musicReady ? 'Tap to continue' : 'Getting your songs ready…' }}</p>
               </div>
             </template>
 
@@ -333,7 +370,73 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
                 <p class="unit a3">minutes</p>
                 <p v-if="wrapped.minutes >= 1440" class="lead a4">That's {{ fmt(Math.round((wrapped.minutes / 1440) * 10) / 10) }} whole days of music.</p>
                 <p v-else class="lead a4">Across {{ wrapped.activeDays }} {{ wrapped.activeDays === 1 ? 'day' : 'days' }} of the year.</p>
-                <p v-if="wrapped.bigDay" class="note a5">Your biggest day was {{ dayLabel(wrapped.bigDay.date) }}, with {{ fmt(wrapped.bigDay.minutes) }} minutes.</p>
+                <p v-if="growth > 0" class="note a5">That's {{ fmt(growth) }}% more than the year before.</p>
+              </div>
+            </template>
+
+            <!-- plays -->
+            <template v-else-if="current === 'plays'">
+              <div class="center">
+                <p class="kicker a1">You pressed play</p>
+                <h1 class="mega a2">{{ fmt(wrapped.plays) }}</h1>
+                <p class="unit a3">{{ wrapped.plays === 1 ? 'time' : 'times' }}</p>
+                <p class="lead a4">On {{ fmt(wrapped.songCount) }} different {{ wrapped.songCount === 1 ? 'song' : 'songs' }}.</p>
+                <p class="note a5">About {{ fmt(songsADay) }} {{ songsADay === 1 ? 'song' : 'songs' }} on every day you listened.</p>
+              </div>
+            </template>
+
+            <!-- the year, month by month -->
+            <template v-else-if="current === 'months'">
+              <div class="top">
+                <p class="kicker a1">Your year, month by month</p>
+                <div class="chart a2" role="img" :aria-label="`Most music in ${MONTHS[wrapped.bigMonth]}`">
+                  <span v-for="(h, i) in bars(wrapped.months)" :key="i" :class="{ best: i === wrapped.bigMonth }"><i :style="{ height: `${h}%`, animationDelay: `${0.2 + i * 0.05}s` }"></i><small>{{ MONTHS[i][0] }}</small></span>
+                </div>
+                <h1 class="title a3">{{ MONTHS[wrapped.bigMonth] }} was your loudest month.</h1>
+              </div>
+            </template>
+
+            <!-- the biggest day -->
+            <template v-else-if="current === 'bigday'">
+              <div class="center">
+                <p class="kicker a1">One day stood out</p>
+                <h1 class="huge a2">{{ dayLabel(wrapped.bigDay.date) }}</h1>
+                <p class="lead a3">You listened for {{ fmt(wrapped.bigDay.minutes) }} minutes that {{ WEEKDAYS[wrapped.bigDay.date.getDay()] }}.</p>
+                <p class="note a5">Hope it was a good one.</p>
+              </div>
+            </template>
+
+            <!-- days in a row -->
+            <template v-else-if="current === 'streak'">
+              <div class="center">
+                <p class="kicker a1">Your longest streak</p>
+                <h1 class="mega a2">{{ fmt(wrapped.streak.days) }}</h1>
+                <p class="unit a3">{{ wrapped.streak.days === 1 ? 'day' : 'days in a row' }}</p>
+                <p v-if="wrapped.streak.days > 1" class="lead a4">Music every single day, {{ dayLabel(wrapped.streak.from) }} to {{ dayLabel(wrapped.streak.to) }}.</p>
+                <p class="note a5">{{ fmt(wrapped.activeDays) }} {{ wrapped.activeDays === 1 ? 'day' : 'days' }} with music in all.</p>
+              </div>
+            </template>
+
+            <!-- days of the week -->
+            <template v-else-if="current === 'week'">
+              <div class="top">
+                <p class="kicker a1">Your week in music</p>
+                <div class="chart wide a2" role="img" :aria-label="`Most music on ${WEEKDAYS[wrapped.bigWeekday]}s`">
+                  <span v-for="(h, i) in bars(wrapped.week)" :key="i" :class="{ best: i === wrapped.bigWeekday }"><i :style="{ height: `${h}%`, animationDelay: `${0.2 + i * 0.07}s` }"></i><small>{{ WEEKDAYS[i].slice(0, 3) }}</small></span>
+                </div>
+                <h1 class="title a3">{{ WEEKDAYS[wrapped.bigWeekday] }}s are your music day.</h1>
+              </div>
+            </template>
+
+            <!-- the clock -->
+            <template v-else-if="current === 'clock'">
+              <div class="center">
+                <p class="kicker a1">Your music hour</p>
+                <svg class="clock a2" viewBox="-60 -60 120 120" role="img" :aria-label="`Most music at ${hourLabel(wrapped.peakHour)}`">
+                  <line v-for="(h, i) in bars(wrapped.hours)" :key="i" x1="0" y1="-26" x2="0" :y2="-26 - h * 0.3" :transform="`rotate(${i * 15})`" :class="{ best: i === wrapped.peakHour }" />
+                  <text y="7" text-anchor="middle">{{ hourLabel(wrapped.peakHour) }}</text>
+                </svg>
+                <p class="lead a4">That's when you listened the most.</p>
               </div>
             </template>
 
@@ -360,6 +463,37 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
                 <p class="unit a3">new {{ wrapped.newArtists === 1 ? 'artist' : 'artists' }}</p>
                 <p v-if="wrapped.newArtistsTop.length" class="lead a4">Including {{ wrapped.newArtistsTop.map((a) => a.name).join(', ') }}.</p>
                 <p class="note a5">{{ fmt(wrapped.artistCount) }} artists and {{ fmt(wrapped.songCount) }} songs in all.</p>
+              </div>
+            </template>
+
+            <!-- where it started -->
+            <template v-else-if="current === 'first'">
+              <div class="center">
+                <p class="kicker a1">It started with this one</p>
+                <div class="hero-cover a2"><CoverArt :track="trackFor(wrapped.first)" big /></div>
+                <h1 class="title a3">{{ wrapped.first.t }}</h1>
+                <p class="lead a4">{{ wrapped.first.a }}</p>
+                <p class="note a5">Your first song counted this year, on {{ dayLabel(new Date(wrapped.first.first)) }}.</p>
+              </div>
+            </template>
+
+            <!-- quiz -->
+            <template v-else-if="current === 'quiz'">
+              <div class="top">
+                <p class="kicker a1">Quick question</p>
+                <h1 class="title a2">Which song did you play the most?</h1>
+                <button
+                  v-for="s in quiz"
+                  :key="s.id"
+                  class="choice a3"
+                  :class="{ right: answer && s.id === wrapped.topSongs[0].id, wrong: answer === s.id && s.id !== wrapped.topSongs[0].id }"
+                  :disabled="Boolean(answer)"
+                  @click="guess(s)"
+                >
+                  <CoverArt :track="trackFor(s)" class="r-art" />
+                  <span class="r-text"><strong>{{ s.t }}</strong><small>{{ s.a }}</small></span>
+                </button>
+                <p v-if="answer" class="lead" role="status">{{ answer === wrapped.topSongs[0].id ? 'You know yourself well.' : 'Surprised? So were we.' }}</p>
               </div>
             </template>
 
@@ -559,6 +693,14 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
 .s-artist { --bg1: #8d67ab; --bg2: #3a1f5d; --s1: #f573a0; --s2: #c4f031; --s3: #ffc864; }
 .s-artists { --bg1: #e8115b; --bg2: #7a0a33; --s1: #ffc864; --s2: #509bf5; --s3: #1ed760; }
 .s-personality { --bg1: #4b917d; --bg2: #133a32; --s1: #c4f031; --s2: #f59b23; --s3: #fff; }
+.s-plays { --bg1: #0d72ea; --bg2: #0a2a6b; --s1: #1ed760; --s2: #ff4632; --s3: #ffc864; }
+.s-months { --bg1: #c4f031; --bg2: #6fae12; --fg: #000; --s1: #fff; --s2: #1e3264; --s3: #ff4632; }
+.s-bigday { --bg1: #ff6437; --bg2: #8f1d4b; --s1: #ffe066; --s2: #509bf5; --s3: #fff; }
+.s-streak { --bg1: #f573a0; --bg2: #9b1d5a; --s1: #ffc864; --s2: #1e3264; --s3: #c4f031; }
+.s-week { --bg1: #477d95; --bg2: #14303d; --s1: #1ed760; --s2: #ffc864; --s3: #f573a0; }
+.s-clock { --bg1: #2a1a5e; --bg2: #0b0b2b; --s1: #509bf5; --s2: #af2896; --s3: #ffc864; }
+.s-first { --bg1: #ffc864; --bg2: #e07a1f; --fg: #000; --s1: #fff; --s2: #e8115b; --s3: #1e3264; }
+.s-quiz { --bg1: #7358ff; --bg2: #2c1a8c; --s1: #1ed760; --s2: #ff4632; --s3: #ffc864; }
 .s-summary { --bg1: #121212; --bg2: #2a2a2a; --s1: #1ed760; --s2: #af2896; --s3: #509bf5; }
 
 /* progress bars */
@@ -829,6 +971,88 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
 }
 .facts strong {
   font-size: 17px;
+}
+
+/* charts */
+.chart {
+  height: min(38vh, 300px);
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.chart span {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.chart i {
+  width: 100%;
+  flex: 0 1 auto;
+  border-radius: 6px 6px 2px 2px;
+  background: color-mix(in srgb, var(--fg) 32%, transparent);
+  transform-origin: bottom;
+  animation: grow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.chart small {
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+.chart .best i {
+  background: var(--fg);
+}
+.chart .best small {
+  opacity: 1;
+}
+.chart.wide {
+  gap: 10px;
+}
+@keyframes grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+.clock {
+  width: min(78vw, 340px);
+  margin: 4px 0;
+}
+.clock line {
+  stroke: color-mix(in srgb, var(--fg) 40%, transparent);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.clock .best {
+  stroke: var(--s3);
+}
+.clock text {
+  fill: var(--fg);
+  font-size: 15px;
+  font-weight: 900;
+}
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px;
+  border-radius: 14px;
+  text-align: left;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  border: 2px solid transparent;
+}
+.choice:disabled {
+  opacity: 1;
+}
+.choice.right {
+  background: #1ed760;
+  color: #000;
+}
+.choice.wrong {
+  border-color: #ff4632;
 }
 
 /* summary */
@@ -1105,6 +1329,7 @@ const otherYears = computed(() => years.value.filter((y) => y !== year.value && 
 @media (prefers-reduced-motion: reduce) {
   .sh,
   .hint,
+  .chart i,
   .a1,
   .a2,
   .a3,

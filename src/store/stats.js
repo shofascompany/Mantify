@@ -434,9 +434,32 @@ export function buildWrapped(d, previous = null) {
   const peakHour = d.hours.reduce((bi, ms, i, arr) => (ms > arr[bi] ? i : bi), 0);
   const bigMonth = d.months.reduce((bi, ms, i, arr) => (ms > arr[bi] ? i : bi), 0);
 
+  // Days in a row with music, and the days of the week.
+  const dates = Object.keys(d.days)
+    .filter((k) => d.days[k] > 0)
+    .map((k) => new Date(d.year, Number(k.slice(0, 2)) - 1, Number(k.slice(3))))
+    .sort((a, b) => a - b);
+  let streak = { days: 0, from: null, to: null };
+  let from = 0;
+  dates.forEach((date, i) => {
+    if (i && Math.round((date - dates[i - 1]) / 864e5) !== 1) from = i;
+    if (i - from + 1 > streak.days) streak = { days: i - from + 1, from: dates[from], to: date };
+  });
+  const week = Array(7).fill(0); // from Sunday
+  for (const [k, ms] of Object.entries(d.days)) week[new Date(d.year, Number(k.slice(0, 2)) - 1, Number(k.slice(3))).getDay()] += ms;
+  const top = (list) => list.reduce((bi, v, i) => (v > list[bi] ? i : bi), 0);
+  const first = songs.filter((s) => s.first).sort((a, b) => a.first - b.first)[0] || null;
+
   return {
     year: d.year,
     minutes,
+    minutesBefore: Math.round((previous?.ms || 0) / 60000),
+    streak,
+    week,
+    bigWeekday: top(week),
+    months: d.months,
+    hours: d.hours,
+    first,
     plays: d.plays,
     songCount: songs.length,
     artistCount: artists.length,

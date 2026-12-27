@@ -54,6 +54,9 @@ useFrames(() => {
   touch-action: none;
   user-select: none;
 }
+.wheel.empty {
+  padding: 0; /* (empty lists elsewhere have some) */
+}
 .wheel.held {
   cursor: grabbing;
 }

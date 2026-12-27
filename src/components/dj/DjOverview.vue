@@ -3,7 +3,7 @@
 // song, or on to another part. Drag them, tap one to change it, or add your own.
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import Icon from '../Icon.vue';
-import { dj, seekDeck, addPoint, setPoint, dropPoint, barOf, live, STYLES } from '../../store/dj.js';
+import { dj, seekDeck, addPoint, setPoint, setStart, toStart, dropPoint, barOf, live, STYLES } from '../../store/dj.js';
 import { formatTime } from '../../lib/format.js';
 import { sharp, COLORS } from './hands.js';
 
@@ -72,18 +72,21 @@ function letGo() {
     chosen.value = addPoint(props.deck, h.t) || '';
     return;
   }
-  if (moved) setPoint(props.deck, h.id, { [h.end]: h.t });
-  else chosen.value = chosen.value === h.id ? '' : h.id;
+  if (moved) {
+    setPoint(props.deck, h.id, { [h.end]: h.t });
+    if (h.go === 'start') toStart(props.deck);
+  } else chosen.value = chosen.value === h.id ? '' : h.id;
 }
 function nudge(dot, n) {
   if (dot.own) chosen.value = addPoint(props.deck, dot.t + n * barOf(props.deck)) || '';
   else setPoint(props.deck, dot.id, { [dot.end]: dot.t + n * barOf(props.deck) });
+  if (dot.go === 'start') toStart(props.deck);
 }
 function create() {
   // A little ahead of where it is, so you can hear it happen.
   chosen.value = addPoint(props.deck, Math.min(d.value.duration - 4, live(props.deck) + 4 * barOf(props.deck))) || '';
 }
-const nameOf = (dot) => `${dot.end === 'to' ? 'It goes on from here' : dot.go === 'skip' ? 'It skips from here' : dot.own ? 'The Auto DJ brings in the next song here' : 'The next song comes in here'}, ${formatTime(dot.t)}`;
+const nameOf = (dot) => `${dot.go === 'start' ? 'This song starts here' : dot.end === 'to' ? 'It goes on from here' : dot.go === 'skip' ? 'It skips from here' : dot.own ? 'The Auto DJ brings in the next song here' : 'The next song comes in here'}, ${formatTime(dot.t)}`;
 
 function tap(e) {
   if (chosen.value) return void (chosen.value = '');
@@ -111,10 +114,14 @@ function tap(e) {
         @pointerdown="grab($event, p)" @pointermove="drag" @pointerup="letGo" @pointercancel="held = null"
         @keydown.left.prevent.stop="nudge(p, -1)" @keydown.right.prevent.stop="nudge(p, 1)" @keydown.enter.prevent="chosen = p.id"
       ></button>
-      <button class="add" title="Add a switch point: where the song shifts by itself" @click="create"><Icon name="plus" :size="10" /> Switch point</button>
+      <div class="adds">
+        <button v-if="!d.playing" class="add start" title="The song begins from this place when it comes in" @click="setStart(deck, d.pos)"><Icon name="play" :size="9" /> Start here</button>
+        <button class="add" title="Add a switch point: where the song shifts by itself" @click="create"><Icon name="plus" :size="10" /> Switch point</button>
+      </div>
       <div v-if="point" class="card" role="dialog" aria-label="Switch point">
-        <b>At {{ formatTime(point.t) }}</b>
-        <div class="seg" role="radiogroup" aria-label="What happens here">
+        <b>{{ point.go === 'start' ? 'Starts at' : 'At' }} {{ formatTime(point.t) }}</b>
+        <span v-if="point.go === 'start'" class="seg say">Drag the green dot to move it</span>
+        <div v-else class="seg" role="radiogroup" aria-label="What happens here">
           <button role="radio" :aria-checked="point.go === 'next'" :class="{ on: point.go === 'next' }" @click="setPoint(deck, point.id, { go: 'next' })">Next song</button>
           <button role="radio" :aria-checked="point.go === 'skip'" :class="{ on: point.go === 'skip' }" @click="setPoint(deck, point.id, { go: 'skip' })">Skip to {{ point.go === 'skip' ? formatTime(point.to) : 'a part' }}</button>
         </div>
@@ -166,12 +173,27 @@ function tap(e) {
 .dot.held::before {
   transform: scale(1.35);
 }
-.add {
+.dot.start::before {
+  background: #1ed760;
+  box-shadow: 0 0 0 1px #1ed760;
+}
+.adds {
   position: absolute;
   z-index: 1;
   top: 36px;
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  gap: 5px;
+  white-space: nowrap;
+}
+.add.start {
+  color: #1ed760;
+}
+.say {
+  color: var(--muted);
+}
+.add {
   height: 18px;
   padding: 0 8px;
   display: inline-flex;
@@ -273,5 +295,8 @@ canvas {
 }
 .mix.skip {
   background: #ffd23e;
+}
+.mix.start {
+  background: #1ed760;
 }
 </style>

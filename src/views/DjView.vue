@@ -22,7 +22,7 @@ import DjBeats from '../components/dj/DjBeats.vue';
 import DjBoost from '../components/dj/DjBoost.vue';
 import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, addPoint, dropPoint, barOf } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
-import { ui } from '../store/ui.js';
+import { ui, toast } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
 import { COLORS, LETTERS } from '../components/dj/hands.js';
 import { flat, lieDown, standUp } from '../lib/sideways.js';
@@ -66,6 +66,14 @@ const hint = ref(!sessionStorage.getItem('dj.upright')); // "turn your phone"
 function upright() {
   hint.value = false;
   sessionStorage.setItem('dj.upright', '1');
+}
+
+// Mixing by the lyrics: the same as choosing Word match in the Auto DJ's settings.
+const byWords = computed(() => dj.style === 'words');
+function toggleWords() {
+  dj.style = byWords.value ? 'smart' : 'words';
+  if (!byWords.value) toast('The DJ chooses the transitions again');
+  else toast(dj.auto ? 'The next songs come in on matching lyrics, when they share a word' : 'Switch on the Auto DJ to mix by matching lyrics');
 }
 
 // The words: choose a line, and the next song comes in after it.
@@ -250,6 +258,7 @@ onBeforeUnmount(() => {
         <DjBeats v-else-if="shownMode === 'beats'" />
 
         <template v-else-if="shownMode === 'decks'">
+          <button v-if="flat && fresh" class="pick" @click="open('songs')"><Icon name="search" :size="16" /> Choose the first song</button>
           <div v-if="flat" class="pair">
             <DjMixer v-if="phoneDeck === 2" class="grow" />
             <template v-else><DjDeck v-for="i in [0, 1]" :key="i" :deck="i" :pads="false" /></template>
@@ -308,7 +317,9 @@ onBeforeUnmount(() => {
         <div class="side-r desk">
           <button class="flag" :class="{ on: dj.sharp }" title="Both decks stay loud until the very end, for scratching" @click="setSharp(!dj.sharp)">Sharp</button>
           <button class="flag" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="dj.quantize = !dj.quantize">On beat</button>
+          <button class="flag" :class="{ on: byWords }" role="switch" :aria-checked="byWords" title="The Auto DJ goes over into the next song on a word both songs sing" @click="toggleWords"><Icon name="lyrics" :size="14" /> Match lyrics</button>
         </div>
+        <button v-if="phone" class="flag by-words" :class="{ on: byWords }" role="switch" :aria-checked="byWords" aria-label="Match lyrics" title="Match lyrics" @click="toggleWords"><Icon name="lyrics" :size="17" /></button>
       </footer>
     </template>
   </div>
@@ -717,6 +728,11 @@ h1 {
   color: var(--dk);
   background: color-mix(in srgb, var(--dk) 16%, transparent);
 }
+.by-words {
+  flex: none;
+  height: 34px;
+  padding: 0 9px;
+}
 .parts button.on {
   background: rgba(255, 255, 255, 0.22);
   color: #fff;
@@ -861,6 +877,18 @@ h1 {
   flex-direction: column;
   gap: 6px;
   padding: 6px 8px 0;
+}
+.flat .pick {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #000;
+  font-weight: 800;
 }
 .flat .pair {
   flex: 1;

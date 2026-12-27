@@ -1,9 +1,10 @@
 <script setup>
 // The song's sound running past the needle: bass, middle and treble in shades of the deck's colour, with
 // the beats, the marks and the loop. On top: every effect, sound and trick you hear right now. Both decks use the same time scale, so matched beats line up.
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import { dj, seen, STYLES } from '../../store/dj.js';
 import { beats } from '../../store/djBeats.js';
+import { lyricsOf, wantLyrics } from '../../store/lyrics.js';
 import { EFFECT_NAMES, BOOSTS } from '../../lib/djEngine.js';
 import { useFrames, useScratch, sharp, COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
@@ -14,6 +15,40 @@ const TINTS = [
   ['#0c6b32', '#1ed760', '#d9ffe6'],
   ['#8a5200', '#ffb02e', '#fff1d3'],
 ];
+
+// The words slide along with the sound: each line stands exactly where it is sung.
+const FONT = '700 12px "Segoe UI", Roboto, system-ui, sans-serif';
+const lines = computed(() => {
+  const l = lyricsOf(dj.decks[props.deck].track);
+  return l.synced ? l.lines.filter((x) => x.text) : [];
+});
+watch(() => dj.decks[props.deck].track?.id, () => wantLyrics(dj.decks[props.deck].track), { immediate: true });
+function drawWords(g, x, pos, from, until, top) {
+  const list = lines.value;
+  let a = 0;
+  for (let b = list.length; a < b; ) {
+    const m = (a + b) >> 1;
+    if (list[m].t < from) a = m + 1;
+    else b = m;
+  }
+  g.font = FONT;
+  g.textBaseline = 'middle';
+  for (let n = Math.max(0, a - 1); n < list.length && list[n].t < until; n++) {
+    const next = list[n + 1]?.t ?? Infinity;
+    const room = Math.min(900, x(next) - x(list[n].t) - 8);
+    if (room < 24) continue;
+    const on = pos >= list[n].t && pos < Math.min(next, list[n].t + 8);
+    // (on a low bar the words lie over the sound)
+    if (!top) {
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      g.strokeText(list[n].text, x(list[n].t) + 2, 8, room);
+    }
+    g.fillStyle = on ? '#fff' : pos > list[n].t ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.68)';
+    g.fillText(list[n].text, x(list[n].t) + 2, top ? top / 2 + 0.5 : 8, room);
+  }
+  g.textBaseline = 'alphabetic';
+}
 
 const part = (n) => (n >= 1 ? n : `1/${Math.round(1 / n)}`);
 /** What is done to this deck just now: a letter in the colour of its kind, that opens into the whole word. */
@@ -54,7 +89,9 @@ useFrames(() => {
   if (!s) return;
   const { g, w, h } = s;
   const d = dj.decks[props.deck];
-  const mid = h / 2;
+  const top = lines.value.length && h >= 46 ? 18 : 0; // the row with the words
+  const half = (h - top) / 2;
+  const mid = top + half;
   const cx = Math.round(w * 0.5);
   if (!d.info) {
     g.fillStyle = 'rgba(255,255,255,0.08)';
@@ -96,7 +133,7 @@ useFrames(() => {
   for (let band = 0; band < 3; band++) {
     g.fillStyle = TINTS[props.deck][band];
     g.beginPath();
-    const scale = [0.96, 0.7, 0.42][band] * mid;
+    const scale = [0.96, 0.7, 0.42][band] * half;
     for (let c = first; c < last; c += step) {
       let v = 0;
       for (let k = 0; k < step; k++) v = Math.max(v, wave[(c + k) * 3 + band] || 0);
@@ -109,11 +146,11 @@ useFrames(() => {
   d.cues.forEach((t, n) => {
     if (t == null || t < from || t > until) return;
     g.fillStyle = '#fff';
-    g.fillRect(x(t) - 0.5, 0, 1.5, h);
-    g.fillRect(x(t), 0, 13, 13);
+    g.fillRect(x(t) - 0.5, top, 1.5, h);
+    g.fillRect(x(t), top, 13, 13);
     g.fillStyle = '#000';
     g.font = '700 10px sans-serif';
-    g.fillText(n + 1, x(t) + 3.5, 10);
+    g.fillText(n + 1, x(t) + 3.5, top + 10);
   });
   if (props.deck === dj.front && dj.mixAt && dj.auto && dj.mixAt > from && dj.mixAt < until) {
     g.fillStyle = COLORS[1 - props.deck];
@@ -122,16 +159,17 @@ useFrames(() => {
   // switch points: where the song shifts
   g.font = '700 10px sans-serif';
   for (const p of d.points) {
-    for (const [t, name] of p.go === 'skip' ? [[p.t, 'Skip'], [p.to, 'to here']] : [[p.t, 'Next song']]) {
+    for (const [t, name] of p.go === 'skip' ? [[p.t, 'Skip'], [p.to, 'to here']] : [[p.t, p.go === 'start' ? 'Start' : 'Next song']]) {
       if (t == null || t < from - 1 || t > until) continue;
       const wide = g.measureText(name).width + 10;
-      g.fillStyle = p.go === 'skip' ? '#ffd23e' : '#ff4fa3';
-      g.fillRect(x(t) - 1, 0, 2, h);
-      g.fillRect(x(t), 0, wide, 14);
+      g.fillStyle = { skip: '#ffd23e', start: '#1ed760' }[p.go] || '#ff4fa3';
+      g.fillRect(x(t) - 1, top, 2, h);
+      g.fillRect(x(t), top, wide, 14);
       g.fillStyle = '#000';
-      g.fillText(name, x(t) + 5, 10.5);
+      g.fillText(name, x(t) + 5, top + 10.5);
     }
   }
+  if (lines.value.length && (top || props.deck === dj.front)) drawWords(g, x, pos, from, until, top);
   // the needle
   g.fillStyle = '#ff3b4e';
   g.fillRect(cx - 1, 0, 2, h);

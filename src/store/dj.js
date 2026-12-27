@@ -101,7 +101,7 @@ const blankDeck = (id) => ({
   loop: null, // { from, to, beats, until }
   roll: false,
   cues: Array(8).fill(null),
-  points: [], // where the song shifts: { id, t, go: 'next' | 'skip', to, style }
+  points: [], // where the song shifts, or starts: { id, t, go: 'next' | 'skip' | 'start', to, style }
   from: null, // where it started playing
   used: false, // people have heard it (automatic DJ)
   held: 0, // how often it went back a part, because the next song wasn't there yet
@@ -387,8 +387,8 @@ export async function loadDeck(i, item, { whole = false } = {}) {
       setKnob(i, 'gain', info.gain);
       if (!saved && d.cues.every((c) => c == null)) d.cues = autoCues(info);
       if (!d.playing && live(i) < 0.01) {
-        engine.decks[i].seek(info.downbeat);
-        d.pos = info.downbeat;
+        d.pos = startOf(i) ?? info.downbeat;
+        engine.decks[i].seek(d.pos);
       }
       d.status = 'ready';
       if (dj.auto && !dj.mixing) planMix();
@@ -797,6 +797,20 @@ export function dropPoint(i, id) {
   changed(i);
 }
 export const barOf = (i) => 4 * beatOf(i);
+/** Where you want this song to begin, or undefined. */
+const startOf = (i) => dj.decks[i].points.find((p) => p.go === 'start')?.t;
+/** Chooses where a song begins when it comes in. -> the point's id */
+export function setStart(i, t) {
+  const old = dj.decks[i].points.find((p) => p.go === 'start');
+  const id = old ? (setPoint(i, old.id, { t }), old.id) : addPoint(i, t, { go: 'start' });
+  toStart(i);
+  return id;
+}
+/** A deck that waits stands ready at its start. */
+export function toStart(i) {
+  const t = startOf(i);
+  if (t != null && !dj.decks[i].playing) seekDeck(i, t);
+}
 /** The point where this song goes over into the next one, from here on. */
 const wayOut = (i) => (known(i) ? dj.decks[i].points.filter((p) => p.go === 'next' && !passed[i].has(p.id) && p.t > onward(i) - 1).sort((a, b) => a.t - b.t)[0] : null);
 function watchPoints() {
@@ -1145,7 +1159,7 @@ export async function startMix(item, { set = null, songs = [], auto = true } = {
   if (await loadDeck(0, t)) {
     if (dj.seed !== t) return;
     // It may begin where it gets going: nobody waits for the intro.
-    if (dj.auto) engine.decks[0].seek((dj.decks[0].pos = entryOf(dj.decks[0].info)));
+    if (dj.auto || startOf(0) != null) engine.decks[0].seek((dj.decks[0].pos = startOf(0) ?? entryOf(dj.decks[0].info)));
     if (!here) return;
     await playDeck(0);
     began(0);
@@ -1205,7 +1219,8 @@ async function prepareNext(asked = false) {
     if (!dj.line.length) return void fill();
     const left = () => (front.duration - live(dj.front)) / front.rate;
     // With time to spare, hear the next few first. In a hurry, take the first one.
-    if (!dj.line[0].pinned && left() > 70) await Promise.race([studyAhead(), new Promise((r) => setTimeout(r, Math.max(1000, Math.min(12, left() - 60) * 1000)))]);
+    // (Small devices do that after this one is ready: first of all the music must be able to go on.)
+    if (!SMALL && !dj.line[0].pinned && left() > 70) await Promise.race([studyAhead(), new Promise((r) => setTimeout(r, Math.max(1000, Math.min(12, left() - 60) * 1000)))]);
     if (run !== fillRun || !(dj.auto || asked)) return;
     const bad = new Set(dj.line.filter((x) => x.bad).map((x) => x.key));
     if (bad.size) dj.line = dj.line.filter((x) => !bad.has(x.key));
@@ -1333,7 +1348,9 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
     club: { loop: 0, roll: 0, cut: 0.3 }, // (they chop the music up: only when it may be wild)
     wild: { blend: 0.4, turns: 1.5, drop: 1.8, loop: 1.6, roll: 2, cut: 1.5, wash: 0.7, cue: 1.5, scratch: 2 },
   }[dj.feel];
-  const match = byWords ? wordMatch(f, b) : null;
+  const mine = startOf(b) != null; // it begins where you said, not at its big moment or at a word
+  if (mine) w.drop = 0;
+  const match = byWords && !mine ? wordMatch(f, b) : null;
   if (match) w.words = 1.5 + match.score;
   if (want === 'words' && !match) want = 'smart'; // these two share no words
   for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (lastStyles.at(-1) === k ? 0.05 : lastStyles.at(-2) === k ? 0.35 : 1);
@@ -1559,10 +1576,12 @@ function begin(soon = false) {
   const len = Math.max(0.3, Math.min(beats * beatLen, (from.duration - bar) / from.rate - 0.1));
   // When the new song starts, and from where: its full sound (or its big moment) arrives as the old one leaves.
   const { drop } = to.info;
-  const entry = entryOf(to.info, false);
+  const mine = startOf(b); // you have said where
+  const entry = mine ?? entryOf(to.info, false);
   let tb = T;
   let start = entry;
-  if (style === 'drop') start = Math.max(0, drop - len * to.rate);
+  if (mine != null && together) start = Math.max(0, mine);
+  else if (style === 'drop') start = Math.max(0, drop - len * to.rate);
   else if (style === 'words') {
     // The line is sung right after it has taken over.
     const line = Math.max(0, snapBar(b, match.in - 0.1, Math.floor));
@@ -1833,7 +1852,7 @@ function goOn(i) {
   if (dj.mixing) return;
   dj.mixing = { from: i, to: 1 - i, style: 'cut', p: 0, at: engine.now(), tb: engine.now(), len: 0.05, done: {} };
   const to = dj.decks[1 - i];
-  to.from = entryOf(to.info, false);
+  to.from = startOf(1 - i) ?? entryOf(to.info, false);
   engine.decks[1 - i].play({ pos: to.from });
   to.playing = true;
 }

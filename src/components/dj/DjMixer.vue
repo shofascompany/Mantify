@@ -2,12 +2,15 @@
 // The mixer between the decks: gain, equalizer, filter, voice cut and fader per deck, with level lights.
 import RangeSlider from '../RangeSlider.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, setKnob, level } from '../../store/dj.js';
+import { dj, setKnob, setCurve, level } from '../../store/dj.js';
+import { CURVES } from '../../lib/djEngine.js';
 import { ui } from '../../store/ui.js';
 import { useFrames, COLORS, LETTERS } from './hands.js';
 import { flat } from '../../lib/sideways.js';
 
 const size = () => (flat.value ? 46 : ui.isMobile ? 56 : 34);
+/** The picture of a curve: how loud each deck is while the crossfader goes across. */
+const pictures = Object.fromEntries(Object.entries(CURVES).map(([k, [, , f]]) => [k, [0, 1].map((d) => Array.from({ length: 13 }, (_, n) => `${n ? 'L' : 'M'}${(2 + (n / 12) * 20).toFixed(1)} ${(13 - f(n / 12)[d] * 11).toFixed(1)}`).join(' '))]));
 const bars = [];
 const held = [0, 0];
 useFrames(() => {
@@ -20,6 +23,7 @@ useFrames(() => {
 
 <template>
   <section class="mixer" aria-label="Mixer">
+   <div class="chans">
     <div v-for="i in [0, 1]" :key="i" class="ch" :class="{ flip: i === 1 }">
       <div class="knobs">
         <DjKnob :model-value="dj.decks[i].gain" :min="0" :max="2" :rest="1" :size="size()" label="Gain" :color="COLORS[i]" @update:model-value="setKnob(i, 'gain', $event)" />
@@ -34,18 +38,62 @@ useFrames(() => {
         <button class="voice" :class="{ on: dj.decks[i].vocal > 0 }" :style="{ '--dk': COLORS[i] }" title="Turns the singing down" @click="setKnob(i, 'vocal', dj.decks[i].vocal ? 0 : 1)">Less<br />vocals</button>
       </div>
     </div>
+   </div>
+    <div class="curves" role="radiogroup" aria-label="How the crossfader works">
+      <button v-for="([name, about], k) in CURVES" :key="k" role="radio" :aria-checked="dj.curve === k" :class="{ on: dj.curve === k }" :title="`${name} crossfader: ${about.toLowerCase()}`" :aria-label="`${name} crossfader`" @click="setCurve(k)">
+        <svg viewBox="0 0 24 15" width="24" height="15" fill="none" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path :d="pictures[k][0]" :stroke="COLORS[0]" /><path :d="pictures[k][1]" :stroke="COLORS[1]" /></svg>
+        <span>{{ name }}</span>
+      </button>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .mixer {
   display: flex;
-  justify-content: center;
-  gap: 14px;
+  flex-direction: column;
+  gap: 8px;
   padding: 10px 14px;
   border-radius: 12px;
   background: linear-gradient(180deg, #1b1b20, #131316);
   border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.chans {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+}
+.curves {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+}
+.curves button {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px 3px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.curves svg {
+  opacity: 0.6;
+}
+.curves button:hover {
+  color: #fff;
+}
+.curves .on {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.13);
+}
+.curves .on svg {
+  opacity: 1;
 }
 .ch {
   display: flex;
@@ -105,8 +153,10 @@ useFrames(() => {
 }
 @media (max-width: 899px) {
   .mixer {
+    padding: 14px 6px 8px;
+  }
+  .chans {
     gap: 0;
-    padding: 14px 6px;
   }
   .ch {
     flex: 1;
@@ -140,8 +190,19 @@ useFrames(() => {
 }
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1100px) {
   .mixer {
+    gap: 4px;
+    padding: 6px 8px 4px;
+  }
+  .chans {
     gap: 0;
-    padding: 8px;
+  }
+  .curves button {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+    min-height: 28px;
+    padding: 0 4px;
+    font-size: 11px;
   }
   .ch {
     flex: 1;

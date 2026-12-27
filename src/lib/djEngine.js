@@ -17,6 +17,14 @@ export const BOOSTS = {
   treble: ['Treble', 'Cymbals, hats and air', 10],
   loud: ['Loudness', 'The whole song', 6],
 };
+/** How the crossfader lets the two decks through: name, what it does, [deck A, deck B] at x (0..1). */
+export const CURVES = {
+  smooth: ['Smooth', 'The music stays equally loud all the way across', (x) => [Math.cos((x * Math.PI) / 2), Math.sin((x * Math.PI) / 2)]],
+  straight: ['Straight', 'As far as you push it, that is what you hear', (x) => [1 - x, x]],
+  open: ['Open', 'Both songs are at full volume in the middle', (x) => [Math.min(1, 2 - 2 * x), Math.min(1, 2 * x)]],
+  dip: ['Dip', 'The one steps back before the other comes up', (x) => [(1 - x) ** 2, x * x]],
+  sharp: ['Sharp', 'Both stay loud until the very end, for cuts and scratches', (x) => [Math.min(1, (1 - x) * 12), Math.min(1, x * 12)]],
+};
 export const SLOTS = 3; // effects at once, one after the other
 const FEW = (navigator.hardwareConcurrency || 4) <= 4 || /Android|iPhone|iPad/i.test(navigator.userAgent);
 
@@ -125,8 +133,10 @@ export async function createEngine() {
     // (the boosters are only in the way while they do something: that saves work)
     const after = gain();
     [...boosts, loud, after].reduce((a, f) => (a.connect(f), f));
-    end.connect(after);
-    end = after;
+    // The channel's gate, for cuts and fader moves on the beat. It sits before the effects, so an echo rings on.
+    const gate = gain();
+    end.connect(after).connect(gate);
+    end = gate;
     let lifted = false;
     let flat = null;
     for (const s of slots) {
@@ -274,6 +284,11 @@ export async function createEngine() {
         lp.frequency.setTargetAtTime(Math.min(20000, sr / 2.1), when, 0.006);
         hp.frequency.setTargetAtTime(12, when, 0.006);
       },
+      /** Fader moves, timed: [[when, level, glide in seconds]] */
+      gates(list) {
+        for (const [when, v, glide] of list) gate.gain.setTargetAtTime(v, Math.max(ctx.currentTime, when), glide || 0.005);
+      },
+      open: () => to(gate.gain, 1, 0.01),
       bassAt: (when, on) => low.gain.setTargetAtTime(on ? 0 : EQ_KILL, when, 0.006),
       /** The songs take turns: around this beat it comes up, or steps back to `rest`. glide: seconds. */
       turnAt(when, on, rest, glide) {
@@ -288,8 +303,8 @@ export async function createEngine() {
         cross.gain.cancelScheduledValues(ctx.currentTime);
         cross.gain.setTargetAtTime(0, ctx.currentTime, secs / 4);
       },
-      /** Forgets what was planned with switchAt, turnAt and bassAt. */
-      calm: () => [trim.gain, mid.gain, cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
+      /** Forgets what was planned with switchAt, turnAt, bassAt and gates. */
+      calm: () => [gate.gain, trim.gain, mid.gain, cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
       /** Where the deck is (seconds), now or at a moment soon. */
       now(when = ctx.currentTime) {
         let p = last.pos;
@@ -381,7 +396,7 @@ export async function createEngine() {
     now: () => ctx.currentTime,
     /** fn hears about it when the system stops the sound (a call, another output). */
     onhalt: (fn) => ctx.addEventListener?.('statechange', () => ctx.state !== 'running' && ctx.state !== 'closed' && fn()),
-    resume: () => ctx.state !== 'running' && ctx.resume(),
+    resume: () => ctx.state !== 'running' && ctx.resume().catch(() => {}),
     suspend: () => ctx.suspend(),
     clock,
     // small: half the detail, for listening ahead (a whole song takes a lot of memory)
@@ -393,13 +408,14 @@ export async function createEngine() {
     },
     pads: (v) => to(pads.gain, v),
     level: () => peak(meter),
-    /** x: 0 is all deck A, 1 is all deck B. sharp: both stay loud until the very end (for scratching). */
     pace: (t) => (pace = t),
-    crossfade(x, sharp, quick) {
+    /** x: 0 is all deck A, 1 is all deck B. curve: one of CURVES. */
+    crossfade(x, curve, quick) {
+      const [a, b] = (CURVES[curve] || CURVES.smooth)[2](x);
       // slow: the one that comes up takes its time
-      const t = quick === true || sharp ? 0.004 : 0.05;
-      decks[0].cross(sharp ? Math.min(1, (1 - x) * 12) : Math.cos((x * Math.PI) / 2), quick === 'slow' && x < 0.5 ? 0.3 : t);
-      decks[1].cross(sharp ? Math.min(1, x * 12) : Math.sin((x * Math.PI) / 2), quick === 'slow' && x > 0.5 ? 0.3 : t);
+      const t = quick === true || curve === 'sharp' ? 0.004 : 0.05;
+      decks[0].cross(a, quick === 'slow' && x < 0.5 ? 0.3 : t);
+      decks[1].cross(b, quick === 'slow' && x > 0.5 ? 0.3 : t);
     },
     sample: (name, how) => shot(`dj-sounds/${name}`, how),
     /** Gets a shout ready (they are fetched when a set needs them). */

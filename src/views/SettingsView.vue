@@ -71,7 +71,7 @@ async function clearCached() {
       </div>
       <Icon name="chevron-right" :size="20" class="chev" />
     </router-link>
-    <div v-else class="card profile">
+    <div v-else class="card profile guest">
       <UserAvatar :size="56" />
       <div class="grow">
         <div class="p-name">You're listening as a guest</div>
@@ -306,6 +306,18 @@ a.profile:active,
   .title {
     margin: 8px 0 16px;
     font-size: 28px;
+  }
+}
+@media (max-width: 480px) {
+  .guest {
+    flex-wrap: wrap;
+  }
+  .guest .grow {
+    flex: 1 1 60%;
+  }
+  .guest .btn {
+    width: 100%;
+    min-height: 44px;
   }
 }
 </style>

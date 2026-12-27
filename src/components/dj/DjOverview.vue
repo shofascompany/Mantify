@@ -116,7 +116,7 @@ function tap(e) {
       ></button>
       <div class="adds">
         <button v-if="!d.playing" class="add start" title="The song begins from this place when it comes in" @click="setStart(deck, d.pos)"><Icon name="play" :size="9" /> Start here</button>
-        <button class="add" title="Add a switch point: where the song shifts by itself" @click="create"><Icon name="plus" :size="10" /> Switch point</button>
+        <button v-if="!dj.auto" class="add" title="Add a switch point: where the song shifts by itself" @click="create"><Icon name="plus" :size="10" /> Switch point</button>
       </div>
       <div v-if="point" class="card" role="dialog" aria-label="Switch point">
         <b>{{ point.go === 'start' ? 'Starts at' : 'At' }} {{ formatTime(point.t) }}</b>

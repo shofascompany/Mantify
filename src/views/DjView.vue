@@ -20,12 +20,12 @@ import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
 import DjBoost from '../components/dj/DjBoost.vue';
-import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setSharp, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, addPoint, dropPoint, barOf } from '../store/dj.js';
+import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setCurve, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, addPoint, dropPoint, barOf } from '../store/dj.js';
 import { stopBeats } from '../store/djBeats.js';
 import { ui, toast } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
 import { COLORS, LETTERS } from '../components/dj/hands.js';
-import { flat, lieDown, standUp } from '../lib/sideways.js';
+import { flat, upright, canTurn, lieDown, standUp } from '../lib/sideways.js';
 import { lyricsOf } from '../store/lyrics.js';
 
 const router = useRouter();
@@ -62,11 +62,8 @@ function goTo(k) {
   if (PARTS[k]) part.value = k;
   else phoneShow(+k[1]);
 }
-const hint = ref(!sessionStorage.getItem('dj.upright')); // "turn your phone"
-function upright() {
-  hint.value = false;
-  sessionStorage.setItem('dj.upright', '1');
-}
+watch(upright, (up) => up && ([menu.value, how.value] = [false, false]));
+const playing = computed(() => dj.decks.find((d, i) => d.playing && i === dj.front) || dj.decks.find((d) => d.playing));
 
 // Mixing by the lyrics: the same as choosing Word match in the Auto DJ's settings.
 const byWords = computed(() => dj.style === 'words');
@@ -200,7 +197,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="dj" :class="[`m-${shownMode}`, { flat, phone }]" :style="glow">
+  <div class="dj" :class="[`m-${shownMode}`, { flat, phone, held: upright }]" :style="glow">
     <div class="glow" aria-hidden="true"></div>
     <header class="bar">
       <button class="icon-btn back" aria-label="Leave the DJ page" title="Leave the DJ page" @click="leave"><Icon name="chevron-left" :size="22" /></button>
@@ -228,6 +225,21 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <!-- Phones: the DJ page is made for a phone on its side, so upright there is only this. -->
+    <section v-if="upright" class="stand">
+      <button class="icon-btn back" aria-label="Leave the DJ page" @click="leave"><Icon name="chevron-left" :size="24" /></button>
+      <div class="stand-mid">
+        <span class="tilt" aria-hidden="true"><i></i></span>
+        <h2>Turn your phone sideways</h2>
+        <p>Both decks, the mixer and the waves need the whole width.</p>
+        <button v-if="canTurn" class="btn btn-white" @click="lieDown">Turn it for me</button>
+      </div>
+      <div v-if="playing" class="stand-now">
+        <CoverArt :track="playing.track" class="stand-cover" />
+        <div class="words-names"><b class="ellipsis">{{ playing.track?.title }}</b><span class="ellipsis">{{ playing.track?.artist }}</span></div>
+      </div>
+    </section>
+
     <DjHow v-if="how" @close="how = false" />
     <Transition name="ask">
       <div v-if="asking" class="ask" @click.self="choose('stay')">
@@ -245,7 +257,6 @@ onBeforeUnmount(() => {
     <p v-if="dj.error" class="error">{{ dj.error }}</p>
 
     <template v-else>
-      <p v-if="phone && !flat && hint" class="turn"><Icon name="phone" :size="16" /><span>Turn your phone sideways to see both decks</span><button class="icon-btn" aria-label="Close" @click="upright"><Icon name="close" :size="13" /></button></p>
       <div v-if="!fresh && !(phone && !['decks', 'pads', 'effects', 'boost'].includes(shownMode))" class="waves">
         <DjWave :deck="0" />
         <DjWave :deck="1" />
@@ -315,11 +326,11 @@ onBeforeUnmount(() => {
         <RangeSlider live class="xf" :model-value="dj.cross" label="Crossfader" @update:model-value="setCross" />
         <button class="end" :style="{ '--dk': COLORS[1] }" title="All deck B" @click="setCross(1)">B</button>
         <div class="side-r desk">
-          <button class="flag" :class="{ on: dj.sharp }" title="Both decks stay loud until the very end, for scratching" @click="setSharp(!dj.sharp)">Sharp</button>
+          <button class="flag" :class="{ on: dj.curve === 'sharp' }" title="Both decks stay loud until the very end, for cuts and scratches" @click="setCurve(dj.curve === 'sharp' ? 'smooth' : 'sharp')">Sharp</button>
           <button class="flag" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="dj.quantize = !dj.quantize">On beat</button>
           <button class="flag" :class="{ on: byWords }" role="switch" :aria-checked="byWords" title="The Auto DJ goes over into the next song on a word both songs sing" @click="toggleWords"><Icon name="lyrics" :size="14" /> Match lyrics</button>
         </div>
-        <button v-if="phone" class="flag by-words" :class="{ on: byWords }" role="switch" :aria-checked="byWords" aria-label="Match lyrics" title="Match lyrics" @click="toggleWords"><Icon name="lyrics" :size="17" /></button>
+        <button v-if="phone" class="flag by-words" :class="{ on: byWords }" role="switch" :aria-checked="byWords" aria-label="Match lyrics" title="Match lyrics" @click="toggleWords"><Icon name="lyrics" :size="16" /> Lyrics</button>
       </footer>
     </template>
   </div>
@@ -463,20 +474,111 @@ onBeforeUnmount(() => {
   background: var(--accent);
   color: #000;
 }
-.turn {
-  flex: none;
+.stand {
+  position: absolute;
+  inset: 0;
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--safe-t) + 8px) 8px calc(var(--safe-b) + 16px);
+  background: radial-gradient(90% 45% at 50% 38%, color-mix(in srgb, var(--accent) 16%, transparent), transparent), #0b0b0d;
+}
+.stand .back {
+  width: 48px;
+  height: 48px;
+}
+.stand-mid {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 24px;
+  text-align: center;
+}
+.stand h2 {
+  font-size: 24px;
+  font-weight: 800;
+}
+.stand p {
+  margin: 0;
+  max-width: 290px;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.stand .btn {
+  min-height: 48px;
+  margin-top: 14px;
+  padding: 0 28px;
+}
+.tilt {
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+}
+.tilt i {
+  position: relative;
+  width: 66px;
+  height: 122px;
+  border: 4px solid #fff;
+  border-radius: 14px;
+  animation: tilt 2.6s cubic-bezier(0.6, 0, 0.2, 1) infinite;
+}
+.tilt i::before,
+.tilt i::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  border-radius: 50%;
+  border: 9px solid #1ed760;
+}
+.tilt i::before {
+  top: 14px;
+}
+.tilt i::after {
+  bottom: 14px;
+  border-color: #ffb02e;
+}
+@keyframes tilt {
+  0%,
+  20% {
+    transform: rotate(0);
+  }
+  55%,
+  85% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(-90deg);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tilt i {
+    animation: none;
+    transform: rotate(-90deg);
+  }
+}
+.stand-now {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0 8px 6px;
-  padding: 2px 2px 2px 12px;
-  border-radius: 8px;
+  gap: 12px;
+  margin: 0 8px;
+  padding: 8px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.08);
-  font-size: 12.5px;
-  font-weight: 600;
 }
-.turn span {
-  flex: 1;
+.stand-cover {
+  width: 48px;
+  flex: none;
 }
 .words-tip {
   margin: 0;
@@ -731,7 +833,8 @@ h1 {
 .by-words {
   flex: none;
   height: 34px;
-  padding: 0 9px;
+  padding: 0 10px;
+  gap: 5px;
 }
 .parts button.on {
   background: rgba(255, 255, 255, 0.22);

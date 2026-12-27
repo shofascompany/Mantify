@@ -1,9 +1,14 @@
 <script setup>
 // How the Auto DJ works: how much it does, how it mixes and how long songs stay.
-import { ref, onMounted, onBeforeUnmount } from 'vue';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { dj, STYLES, FEELS, LENGTHS, setFeel } from '../../store/dj.js';
 
 const emit = defineEmits(['close']);
+const groups = computed(() => {
+  const out = {};
+  for (const [k, [name, about, group]] of Object.entries(STYLES)) (out[group] ||= []).push([k, name, about]);
+  return out;
+});
 const BARS = { 0: 'Auto', 4: '4 bars', 8: '8 bars', 16: '16 bars' };
 const el = ref(null);
 const away = (e) => !el.value?.contains(e.target) && !e.target.closest?.('.pilot-set') && emit('close');
@@ -33,8 +38,14 @@ onBeforeUnmount(() => {
       <button v-for="([name, about], k) in LENGTHS" :key="k" role="radio" :aria-checked="dj.length === k" :class="{ on: dj.length === k }" :title="about" @click="dj.length = k">{{ name }}</button>
     </div>
     <h3>Transition</h3>
-    <div class="styles" role="radiogroup" aria-label="How songs are mixed">
-      <button v-for="([name, about], k) in STYLES" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="dj.style = k">{{ name }}</button>
+    <div role="radiogroup" aria-label="How songs are mixed">
+      <template v-for="(list, group) in groups" :key="group">
+        <h4 v-if="group">{{ group }}</h4>
+        <div class="styles">
+          <button v-for="[k, name, about] in list" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="dj.style = k">{{ name }}</button>
+        </div>
+      </template>
+      <p class="about">{{ STYLES[dj.style][1] }}.</p>
     </div>
     <h3>Length of a transition</h3>
     <div class="seg" role="radiogroup" aria-label="Length of a transition">
@@ -60,6 +71,18 @@ onBeforeUnmount(() => {
 h3 {
   margin: 14px 0 8px;
   font-size: 13px;
+  color: var(--muted);
+}
+h4 {
+  margin: 10px 0 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.about {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.4;
   color: var(--muted);
 }
 .seg {
@@ -99,6 +122,17 @@ button.on {
 @media (max-width: 899px) {
   .how {
     right: 10px;
+  }
+}
+/* a phone on its side */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1100px) {
+  .how {
+    top: 44px;
+    width: min(620px, calc(100vw - 20px));
+    max-height: calc(100% - 52px);
+  }
+  .styles {
+    grid-template-columns: repeat(4, 1fr);
   }
 }
 </style>

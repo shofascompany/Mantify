@@ -15,12 +15,14 @@ import { initPhoneVideos } from './store/phoneVideos.js';
 import { initStats } from './store/stats.js';
 import { initSongStore } from './store/songStore.js';
 import { initSpotify } from './store/spotify.js';
+import { initUpdates } from './store/update.js';
 import './store/radio.js'; // song radio, Autoplay and Smart Shuffle
 import './styles.css';
 
 createApp(App).use(router).mount('#app');
 
 checkServer();
+initUpdates();
 initLibrary()
   .then(() => {
     initPlayer();

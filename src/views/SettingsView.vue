@@ -2,7 +2,7 @@
 // Settings, grouped like the phone app: your profile, playback, downloads, the music on this phone,
 // storage, Wrapped and about. Mantify connects by itself (to its own engine in the Android app, to
 // the server it was opened from on a computer), so there is nothing to set up.
-import { onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import ToggleSwitch from '../components/ToggleSwitch.vue';
@@ -16,11 +16,12 @@ import { ui, confirmDialog, toast } from '../store/ui.js';
 import { logout } from '../store/actions.js';
 import { phoneMusic, allowPhoneMusic, scanPhone } from '../store/phoneMusic.js';
 import { isNative, desktop, APK_URL, WINDOWS_URL } from '../lib/native.js';
+import { update, checkNow, installUpdate } from '../store/update.js';
 import { plural } from '../lib/format.js';
 import pkg from '../../package.json';
 
 const router = useRouter();
-const version = desktop?.version || pkg.version;
+const version = computed(() => update.current || pkg.version);
 const onWindows = !isNative && !desktop && /Windows/.test(navigator.userAgent);
 
 async function freeSpace() {
@@ -182,8 +183,16 @@ async function clearCached() {
       <div class="row">
         <div class="grow">
           <div class="label">Mantify</div>
-          <div class="sub">Version {{ version }}</div>
+          <div class="sub">
+            Version {{ version }}
+            <template v-if="update.status === 'downloading'"> · downloading {{ update.version }} ({{ Math.round(update.progress * 100) }}%)</template>
+            <template v-else-if="update.status !== 'none'"> · {{ update.version }} is here</template>
+          </div>
         </div>
+        <template v-if="update.supported">
+          <button v-if="['available', 'ready'].includes(update.status)" class="btn btn-white btn-sm" @click="installUpdate">Update</button>
+          <button v-else class="btn btn-outline btn-sm" :disabled="update.checking || update.status !== 'none'" @click="checkNow">{{ update.checking ? 'Looking…' : 'Check for updates' }}</button>
+        </template>
       </div>
       <a v-if="onWindows" class="row link-row" :href="WINDOWS_URL" rel="noopener">
         <Icon name="computer" :size="22" class="row-ic" />

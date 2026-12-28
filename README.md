@@ -27,13 +27,15 @@ On the phone, open the browser menu and tap **Add to Home screen** to get a Mant
 
 Download **[Mantify-Setup.exe](https://github.com/shofascompany/Mantify/releases/download/desktop/Mantify-Setup.exe)** (also under *Mantify for Windows* on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it. It installs by itself, puts an icon on the desktop and in the Start menu, and opens. For Windows 10 and 11, 64-bit. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**: it says that about every new program without a paid certificate.
 
-Nothing else has to be installed: the server, yt-dlp and ffmpeg are inside. Songs you save go to your **Downloads** folder. What the app keeps is in `%APPDATA%\Mantify` and is separate from Mantify in a browser, so log in to have your library in both. New versions come by themselves and are put in place when you close the app. Uninstall it under **Settings > Apps** in Windows.
+Nothing else has to be installed: the server, yt-dlp and ffmpeg are inside. Songs you save go to your **Downloads** folder. What the app keeps is in `%APPDATA%\Mantify` and is separate from Mantify in a browser, so log in to have your library in both. New versions come by themselves: Mantify tells you when one is ready, and **Restart and update** puts it in place (or it happens when you close the app). Uninstall it under **Settings > Apps** in Windows.
 
 GitHub builds it whenever app files change on `main` (see [.github/workflows/desktop.yml](.github/workflows/desktop.yml)), or by hand: **Actions > Windows app > Run workflow**. To build it on a PC: `npm run build`, then in the `desktop` folder `npm install` and `npm run dist`; the installer is in `desktop/out`.
 
 ## Android app
 
 On your Android phone, download **[Mantify.apk](https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk)** (the newest version; older ones are on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it to install. The first time, Android asks you to allow installing apps from your browser.
+
+When there is a new version, the app tells you: tap **Update** and it downloads and installs it over the old one, and your music stays. The first time, Android asks you to allow Mantify to install apps. **Settings > Check for updates** looks right away.
 
 The app works on its own, on Wi-Fi or mobile data: no computer and no Mantify server needed. It carries its own engine (yt-dlp with Python and QuickJS, and ffmpeg, from the [youtubedl-android](https://github.com/yausername/youtubedl-android) library), so searching, playing, videos and 320 kbps MP3 downloads all happen on the phone. The first start takes a few seconds while the engine sets itself up, and it keeps yt-dlp up to date by itself. Accounts need a Mantify server, so in the app your library stays on the phone. To use a computer's Mantify server instead, type its address in **Settings > Use a computer instead**.
 

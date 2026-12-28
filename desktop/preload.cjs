@@ -7,5 +7,12 @@ contextBridge.exposeInMainWorld('mantifyDesktop', {
   openBrowser: (url) => ipcRenderer.invoke('open-browser', url),
   /** The link this app was opened with, if a browser sent somebody back. */
   launchUrl: () => ipcRenderer.invoke('launch-url'),
+  /** Newer versions (updates.js). */
+  updates: {
+    state: () => ipcRenderer.invoke('update-state'),
+    look: () => ipcRenderer.invoke('update-look'),
+    install: () => ipcRenderer.invoke('update-install'),
+    onState: (fn) => ipcRenderer.on('update', (_, s) => fn(s)),
+  },
   onReturn: (fn) => ipcRenderer.on('return', (_, url) => fn(url)),
 });

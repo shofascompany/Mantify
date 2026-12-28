@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MediaPlugin.class);
         registerPlugin(DevicePlugin.class);
         registerPlugin(EnginePlugin.class);
+        registerPlugin(UpdatePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         if (bridge != null) {

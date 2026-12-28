@@ -27,7 +27,7 @@
     "productName": "Mantify",
     "copyright": "Mantify",
     "directories": { "output": "out" },
-    "files": ["main.js", "preload.cjs", "loading.html", "app/**/*"],
+    "files": ["main.js", "updates.js", "preload.cjs", "loading.html", "app/**/*"],
     "extraResources": [{ "from": "programs", "to": "programs" }],
     "electronLanguages": ["en-US"],
     "npmRebuild": false,

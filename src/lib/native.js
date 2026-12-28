@@ -12,6 +12,9 @@ export const MantifyMedia = isNative ? registerPlugin('MantifyMedia') : null;
 /** saveStart / saveChunk / saveEnd / saveAbort, localAddresses, getVolume / setVolume, audioOutput / switchOutput */
 export const MantifyDevice = isNative ? registerPlugin('MantifyDevice') : null;
 
+/** check, install({ version }): newer versions of the app (store/update.js) */
+export const MantifyUpdate = isNative ? registerPlugin('MantifyUpdate') : null;
+
 /** The Windows app (desktop/): the web app in a window of its own. Null everywhere else. */
 export const desktop = globalThis.mantifyDesktop || null;
 

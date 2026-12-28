@@ -15,6 +15,7 @@ import PageTop from './components/PageTop.vue';
 import ProfileDrawer from './components/ProfileDrawer.vue';
 import DeviceCard from './components/DeviceCard.vue';
 import BoardAsk from './components/BoardAsk.vue';
+import UpdateCard from './components/UpdateCard.vue';
 import { boards, answer } from './store/boards.js';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
@@ -134,6 +135,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     </Transition>
     <DeviceCard />
     <BoardAsk />
+    <UpdateCard />
     <ContextMenu />
     <ModalHost />
     <ProfileDrawer v-if="ui.isMobile" />

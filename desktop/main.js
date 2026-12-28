@@ -5,6 +5,7 @@ import updater from 'electron-updater';
 import { fork } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { keepUpToDate } from './updates.js';
 
 const HERE = import.meta.dirname;
 const PORT = Number(process.env.MANTIFY_PORT) || 47620; // always the same: the browser part keeps your library by address
@@ -206,14 +207,14 @@ function rules() {
   });
 }
 
-/** Newer versions come by themselves, and are put in place when you close Mantify. */
-function keepUpToDate() {
-  if (!app.isPackaged || process.env.MANTIFY_USER_DATA) return;
-  const { autoUpdater } = updater;
-  autoUpdater.on('error', () => {}); // no connection: next time
-  const look = () => autoUpdater.checkForUpdates().catch(() => {});
-  setTimeout(look, 60e3);
-  setInterval(look, 6 * 3600e3);
+/** Newer versions come by themselves; the page says when one is ready (not while testing). */
+function updates() {
+  const on = app.isPackaged && !process.env.MANTIFY_USER_DATA;
+  const u = on ? keepUpToDate(updater.autoUpdater, (s) => win?.webContents.send('update', s)) : null;
+  const none = { status: 'none', version: '', progress: 0 };
+  ipcMain.handle('update-state', () => u?.state() || none);
+  ipcMain.handle('update-look', () => u?.look() || none);
+  ipcMain.handle('update-install', () => void u?.install());
 }
 
 async function open() {
@@ -227,10 +228,10 @@ async function open() {
   await app.whenReady();
   if (app.isPackaged && !process.env.MANTIFY_USER_DATA) for (const l of LINKS) app.setAsDefaultProtocolClient(l);
   rules();
+  updates();
   openWindow();
   await keepServer();
   if (win) win.loadURL(ORIGIN);
-  keepUpToDate();
 }
 
 // (not awaited: Electron is only ready after this file has run)

@@ -24,7 +24,8 @@ import {
 } from '../store/account.js';
 import { library, likedTracks, downloadedTracks } from '../store/library.js';
 import { canMakeWrapped } from '../store/stats.js';
-import { server, onPhone } from '../store/net.js';
+import { server } from '../store/net.js';
+import { returnsToApp } from '../lib/native.js';
 import { promptForm, toast, toastError, openMenu } from '../store/ui.js';
 import { logout } from '../store/actions.js';
 import { imageDataUrl } from '../lib/media.js';
@@ -32,7 +33,7 @@ import { plural, relativeDate } from '../lib/format.js';
 
 const router = useRouter();
 const route = useRoute();
-const phone = onPhone();
+const phone = returnsToApp; // the login goes through a browser outside the app
 const MIN_PASSWORD = 8;
 
 // ---------- log in / sign up / new password ----------
@@ -136,7 +137,7 @@ async function resend() {
   }
 }
 
-// Continue with Google: Google's page opens (in the phone's browser in the app) and comes back here.
+// Continue with Google: Google's page opens (in your own browser in the apps) and comes back here.
 async function google() {
   error.value = '';
   if (!accountsReady) return (error.value = "Accounts aren't switched on in this copy of Mantify yet.");
@@ -145,7 +146,7 @@ async function google() {
   try {
     await continueWithGoogle(next.value);
     // On a computer the page is now going to Google. In the app the browser opened: the app logs in
-    // by itself when Google sends the phone back.
+    // by itself when Google sends you back.
     if (phone) setTimeout(() => (googleBusy.value = false), 3000);
   } catch (e) {
     error.value = friendly(e);

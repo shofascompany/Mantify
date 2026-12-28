@@ -4,9 +4,8 @@
 // What was already copied is noted in the playlist itself (origin.seen), so it syncs with your account:
 // your other devices don't copy it again, and a song you remove here doesn't come back.
 import { reactive, watch } from 'vue';
-import { App as NativeApp } from '@capacitor/app';
 import * as db from '../lib/db.js';
-import { isNative } from '../lib/native.js';
+import { onReturn } from '../lib/native.js';
 import { spotifyReady, spotifyLogin, forgetSpotify, isSpotifyReturn, finishSpotifyLogin, myPlaylists, playlistSongs, SpotifyLoggedOut } from '../lib/spotify.js';
 import { readPlaylistFiles } from '../lib/playlistFile.js';
 import { library, createPlaylist, addToPlaylist, updatePlaylist, getPlaylist, findPlaylistByOrigin } from './library.js';
@@ -195,10 +194,7 @@ export function initSpotify() {
   setTimeout(addWaiting, 25000);
   watch([canReachServer, owner], () => setTimeout(addWaiting, 5000));
   if (!spotifyReady) return;
-  if (isNative) {
-    NativeApp.addListener('appUrlOpen', ({ url }) => phoneReturned(url));
-    NativeApp.getLaunchUrl().then((r) => phoneReturned(r?.url)).catch(() => {});
-  }
+  onReturn(phoneReturned);
   spotify.connected = connected();
   setTimeout(syncSpotify, 30000); // after the app has opened and synced with the account
   setInterval(() => syncSpotify(), EVERY_MS);

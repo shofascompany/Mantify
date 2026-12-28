@@ -21,7 +21,7 @@ import { getTrack, resolveTrack, transient } from './library.js';
 import { audioOutput } from './audioOutput.js';
 import { thisDevice } from './stats.js';
 import { toast, ui } from './ui.js';
-import { isNative } from '../lib/native.js';
+import { isNative, desktop } from '../lib/native.js';
 
 const NAME_KEY = 'mantify.deviceName';
 const SECRET_KEY = 'mantify.connect';
@@ -54,6 +54,7 @@ function detect() {
   if (isNative || /Android|iPhone|iPod/.test(ua) || (/Mobile/.test(ua) && touch > 0)) kind = 'phone';
   if (os === 'iPadOS' || (/Tablet/.test(ua) && touch > 0)) kind = 'tablet';
   if (isNative) return { kind, name: os === 'iOS' ? 'iPhone' : `Android ${kind}` };
+  if (desktop) return { kind: 'computer', name: 'Mantify on Windows' };
   const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
   return { kind, name: os ? `${browser} on ${os}` : browser };
 }

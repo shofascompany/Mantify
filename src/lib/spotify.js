@@ -1,6 +1,6 @@
 // Spotify's Web API, only for one thing: reading the names and songs of the playlists you made there,
 // so they can be copied into Mantify (its name is never shown in the app) (store/spotify.js). No music comes from Spotify.
-import { isNative, MantifyDevice } from './native.js';
+import { returnsToApp, openBrowser } from './native.js';
 import { SPOTIFY_CLIENT_ID } from './spotify.config.js';
 
 const CLIENT_ID = String(import.meta.env.VITE_SPOTIFY_CLIENT_ID || SPOTIFY_CLIENT_ID || '').trim();
@@ -28,15 +28,15 @@ async function challengeOf(verifier) {
 }
 
 // Spotify doesn't accept "localhost", only the same computer written as 127.0.0.1.
-const returnAddress = () => (isNative ? PHONE_RETURN : `${location.origin.replace('//localhost', '//127.0.0.1')}/my-playlists`);
+const returnAddress = () => (returnsToApp ? PHONE_RETURN : `${location.origin.replace('//localhost', '//127.0.0.1')}/my-playlists`);
 /** Spotify's login needs the app, this computer, or a real https address (not 192.168.x.x). */
-export const spotifyAllowedHere = isNative || location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
+export const spotifyAllowedHere = returnsToApp || location.protocol === 'https:' || ['localhost', '127.0.0.1'].includes(location.hostname);
 
 /** Opens Spotify's login page (in the phone's browser in the app). */
 export async function openSpotifyLogin() {
   const verifier = random(48);
   // "l": this page is on localhost, so the answer has to be carried back there from 127.0.0.1.
-  const state = `${random(12)}${location.hostname === 'localhost' && !isNative ? 'l' : 'x'}`;
+  const state = `${random(12)}${location.hostname === 'localhost' && !returnsToApp ? 'l' : 'x'}`;
   localStorage.setItem(LOGIN_KEY, JSON.stringify({ state, verifier }));
   const q = new URLSearchParams({
     client_id: CLIENT_ID,
@@ -48,7 +48,7 @@ export async function openSpotifyLogin() {
     code_challenge: await challengeOf(verifier),
   });
   const url = `https://accounts.spotify.com/authorize?${q}`;
-  if (isNative) await MantifyDevice.openBrowser({ url });
+  if (returnsToApp) await openBrowser(url);
   else location.assign(url);
 }
 
@@ -66,7 +66,7 @@ export function isSpotifyReturn(href) {
 export async function finishSpotifyLogin(href, owner) {
   const u = new URL(href);
   const state = u.searchParams.get('state');
-  if (!isNative && location.hostname === '127.0.0.1' && state.endsWith('l')) {
+  if (!returnsToApp && location.hostname === '127.0.0.1' && state.endsWith('l')) {
     location.replace(`${location.origin.replace('//127.0.0.1', '//localhost')}/my-playlists${u.search}`);
     return false;
   }

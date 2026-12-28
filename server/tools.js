@@ -6,7 +6,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const BIN_DIR = path.join(ROOT, 'bin');
+/** Where Mantify keeps its own files. In the Windows app (desktop/) the program's folder can't be written to. */
+export const HOME = process.env.MANTIFY_HOME || ROOT;
+export const BIN_DIR = path.join(HOME, 'bin');
 
 const isWin = process.platform === 'win32';
 const LOCAL_YTDLP = path.join(BIN_DIR, isWin ? 'yt-dlp.exe' : 'yt-dlp');
@@ -139,8 +141,9 @@ export async function resolveTools(log = console.log) {
   let ytdlp = process.env.YTDLP_PATH;
   let wantWinDir = false;
   let usingWinDir = false;
+  let ytdlpVersion = null; // (asked once: starting it takes a second or more)
   if (!ytdlp) {
-    const winBuild = isWin ? winDirBuilds().find((b) => version(b.exe)) : null;
+    const winBuild = isWin ? winDirBuilds().find((b) => (ytdlpVersion = version(b.exe))) : null;
     if (winBuild) {
       ytdlp = winBuild.exe;
       usingWinDir = true;
@@ -156,7 +159,7 @@ export async function resolveTools(log = console.log) {
       wantWinDir = isWin;
     }
   }
-  const ytdlpVersion = version(ytdlp);
+  ytdlpVersion ||= version(ytdlp);
   if (!ytdlpVersion) throw new Error(`yt-dlp could not be started (${ytdlp}).`);
 
   let ffmpeg = process.env.FFMPEG_PATH || null;
@@ -164,10 +167,10 @@ export async function resolveTools(log = console.log) {
   const ffmpegVersion = ffmpeg ? version(ffmpeg, ['-version']) : null;
 
   // Recent yt-dlp builds need a JavaScript runtime for YouTube; Node itself works.
-  const help = spawnSync(ytdlp, ['--help'], { encoding: 'utf8', timeout: 30000, windowsHide: true }).stdout || '';
-  const jsRuntimeArgs = help.includes('--js-runtimes') ? ['--js-runtimes', `node:${process.execPath}`] : [];
+  const takesRuntime = ytdlpVersion >= '2025.11.12' || (spawnSync(ytdlp, ['--help'], { encoding: 'utf8', timeout: 30000, windowsHide: true }).stdout || '').includes('--js-runtimes');
+  const jsRuntimeArgs = takesRuntime ? ['--js-runtimes', `node:${process.execPath}`] : [];
 
-  const cookies = path.join(ROOT, 'cookies.txt');
+  const cookies = path.join(HOME, 'cookies.txt');
   const cookieArgs = fs.existsSync(cookies) ? ['--cookies', cookies] : [];
 
   const tools = {

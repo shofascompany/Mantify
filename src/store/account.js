@@ -6,12 +6,11 @@
 // Song files stay on each device: another device logged in to the same account gets the same
 // Downloads list and downloads those songs itself.
 import { reactive, computed } from 'vue';
-import { App as NativeApp } from '@capacitor/app';
 import { onPhone, setToken } from './net.js';
 import { library, snapshot, libraryDiffers, mergeRemote, onLibraryChange } from './library.js';
 import { toast, toastError } from './ui.js';
 import { supabase, accountsReady, authSettings, friendly } from '../lib/supabase.js';
-import { isNative, MantifyDevice } from '../lib/native.js';
+import { returnsToApp, openBrowser, onReturn } from '../lib/native.js';
 
 export { accountsReady };
 
@@ -202,7 +201,7 @@ export async function signUp(email, password, name) {
 
 // ---------- Continue with Google ----------
 // Google's own page, through Supabase: on a computer the page itself goes there and comes back to
-// /account; in the Android app the phone's browser opens it (Google doesn't allow its login inside
+// /account; in the Android and Windows apps your own browser opens it (Google doesn't allow its login inside
 // apps) and comes back to the app through com.mantify.app://login-callback.
 const PHONE_RETURN = 'com.mantify.app://login-callback';
 const AFTER_KEY = 'mantify.afterLogin';
@@ -214,14 +213,14 @@ export async function continueWithGoogle(next = '/') {
   const { data, error } = await sb.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: onPhone() ? PHONE_RETURN : `${location.origin}/account`,
+      redirectTo: returnsToApp ? PHONE_RETURN : `${location.origin}/account`,
       skipBrowserRedirect: true,
       queryParams: { prompt: 'select_account' },
     },
   });
   if (error) throw friendly(error);
   localStorage.setItem(AFTER_KEY, next);
-  if (onPhone()) await MantifyDevice.openBrowser({ url: data.url });
+  if (returnsToApp) await openBrowser(data.url);
   else location.assign(data.url);
 }
 
@@ -272,12 +271,7 @@ async function phoneReturned(url) {
     if (!account.user) toastError(e.message);
   }
 }
-if (isNative) {
-  NativeApp.addListener('appUrlOpen', ({ url }) => phoneReturned(url));
-  NativeApp.getLaunchUrl()
-    .then((r) => phoneReturned(r?.url))
-    .catch(() => {});
-}
+onReturn(phoneReturned);
 
 /** Emails a code for choosing a new password. */
 export async function sendResetCode(email) {

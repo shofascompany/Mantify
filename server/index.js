@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ROOT, spawn, resolveTools, runYtDlp, runYtDlpFast, runYtDlpLines, friendlyError, isBotCheck, finalError, quickAllowed, quickFailed } from './tools.js';
+import { ROOT, HOME, spawn, resolveTools, runYtDlp, runYtDlpFast, runYtDlpLines, friendlyError, isBotCheck, finalError, quickAllowed, quickFailed } from './tools.js';
 import {
   searchSongs,
   searchVideos,
@@ -32,18 +32,19 @@ import { createAccounts } from './accounts.js';
 
 // Settings from mantify/.env (e.g. GOOGLE_CLIENT_ID=...). Values already set in the environment win.
 try {
-  process.loadEnvFile(path.join(ROOT, '.env'));
+  process.loadEnvFile(path.join(HOME, '.env'));
 } catch (e) {
   if (e.code !== 'ENOENT') console.warn('[mantify] could not read .env:', e.message);
 }
 
 const PORT = Number(process.env.PORT) || 5000;
+const HOST = process.env.HOST || '0.0.0.0'; // (the Windows app only answers this computer)
 const HTTPS_PORT = Number(process.env.HTTPS_PORT) || 5443;
 // The Android app is built and published by the GitHub workflow (.github/workflows/android.yml).
 const APK_URL = 'https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk';
 const USE_HTTPS = process.env.HTTPS !== '0';
 const DIST = path.join(ROOT, 'dist');
-const TMP = path.join(os.tmpdir(), 'mantify');
+const TMP = process.env.MANTIFY_HOME ? path.join(HOME, 'tmp') : path.join(os.tmpdir(), 'mantify');
 const MAX_ACTIVE = 2; // conversions at the same time (all devices together)
 const FILE_TTL = 30 * 60 * 1000; // converted files are kept 30 minutes
 const BITRATE = 320; // every download is a 320 kbps MP3 (the best MP3 quality)
@@ -62,13 +63,13 @@ warmUp();
 let tls = null;
 if (USE_HTTPS) {
   try {
-    tls = ensureCerts(path.join(ROOT, 'certs'));
+    tls = ensureCerts(path.join(HOME, 'certs'));
   } catch (e) {
     console.warn('[mantify] HTTPS disabled:', e.message);
   }
 }
 
-const accounts = createAccounts(ROOT, { googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim() });
+const accounts = createAccounts(HOME, { googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim() });
 const app = express();
 app.disable('x-powered-by');
 
@@ -109,7 +110,7 @@ const safeName = (s) =>
   String(s || 'track').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'track';
 
 function urls() {
-  const ips = lanAddresses();
+  const ips = HOST === '127.0.0.1' ? [] : lanAddresses();
   return {
     http: [`http://localhost:${PORT}`, ...ips.map((ip) => `http://${ip}:${PORT}`)],
     https: tls ? ips.map((ip) => `https://${ip}:${HTTPS_PORT}`) : [],
@@ -409,7 +410,7 @@ function hurryLookup(job) {
 
 // Found links are kept in data/streams.json too, so a restart of the server does not mean looking
 // every song up again (links stay valid for a few hours).
-const STREAMS_FILE = path.join(ROOT, 'data', 'streams.json');
+const STREAMS_FILE = path.join(HOME, 'data', 'streams.json');
 const resolvers = {};
 let streamsTimer = null;
 function saveStreamsSoon() {
@@ -825,7 +826,9 @@ if (fs.existsSync(DIST)) {
   app.get('/', (req, res) => res.send('Mantify API is running. Build the app with <code>npm run build</code>, or use <code>npm run dev</code>.'));
 }
 
-app.listen(PORT, '0.0.0.0', () => {
+const listening = app.listen(PORT, HOST, (e) => {
+  if (e) return;
+  process.send?.('ready'); // the Windows app waits for this
   const u = urls();
   console.log('\n  Mantify is running');
   console.log(`    On this computer:          http://localhost:${PORT}`);
@@ -836,13 +839,19 @@ app.listen(PORT, '0.0.0.0', () => {
   } else {
     for (const x of u.http.slice(1)) console.log(`    On your phone (same Wi-Fi): ${x}`);
   }
-  const lan = lanAddresses();
+  const lan = HOST === '127.0.0.1' ? [] : lanAddresses();
   if (lan.length) {
     console.log(`    Android app (same Wi-Fi):   server address ${lan.map((ip) => `${ip}:${PORT}`).join('  or  ')}`);
     console.log(`    Get the Android app:        ${APK_URL}`);
   }
   console.log('');
 });
+
+if (process.env.MANTIFY_HOME) {
+  // Inside the Windows app: the address is taken (98), and it ends together with the app.
+  listening.on('error', (e) => process.exit(e.code === 'EADDRINUSE' ? 98 : 1));
+  process.on('disconnect', () => process.exit());
+}
 
 if (tls) {
   https

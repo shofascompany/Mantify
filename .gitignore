@@ -10,3 +10,8 @@ certs/
 *.jks
 *.keystore
 ANDROID_KEYSTORE_*.txt
+
+# The Windows app: what desktop/prepare.js puts together, and the finished installer
+desktop/app/
+desktop/programs/
+desktop/out/

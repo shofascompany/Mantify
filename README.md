@@ -23,6 +23,14 @@ The server window prints the addresses:
 
 On the phone, open the browser menu and tap **Add to Home screen** to get a Mantify icon.
 
+## Windows app
+
+Download **[Mantify-Setup.exe](https://github.com/shofascompany/Mantify/releases/download/desktop/Mantify-Setup.exe)** (also under *Mantify for Windows* on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it. It installs by itself, puts an icon on the desktop and in the Start menu, and opens. For Windows 10 and 11, 64-bit. If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**: it says that about every new program without a paid certificate.
+
+Nothing else has to be installed: the server, yt-dlp and ffmpeg are inside. Songs you save go to your **Downloads** folder. What the app keeps is in `%APPDATA%\Mantify` and is separate from Mantify in a browser, so log in to have your library in both. New versions come by themselves and are put in place when you close the app. Uninstall it under **Settings > Apps** in Windows.
+
+GitHub builds it whenever app files change on `main` (see [.github/workflows/desktop.yml](.github/workflows/desktop.yml)), or by hand: **Actions > Windows app > Run workflow**. To build it on a PC: `npm run build`, then in the `desktop` folder `npm install` and `npm run dist`; the installer is in `desktop/out`.
+
 ## Android app
 
 On your Android phone, download **[Mantify.apk](https://github.com/shofascompany/Mantify/releases/latest/download/Mantify.apk)** (the newest version; older ones are on the [Releases](https://github.com/shofascompany/Mantify/releases) page) and open it to install. The first time, Android asks you to allow installing apps from your browser.
@@ -79,9 +87,9 @@ Accounts live in a free [Supabase](https://supabase.com) project, so one account
 
 1. In Google Cloud Console, open (or create) an **OAuth client ID** of type *Web application*. Under **Authorized redirect URIs**, add `https://<your-project>.supabase.co/auth/v1/callback`.
 2. In Supabase, under **Authentication > Sign In / Providers > Google**, switch it on and paste the client ID and client secret.
-3. In Supabase, under **Authentication > URL Configuration > Redirect URLs**, add `com.mantify.app://login-callback` (the Android app), `http://localhost:2000/**` and `http://localhost:5000/**`.
+3. In Supabase, under **Authentication > URL Configuration > Redirect URLs**, add `com.mantify.app://login-callback` (the Android and Windows apps), `http://localhost:2000/**` and `http://localhost:5000/**`.
 
-The **Continue with Google** button then works on the PC and in the Android app (it opens the phone's browser and comes back to Mantify). Google and email with the same address open the same account.
+The **Continue with Google** button then works on the PC and in the Android and Windows apps (they open your browser and come back to Mantify). Google and email with the same address open the same account.
 
 ## Spotify playlists
 

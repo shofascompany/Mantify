@@ -1,0 +1,46 @@
+{
+  "name": "mantify",
+  "productName": "Mantify",
+  "version": "1.0.0",
+  "description": "Mantify for Windows",
+  "author": "Mantify",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "scripts": {
+    "prepare-app": "node prepare.js",
+    "start": "electron .",
+    "dist": "node prepare.js && electron-builder --win nsis --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "express": "^5.3.0",
+    "node-forge": "^1.4.5"
+  },
+  "devDependencies": {
+    "7zip-bin": "^5.2.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.mantify.desktop",
+    "productName": "Mantify",
+    "copyright": "Mantify",
+    "directories": { "output": "out" },
+    "files": ["main.js", "preload.cjs", "loading.html", "app/**/*"],
+    "extraResources": [{ "from": "programs", "to": "programs" }],
+    "electronLanguages": ["en-US"],
+    "npmRebuild": false,
+    "win": { "icon": "../public/icon-512.png", "target": "nsis" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "artifactName": "Mantify-Setup.${ext}",
+      "include": "uninstall.nsh"
+    },
+    "publish": { "provider": "generic", "url": "https://github.com/shofascompany/Mantify/releases/download/desktop" }
+  }
+}

@@ -1,0 +1,94 @@
+# Builds Mantify for Windows and puts Mantify-Setup.exe on the repo's Releases page ("Mantify for Windows").
+# Runs when app files change on main, or by hand: Actions > Windows app > Run workflow.
+# It has one release of its own (tag "desktop") that always holds the newest version: the Android app's
+# links point at the "latest" release, so this one must never become that.
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'server/**'
+      - 'desktop/**'
+      - 'index.html'
+      - 'vite.config.js'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write # to create the release
+
+concurrency:
+  group: windows-app
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Build the web app
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the installer
+        working-directory: desktop
+        run: |
+          npm ci
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm run dist
+
+      - name: Try it out
+        working-directory: desktop
+        run: node try.js "out/win-unpacked/Mantify.exe"
+
+      - name: Keep the installer with this run
+        uses: actions/upload-artifact@v5
+        with:
+          name: Mantify-Setup-${{ env.VERSION }}
+          path: desktop/out/Mantify-Setup.exe
+          if-no-files-found: error
+
+      - name: Publish it on the Releases page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          **To install:** click **Mantify-Setup.exe** below and open the download. Mantify installs by itself, puts an icon on your desktop and opens.
+
+          If Windows says *"Windows protected your PC"*, click **More info**, then **Run anyway**: Windows says that about every new program that isn't signed with a paid certificate.
+
+          Nothing else is needed, and Mantify keeps itself up to date. For Windows 10 and 11 (64-bit).
+          EOF
+          TITLE="Mantify for Windows ($VERSION)"
+          if gh release view desktop > /dev/null 2>&1; then
+            gh release edit desktop --title "$TITLE" --notes-file notes.md --latest=false
+          else
+            gh release create desktop --target "$GITHUB_SHA" --title "$TITLE" --notes-file notes.md --latest=false
+          fi
+          # The installer first, then the file that tells installed copies about it.
+          gh release upload desktop desktop/out/Mantify-Setup.exe desktop/out/Mantify-Setup.exe.blockmap --clobber
+          gh release upload desktop desktop/out/latest.yml --clobber

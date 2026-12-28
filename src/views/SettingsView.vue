@@ -15,12 +15,13 @@ import { account, isLoggedIn } from '../store/account.js';
 import { ui, confirmDialog, toast } from '../store/ui.js';
 import { logout } from '../store/actions.js';
 import { phoneMusic, allowPhoneMusic, scanPhone } from '../store/phoneMusic.js';
-import { isNative, APK_URL } from '../lib/native.js';
+import { isNative, desktop, APK_URL, WINDOWS_URL } from '../lib/native.js';
 import { plural } from '../lib/format.js';
 import pkg from '../../package.json';
 
 const router = useRouter();
-const version = pkg.version;
+const version = desktop?.version || pkg.version;
+const onWindows = !isNative && !desktop && /Windows/.test(navigator.userAgent);
 
 async function freeSpace() {
   const ok = await confirmDialog({
@@ -184,7 +185,15 @@ async function clearCached() {
           <div class="sub">Version {{ version }}</div>
         </div>
       </div>
-      <a v-if="!isNative" class="row link-row" :href="APK_URL" rel="noopener">
+      <a v-if="onWindows" class="row link-row" :href="WINDOWS_URL" rel="noopener">
+        <Icon name="computer" :size="22" class="row-ic" />
+        <div class="grow">
+          <div class="label">Get the Windows app</div>
+          <div class="sub">Mantify in a window of its own. It keeps itself up to date.</div>
+        </div>
+        <Icon name="chevron-right" :size="20" class="chev" />
+      </a>
+      <a v-if="!isNative" class="row link-row" :href="APK_URL" rel="noopener" :target="desktop ? '_blank' : null">
         <Icon name="phone" :size="22" class="row-ic" />
         <div class="grow">
           <div class="label">Get the Android app</div>

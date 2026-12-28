@@ -4,7 +4,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import Icon from '../Icon.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, hotCue, clearCue, setLoop, roll, slice, jumpBeats, setEffect, setAmount, sample, scratch } from '../../store/dj.js';
+import { dj, hotCue, clearCue, setLoop, roll, slice, jumpBeats, setEffect, setAmount, sample, scratch } from '../../store/djBoard.js';
 import { FX, FX_GROUPS, EFFECT_NAMES, SAMPLE_NAMES, SCRATCHES } from '../../lib/djEngine.js';
 import { formatTime } from '../../lib/format.js';
 import { COLORS } from './hands.js';

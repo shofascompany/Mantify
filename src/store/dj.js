@@ -10,10 +10,10 @@ import { hotSpot } from '../lib/analyze.js';
 import { createEngine, SLOTS, SAMPLE_NAMES, SCRATCHES, BOOSTS, CURVES } from '../lib/djEngine.js';
 import { player, standDown, lendControls } from './player.js';
 import { prepareStreams } from './player.js';
-import { getAudio, resolveTrack, recordPlay, markPlayed } from './library.js';
+import { getAudio, resolveTrack, recordPlay, markPlayed, library, recentlyPlayed } from './library.js';
 import { searchCatalog, getRemotePlaylist } from './catalog.js';
 import { wordsFor, WORDS } from '../lib/djSets.js';
-import { getCached, putCached } from './audioCache.js';
+import { getCached, putCached, hasCached, isCached } from './audioCache.js';
 import { apiUrl, canReachServer } from './net.js';
 import { trackListening } from './stats.js';
 import { toast, toastError } from './ui.js';
@@ -21,6 +21,7 @@ import { lyricsOf, wantLyrics } from './lyrics.js';
 import { saveToDevice } from '../lib/media.js';
 import { similarVibe } from './vibe.js';
 import { artistNames, songKey } from './songs.js';
+import { genreOf } from './genres.js';
 import { djSongs, loadDjSongs, rememberSong, tempoRatio, mixCost, keyDistance } from './djSongs.js';
 
 export const LINE = 99; // songs waiting
@@ -164,11 +165,15 @@ export const dj = reactive({
   outs: [{ kind: 'main', name: '' }, { kind: 'main', name: '' }], // where each deck is heard
   played: [], // sounds and tricks heard right now: { key, name, deck (null: over both) }
   grooving: false, // the light rhythm under a mix
+  away: false, // this device is a board: what is shown here happens on another device (store/djBoard.js)
 });
 watch(
   () => JSON.stringify(Object.fromEntries(['auto', 'curve', 'feel', 'length', 'sounds', 'voice', 'loopFor', 'boost', 'boostBoth'].map((k) => [k, dj[k]]))),
-  (all) => localStorage.setItem(PREFS, all),
+  (all) => dj.away || localStorage.setItem(PREFS, all),
 );
+
+/** For the simple choices: a setting, or one of the beat machine's (store/djBeats.js). */
+export const setDj = (k, v) => (dj[k] = v);
 
 let engine = null;
 let lineKey = 0;
@@ -207,13 +212,87 @@ async function turnOn() {
   }
 }
 
+// ---------- as a board for another device ----------
+let mirror = null; // { pos(deck), level(deck) }: the decks of the other device
+let own = null; // this device's own settings meanwhile
+export function goAway(m) {
+  mirror = m;
+  if (dj.away) return;
+  const kept = localStorage.getItem(KEEP); // a mix that was left here to carry on with
+  if (!djEmpty()) clearDj();
+  if (kept) localStorage.setItem(KEEP, kept);
+  own = JSON.parse(JSON.stringify(dj));
+  dj.away = true;
+}
+export function comeHome() {
+  if (!dj.away) return;
+  mirror = null;
+  Object.assign(dj, own, { on: Boolean(engine), away: false });
+  dj.decks.forEach((d, i) => Object.assign(d, blankDeck(i)));
+}
+
 /** Where a deck is, exactly. */
-export const live = (i) => (engine ? engine.decks[i].now() : 0);
+export const live = (i) => (mirror ? mirror.pos(i) : engine ? engine.decks[i].now() : 0);
 /** Where a deck is in what you hear at this moment (for drawing). */
-export const seen = (i) => (engine ? engine.decks[i].shown() : 0);
+export const seen = (i) => (mirror ? mirror.pos(i) : engine ? engine.decks[i].shown() : 0);
 /** Where the song would be without the loop roll: what counts for the phrases. */
 const onward = (i) => engine.decks[i].under();
-export const level = (i) => (engine ? (i < 0 ? engine.level() : engine.decks[i].level()) : 0);
+export const level = (i) => (mirror ? mirror.level(i) : engine ? (i < 0 ? engine.level() : engine.decks[i].level()) : 0);
+
+// ---------- without a connection ----------
+/** Is this song's sound on this device? (downloaded, a file of its own, or kept from playing it) */
+export const songHere = (t) => Boolean(t && (t.downloaded || t.source === 'phone' || (t.youtubeId && hasCached(t.youtubeId))));
+let failed = 0; // songs in a row that couldn't be loaded
+let retryAt = 0; // not before then
+/** No way to get songs from outside. (Several that fail in a row: connected, but to nothing.) */
+export const cutOff = () => !canReachServer.value || navigator.onLine === false || failed > 1;
+/** Every song this device can play by itself, each once. */
+export function songsHere() {
+  const seen = new Set();
+  return [...library.tracks, ...recentlyPlayed.value].filter((t) => {
+    if (!songHere(t) || t.duration > MOST) return false;
+    const key = songKey(t);
+    return !seen.has(key) && seen.add(key);
+  });
+}
+/** Fills the queue with songs from this device, the ones closest to the first song in front. first: before the others. */
+function fillHere(first = false) {
+  const onDeck = dj.decks.map((d) => d.track && songKey(d.track));
+  const waiting = new Set(dj.line.filter((x) => !first || songHere(x.track)).map((x) => songKey(x.track)));
+  const all = songsHere().filter((t) => !waiting.has(songKey(t)) && !onDeck.includes(songKey(t)));
+  let list = all.filter((t) => !heardSongs.has(songKey(t)));
+  // All of them have been heard: round again, the one heard longest ago first.
+  if (list.length < 2 && waiting.size < 3) {
+    const at = new Map(heard.map((t, n) => [songKey(t), n]));
+    list = [...all].sort((a, b) => (at.get(songKey(a)) ?? -1) - (at.get(songKey(b)) ?? -1));
+  } else {
+    const seed = dj.seed;
+    const genre = seed && genreOf(seed);
+    const by = new Set(seed ? artistNames(seed) : []);
+    const far = new Map(list.map((t) => [t, mixCost(djSongs[seed?.id], djSongs[t.id]) + Math.random() * 3 - (genre && genreOf(t) === genre ? 4 : 0) - (artistNames(t).some((a) => by.has(a)) ? 1 : 0)]));
+    list.sort((a, b) => far.get(a) - far.get(b));
+    // Not the same artist twice in a row, when there is a choice.
+    const out = [];
+    while (list.length) {
+      const last = out.length ? artistNames(out.at(-1)) : [];
+      const n = list.findIndex((t) => !artistNames(t).some((a) => last.includes(a)));
+      out.push(...list.splice(Math.max(0, n), 1));
+    }
+    list = out;
+  }
+  const fresh = list.slice(0, Math.max(0, first ? 20 : LINE - dj.line.length)).map((t) => bring(t));
+  dj.line = first ? [...fresh, ...dj.line] : [...dj.line, ...fresh];
+  return fresh.length;
+}
+/** The songs that can go next: without a connection only the ones on this device. */
+function possible() {
+  if (!cutOff()) return dj.line;
+  let can = dj.line.filter((x) => songHere(x.track));
+  if (!can.length && fillHere(true)) can = dj.line.filter((x) => songHere(x.track));
+  return can.length ? can : dj.line;
+}
+// The connection is back: new songs line up again.
+watch(canReachServer, (ok) => ok && ((failed = retryAt = 0), here && dj.seed && fill()));
 
 // ---------- getting a song ----------
 const coming = new Map(); // a song asked for twice is fetched once
@@ -236,7 +315,7 @@ async function fetchSong(t, onPct) {
   if (kept) return kept;
   const url = t.source === 'phone' ? apiUrl(`/api/local/${t.mediaId}`) : t.youtubeId ? apiUrl(`/api/stream/${t.youtubeId}`) : null;
   if (!url) throw new Error("This song's file is missing from this device.");
-  if (t.youtubeId && !canReachServer.value) throw new Error('This song needs an internet connection.');
+  if (t.youtubeId && !canReachServer.value) throw new Error("You're offline. This song isn't on this device yet");
   const res = await fetch(url);
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || "This song can't be loaded right now.");
   const total = Number(res.headers.get('Content-Length')) || 0;
@@ -370,8 +449,6 @@ const tokens = [0, 0];
 const passed = [new Set(), new Set()]; // the switch points a song has been through: each works once
 /** It wasn't the song, it was the connection: then it is worth another try later. */
 const offline = (e) => e instanceof TypeError || navigator.onLine === false || !canReachServer.value;
-let failed = 0; // songs in a row that couldn't be loaded
-let retryAt = 0; // not before then
 /** Puts a song on a deck. -> true once it can play (whole: once its beat is known too). */
 export async function loadDeck(i, item, { whole = false } = {}) {
   const t = item && resolveTrack(item);
@@ -798,11 +875,12 @@ function changed(i) {
   savePoints(dj.decks[i]);
   if (dj.auto && i === dj.front && !dj.mixing) planMix();
 }
+export const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 /** -> its id */
 export function addPoint(i, t, more = {}) {
   const d = dj.decks[i];
   if (!ready(i)) return null;
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const id = more.id || newId();
   d.points = [...d.points, { id, t: onBar(i, t), go: 'next', to: null, style: 'smart', ...more }].sort((a, b) => a.t - b.t);
   changed(i);
   return id;
@@ -980,6 +1058,10 @@ let retryFill = null;
 /** Keeps 99 songs waiting. The first song stays the measure of what fits. */
 async function fill() {
   if (dj.filling || !dj.seed || dj.line.length >= LINE) return;
+  if (cutOff()) {
+    if (!pool.length || dj.line.length < 3) fillHere();
+    return;
+  }
   const run = fillRun;
   dj.filling = true;
   clearTimeout(retryFill);
@@ -1081,6 +1163,12 @@ let pool = []; // songs of the ready-made set that aren't in the line yet
 const LONG = /\b(mix|mixtape|megamix|full album|compilation|playlist|karaoke|instrumental|hour|1h)\b/i;
 /** The songs for a ready-made set: from the catalog's playlists on that theme. */
 async function songsFor(set) {
+  if (cutOff()) {
+    const all = songsHere().sort(() => Math.random() - 0.5);
+    if (!all.length) throw new Error("You're offline, and there are no songs on this device yet. Download some to mix them anywhere.");
+    toast("You're offline: this set is made from the songs on this device");
+    return all;
+  }
   const lists = (await searchCatalog('playlists', set.q).catch(() => [])).filter((x) => x.kind === 'playlist').slice(0, 3);
   const got = await Promise.allSettled(lists.map((l) => getRemotePlaylist(l.id)));
   let songs = [];
@@ -1222,7 +1310,7 @@ const studied = new Set();
 async function studyAhead() {
   for (const x of dj.line.slice(0, STUDY)) {
     const t = x.track;
-    if (djSongs[t.id] || infos.has(t.id) || studied.has(t.id)) continue;
+    if (djSongs[t.id] || infos.has(t.id) || studied.has(t.id) || (cutOff() && !songHere(t))) continue;
     studied.add(t.id);
     try {
       if (t.duration > MOST) throw tooLong(t.duration);
@@ -1253,11 +1341,12 @@ async function prepareNext(asked = false) {
     const bad = new Set(dj.line.filter((x) => x.bad).map((x) => x.key));
     if (bad.size) dj.line = dj.line.filter((x) => !bad.has(x.key));
     if (!dj.line.length) return;
-    let pick = dj.line[0];
+    const can = possible();
+    let pick = can[0];
     if (!pick.pinned) {
       const now = { ...front.info, bpm: front.info?.bpm };
       let best = Infinity;
-      dj.line.slice(0, LOOK).forEach((x, n) => {
+      can.slice(0, LOOK).forEach((x, n) => {
         const cost = mixCost(now, djSongs[x.track.id]) + n * 0.5 + (x.slow ? 8 : 0);
         if (cost < best) [best, pick] = [cost, x];
       });
@@ -2236,7 +2325,8 @@ async function carryOn(i) {
   const o = 1 - i;
   if (ready(o) && live(o) < dj.decks[o].duration / 2) return takeOver(o);
   if (choosing || !dj.line.length) return;
-  const [x] = dj.line.splice(0, 1);
+  const [x] = possible();
+  dj.line = dj.line.filter((y) => y !== x);
   noteHeard(x.track);
   fill();
   if ((await loadDeck(i, x.track)) && !dj.auto && !dj.decks[o].playing && !dj.decks[i].playing) takeOver(i);
@@ -2315,6 +2405,7 @@ function groove() {
 
 let ticked = 0;
 function tick() {
+  if (dj.away) return;
   if (performance.now() - ticked < 15) return; // (several at once after a busy moment)
   beat++;
   // The page was busy: what comes now is a bigger step, so it is taken more slowly.
@@ -2401,7 +2492,7 @@ export function toggleMix() {
   if (ready(dj.front)) playDeck(dj.front);
 }
 // A song started somewhere else (this app, or another of your devices): the decks stop.
-watch(() => player.playing, (on) => on && dj.decks.some((d) => d.playing) && pauseAll());
+watch(() => player.playing, (on) => on && !dj.away && dj.decks.some((d) => d.playing) && pauseAll());
 
 // The phone's notification and lock screen show the mix.
 let lent = false;
@@ -2516,6 +2607,7 @@ export async function enterDj() {
   if (leftAt && Date.now() - leftAt > HOUR) clearDj();
   leftAt = 0;
   forget();
+  await isCached('?'); // which songs are kept here is known from now on
   await startEngine();
   if (s && Date.now() - s.at < HOUR && djEmpty()) await restoreDj(s);
 }

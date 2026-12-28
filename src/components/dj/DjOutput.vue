@@ -2,7 +2,7 @@
 // Where this deck is heard: with the other one, on one side only, or on a speaker or headphones of its own.
 import { ref, computed, watch, onBeforeUnmount } from 'vue';
 import Icon from '../Icon.vue';
-import { dj, canSplit, findOutputs, setOutput } from '../../store/dj.js';
+import { dj, canSplit, findOutputs, setOutput } from '../../store/djBoard.js';
 import { COLORS, LETTERS } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true } });

@@ -14,6 +14,8 @@ import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
 import ProfileDrawer from './components/ProfileDrawer.vue';
 import DeviceCard from './components/DeviceCard.vue';
+import BoardAsk from './components/BoardAsk.vue';
+import { boards, answer } from './store/boards.js';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 import { settings } from './store/settings.js';
@@ -26,6 +28,7 @@ const router = useRouter();
 // Android back button: closes what is open first, then goes back, then leaves the app running.
 if (isNative) {
   NativeApp.addListener('backButton', () => {
+    if (boards.asked) return answer(false);
     if (ui.modal) return closeModal(null);
     if (ui.menu) return closeMenu();
     if (ui.devices) return (ui.devices = false);
@@ -112,7 +115,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <AppSidebar class="sidebar desktop-only" />
 
     <main ref="mainEl" class="main" @scroll.passive="onScroll">
-      <PageTop v-if="!['video', 'dj'].includes(route.name)" />
+      <PageTop v-if="!['video', 'dj', 'dj-board'].includes(route.name)" />
       <router-view v-slot="{ Component }">
         <keep-alive :max="3" :include="['SearchView', 'VideoView']">
           <component :is="Component" :key="viewKey()" />
@@ -123,13 +126,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <SidePanel v-if="ui.panel && currentTrack && !ui.isMobile" class="panel" />
 
     <PlayerBar class="player desktop-only" />
-    <MiniPlayer v-if="currentTrack && route.name !== 'dj' && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
-    <MobileNav v-if="route.name !== 'dj'" class="mobile-only" />
+    <MiniPlayer v-if="currentTrack && !['dj', 'dj-board'].includes(route.name) && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
+    <MobileNav v-if="!['dj', 'dj-board'].includes(route.name)" class="mobile-only" />
 
     <Transition name="slide-up">
       <NowPlaying v-if="ui.nowPlaying && currentTrack" />
     </Transition>
     <DeviceCard />
+    <BoardAsk />
     <ContextMenu />
     <ModalHost />
     <ProfileDrawer v-if="ui.isMobile" />

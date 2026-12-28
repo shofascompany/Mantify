@@ -2,13 +2,12 @@
 // The song's sound running past the needle: bass, middle and treble in shades of the deck's colour, with
 // the beats, the marks and the loop. On top: every effect, sound and trick you hear right now. Both decks use the same time scale, so matched beats line up.
 import { ref, computed, watch } from 'vue';
-import { dj, seen, STYLES } from '../../store/dj.js';
-import { beats } from '../../store/djBeats.js';
+import { dj, seen, STYLES, beats } from '../../store/djBoard.js';
 import { lyricsOf, wantLyrics } from '../../store/lyrics.js';
 import { EFFECT_NAMES, BOOSTS } from '../../lib/djEngine.js';
 import { useFrames, useScratch, sharp, COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
-const props = defineProps({ deck: { type: Number, required: true } });
+const props = defineProps({ deck: { type: Number, required: true }, still: { type: Boolean, default: false } }); // still: only to look at
 const canvas = ref(null);
 const SECOND = 96; // px per second as heard
 const TINTS = [
@@ -177,7 +176,7 @@ useFrames(() => {
 </script>
 
 <template>
-  <div class="wave" :class="{ held }" :style="{ '--dk': COLORS[deck] }" v-on="on">
+  <div class="wave" :class="{ held, still }" :style="{ '--dk': COLORS[deck] }" v-on="still ? {} : on">
     <span class="tag">{{ LETTERS[deck] }}</span>
     <canvas ref="canvas"></canvas>
     <TransitionGroup name="sign" tag="div" class="signs" aria-label="What you hear">
@@ -196,6 +195,9 @@ useFrames(() => {
   cursor: grab;
   touch-action: none;
   overflow: hidden;
+}
+.wave.still {
+  cursor: default;
 }
 .wave.held {
   cursor: grabbing;

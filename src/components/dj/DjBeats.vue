@@ -3,8 +3,8 @@
 import { computed } from 'vue';
 import DjKnob from './DjKnob.vue';
 import PlayPauseIcon from '../PlayPauseIcon.vue';
-import { dj, bpmOf, sample, say } from '../../store/dj.js';
-import { beats, ROWS, PATTERNS, choosePattern, clearPattern, toggleStep, toggleBeats } from '../../store/djBeats.js';
+import { dj, bpmOf, sample, say } from '../../store/djBoard.js';
+import { beats, ROWS, PATTERNS, choosePattern, clearPattern, toggleStep, toggleBeats, setBeat } from '../../store/djBoard.js';
 import { SAMPLE_NAMES } from '../../lib/djEngine.js';
 import { WORDS } from '../../lib/djSets.js';
 import { ui } from '../../store/ui.js';
@@ -34,9 +34,9 @@ const over = (name, i) => paint != null && beats.grid[name][i] !== paint && togg
           <b>{{ song ? bpmOf(song).toFixed(1) : beats.bpm }} BPM</b>
           <span>{{ song ? 'Follows the song' : 'Its own tempo until a song plays' }}</span>
         </div>
-        <DjKnob :model-value="beats.loud" :min="0" :max="1" :rest="0.8" :size="42" label="Volume" color="#fff" @update:model-value="beats.loud = $event" />
-        <DjKnob :model-value="beats.swing" :min="0" :max="1" :rest="0" :size="42" label="Swing" color="#fff" @update:model-value="beats.swing = $event" />
-        <DjKnob v-if="!song" :model-value="beats.bpm" :min="70" :max="180" :rest="112" :size="42" label="Tempo" color="#fff" @update:model-value="beats.bpm = Math.round($event)" />
+        <DjKnob :model-value="beats.loud" :min="0" :max="1" :rest="0.8" :size="42" label="Volume" color="#fff" @update:model-value="setBeat('loud', $event)" />
+        <DjKnob :model-value="beats.swing" :min="0" :max="1" :rest="0" :size="42" label="Swing" color="#fff" @update:model-value="setBeat('swing', $event)" />
+        <DjKnob v-if="!song" :model-value="beats.bpm" :min="70" :max="180" :rest="112" :size="42" label="Tempo" color="#fff" @update:model-value="setBeat('bpm', Math.round($event))" />
       </header>
       <div class="patterns" role="radiogroup" aria-label="Pattern">
         <button v-for="(p, name) in PATTERNS" :key="name" role="radio" :aria-checked="beats.name === name" :class="{ on: beats.name === name }" @click="choosePattern(name)">{{ name }}</button>

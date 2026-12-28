@@ -2,7 +2,7 @@
 // The mixer between the decks: gain, equalizer, filter, voice cut and fader per deck, with level lights.
 import RangeSlider from '../RangeSlider.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, setKnob, setCurve, level } from '../../store/dj.js';
+import { dj, setKnob, setCurve, level, myDecks } from '../../store/djBoard.js';
 import { CURVES } from '../../lib/djEngine.js';
 import { ui } from '../../store/ui.js';
 import { useFrames, COLORS, LETTERS } from './hands.js';
@@ -24,7 +24,7 @@ useFrames(() => {
 <template>
   <section class="mixer" aria-label="Mixer">
    <div class="chans">
-    <div v-for="i in [0, 1]" :key="i" class="ch" :class="{ flip: i === 1 }">
+    <div v-for="i in myDecks" :key="i" class="ch" :class="{ flip: i === 1 }">
       <div class="knobs">
         <DjKnob :model-value="dj.decks[i].gain" :min="0" :max="2" :rest="1" :size="size()" label="Gain" :color="COLORS[i]" @update:model-value="setKnob(i, 'gain', $event)" />
         <DjKnob v-for="[k, name] in [['high', 'High'], ['mid', 'Mid'], ['low', 'Low']]" :key="k" :model-value="dj.decks[i][k]" :size="size()" :label="name" :color="COLORS[i]" @update:model-value="setKnob(i, k, $event)" />

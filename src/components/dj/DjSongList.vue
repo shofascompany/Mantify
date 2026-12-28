@@ -5,11 +5,11 @@
 import { ref, computed, watch } from 'vue';
 import Icon from '../Icon.vue';
 import CoverArt from '../CoverArt.vue';
-import { dj, LINE, loadDeck, addToLine, removeFromLine, moveInLine, playNextUp, dropNext, nextIsUp, startQueue, bpmOf } from '../../store/dj.js';
+import { dj, LINE, loadDeck, addToLine, removeFromLine, moveInLine, playNextUp, dropNext, nextIsUp, startQueue, bpmOf, myDecks, songHere, cutOff, songsHere } from '../../store/djBoard.js';
 import { djSongs, mixCost } from '../../store/djSongs.js';
 import { library, likedTracks, downloadedTracks, phoneTracks, recentlyPlayed, tracksFor, resolveTrack } from '../../store/library.js';
 import { player, getPlayable } from '../../store/player.js';
-import { ui, openMenu, pickPlaylist } from '../../store/ui.js';
+import { ui, openMenu, pickPlaylist, toast } from '../../store/ui.js';
 import { useReorder } from '../../lib/reorder.js';
 import { useSongSearch } from './search.js';
 import { formatTime, plural } from '../../lib/format.js';
@@ -17,7 +17,8 @@ import { COLORS, LETTERS, dragged } from './hands.js';
 
 const props = defineProps({ full: { type: Boolean, default: null } }); // null: it can't be made bigger
 const emit = defineEmits(['full']);
-const from = ref(dj.seed ? 'line' : 'recent'); // line | search | liked | downloads | phone | recent | queue | pl:<id>
+const alone = computed(() => !dj.away && cutOff()); // no connection: what is on this device
+const from = ref(dj.seed ? 'line' : alone.value ? 'here' : 'recent'); // line | search | liked | downloads | phone | recent | queue | pl:<id>
 const q = ref('');
 const { found, busy, problem } = useSongSearch(q, () => (from.value = 'search'));
 const shown = ref(120);
@@ -25,9 +26,11 @@ const shown = ref(120);
 watch(from, () => (shown.value = 120));
 watch(() => dj.seed, () => dj.seed && !q.value && (from.value = 'line')); // a new queue
 
+const here = computed(() => (alone.value ? songsHere() : []));
 const sources = computed(() =>
   [
     dj.seed && ['line', 'Queue', dj.line.length],
+    alone.value && ['here', 'On this device', here.value.length],
     q.value.trim() && ['search', 'Search'],
     player.queue.length && ['queue', 'From the player'],
     recentlyPlayed.value.length && ['recent', 'Recent'],
@@ -53,6 +56,8 @@ const rows = computed(() => {
       return dj.line;
     case 'search':
       return plain(found.value.map(resolveTrack));
+    case 'here':
+      return plain(here.value);
     case 'queue':
       return plain(player.queue.map(getPlayable).filter(Boolean));
     case 'recent':
@@ -69,6 +74,8 @@ const rows = computed(() => {
 });
 
 const inLine = computed(() => from.value === 'line');
+const cannot = (row) => alone.value && !songHere(row.track);
+watch(alone, (off) => !off && from.value === 'here' && (from.value = dj.seed ? 'line' : 'recent'));
 /** How well it mixes with what plays now: 'good', 'ok' or ''. */
 function fit(t) {
   const front = dj.decks[dj.front];
@@ -105,9 +112,10 @@ const step = (row, n, by) => inLine.value && moveInLine(row.key, n + by);
 
 /** A song from the queue goes next; any other song makes a new queue with its vibe. */
 function choose(row) {
+  if (cannot(row)) return toast("You're offline. This song isn't on this device yet");
   if (!inLine.value) return start(row.track);
   if (dj.auto) playNextUp(row.key);
-  else load(dj.decks[0].playing ? 1 : 0, row);
+  else load(myDecks.value.length < 2 ? myDecks.value[0] : dj.decks[0].playing ? 1 : 0, row);
 }
 function start(t) {
   startQueue(t);
@@ -121,7 +129,7 @@ function menu(e, row) {
     e,
     [
       { label: 'New queue from this song', icon: 'sparkle', run: () => start(t) },
-      ...LETTERS.map((l, i) => ({ label: `Load on deck ${l}`, icon: 'album', run: () => load(i, row) })),
+      ...myDecks.value.map((i) => ({ label: `Load on deck ${LETTERS[i]}`, icon: 'album', run: () => load(i, row) })),
       { label: 'Add to playlist', icon: 'plus', run: () => pickPlaylist([t]) },
       dj.seed && !inLine.value && { label: 'Play next', icon: 'play-next', run: () => addToLine(t, true) },
       dj.seed && !inLine.value && { label: 'Add to the end of the queue', icon: 'queue', run: () => addToLine(t) },
@@ -178,7 +186,7 @@ function load(i, row) {
         v-for="(row, n) in rows.slice(0, shown)"
         :key="row.key"
         class="row"
-        :class="{ moves: inLine, lifted: drag?.key === row.key }"
+        :class="{ moves: inLine, lifted: drag?.key === row.key, cannot: cannot(row) }"
         :style="inLine ? styleOf(row.key, n) : null"
         :title="inLine ? 'Hold and move to change the order' : 'Make a queue with the vibe of this song'"
         role="button"
@@ -202,7 +210,7 @@ function load(i, row) {
         <span class="c" :class="fit(row.track)">{{ djSongs[row.track.id]?.camelot || '–' }}</span>
         <span class="c len">{{ row.track.duration ? formatTime(row.track.duration) : '' }}</span>
         <span class="go">
-          <template v-if="!(inLine && ui.isMobile)"><button v-for="i in [0, 1]" :key="i" class="to" :style="{ '--dk': COLORS[i] }" :title="`Load on deck ${LETTERS[i]}`" :aria-label="`Load on deck ${LETTERS[i]}`" @click.stop="load(i, row)">{{ LETTERS[i] }}</button></template>
+          <template v-if="!(inLine && ui.isMobile)"><button v-for="i in myDecks" :key="i" class="to" :style="{ '--dk': COLORS[i] }" :title="`Load on deck ${LETTERS[i]}`" :aria-label="`Load on deck ${LETTERS[i]}`" @click.stop="load(i, row)">{{ LETTERS[i] }}</button></template>
           <button class="icon-btn add" title="Add to playlist" :aria-label="`Add ${row.track.title} to a playlist`" @click.stop="pickPlaylist([row.track])"><Icon name="plus-circle" :size="18" /></button>
           <button v-if="inLine" class="icon-btn" title="Remove from the queue" :aria-label="`Remove ${row.track.title} from the queue`" @click.stop="removeFromLine(row.key)"><Icon name="close" :size="16" /></button>
           <button class="icon-btn" aria-label="More" @click.stop="menu($event, row)"><Icon name="more" :size="16" /></button>
@@ -213,6 +221,7 @@ function load(i, row) {
       <p v-else-if="busy" class="note"><span class="spinner"></span> Searching…</p>
       <p v-else-if="problem" class="note">{{ problem }}</p>
       <p v-else-if="!rows.length" class="note">{{ from === 'line' ? (dj.seed ? 'More songs are added as soon as they are found.' : 'Choose a song and a queue with its vibe is made.') : from === 'search' ? 'No songs found.' : 'Search for a song to start with.' }}</p>
+      <p v-else-if="alone" class="note">{{ here.length ? "You're offline. The songs on this device keep the music going." : "You're offline, and there are no songs on this device yet. Download some to mix them anywhere." }}</p>
       <p v-else-if="inLine" class="note">{{ plural(dj.line.length, 'song') }} waiting. New ones are added as these play, so the music never ends.</p>
     </div>
     <div v-if="drag?.out" class="ghost ellipsis" :style="{ left: `${drag.x}px`, top: `${drag.y}px` }">{{ dj.line.find((x) => x.key === drag.key)?.track.title }}</div>
@@ -307,6 +316,9 @@ function load(i, row) {
   width: 34px;
   height: 34px;
   flex: none;
+}
+.cannot {
+  opacity: 0.4;
 }
 .moves {
   user-select: none;

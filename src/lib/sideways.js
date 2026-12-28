@@ -8,7 +8,7 @@ export const flat = ref(mq.matches);
 mq.addEventListener('change', (e) => (flat.value = e.matches));
 
 /** A phone or tablet held upright. */
-const up = window.matchMedia('(orientation: portrait) and (max-width: 899px) and (pointer: coarse)');
+const up = window.matchMedia('(orientation: portrait) and (max-width: 1400px) and (pointer: coarse)');
 export const upright = ref(up.matches);
 up.addEventListener('change', (e) => (upright.value = e.matches));
 
@@ -38,3 +38,18 @@ export function standUp() {
   if (filled && document.fullscreenElement) document.exitFullscreen().catch(() => {});
   filled = false;
 }
+
+let lock = null;
+let awake = false;
+/** Keeps the screen on (nobody taps it for a while, but the decks must stay in sight). The app does it by itself. */
+export async function stayAwake(on) {
+  awake = on;
+  if (!on) {
+    lock?.release().catch(() => {});
+    lock = null;
+    return;
+  }
+  lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  if (!awake) stayAwake(false);
+}
+document.addEventListener('visibilitychange', () => !document.hidden && awake && stayAwake(true)); // (it ends when the page is hidden)

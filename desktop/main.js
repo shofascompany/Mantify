@@ -11,6 +11,8 @@ const PORT = Number(process.env.MANTIFY_PORT) || 47620; // always the same: the 
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const LINKS = ['com.mantify.app', 'mantify-playlists']; // a browser sends a login back with these
 if (process.env.MANTIFY_USER_DATA) app.setPath('userData', process.env.MANTIFY_USER_DATA); // (for tests)
+// A phone that is a DJ controller connects straight to this computer: it has to be told the real address on the Wi-Fi.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 const HOME = path.join(app.getPath('userData'), 'server');
 const LOG = path.join(HOME, 'server.log');
 const PROGRAMS = app.isPackaged ? path.join(process.resourcesPath, 'programs') : path.join(HERE, 'programs');

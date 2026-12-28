@@ -1,8 +1,9 @@
 <script setup>
 // How the Auto DJ works: how much it does, how it mixes and how long songs stay.
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import { dj, STYLES, FEELS, LENGTHS, setFeel } from '../../store/dj.js';
+import { dj, STYLES, FEELS, LENGTHS, setFeel, setDj } from '../../store/djBoard.js';
 
+defineProps({ inline: { type: Boolean, default: false } }); // part of a page, not a card over it
 const emit = defineEmits(['close']);
 const groups = computed(() => {
   const out = {};
@@ -24,32 +25,32 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="el" class="how" aria-label="Auto DJ settings">
+  <section ref="el" class="how" :class="{ inline }" aria-label="Auto DJ settings">
     <h3>How much it does</h3>
     <div class="seg" role="radiogroup" aria-label="How much the Auto DJ does">
       <button v-for="([name, about], k) in FEELS" :key="k" role="radio" :aria-checked="dj.feel === k" :class="{ on: dj.feel === k }" :title="about" @click="setFeel(k)">{{ name }}</button>
     </div>
     <div class="seg">
-      <button role="switch" :aria-checked="dj.sounds" :class="{ on: dj.sounds }" title="Risers, crashes, rolls and other sounds in the mixes" @click="dj.sounds = !dj.sounds">Sounds</button>
-      <button role="switch" :aria-checked="dj.voice" :class="{ on: dj.voice }" title="A shout now and then" @click="dj.voice = !dj.voice">Shouts</button>
+      <button role="switch" :aria-checked="dj.sounds" :class="{ on: dj.sounds }" title="Risers, crashes, rolls and other sounds in the mixes" @click="setDj('sounds', !dj.sounds)">Sounds</button>
+      <button role="switch" :aria-checked="dj.voice" :class="{ on: dj.voice }" title="A shout now and then" @click="setDj('voice', !dj.voice)">Shouts</button>
     </div>
     <h3>When it changes songs</h3>
     <div class="seg" role="radiogroup" aria-label="How much of each song">
-      <button v-for="([name, about], k) in LENGTHS" :key="k" role="radio" :aria-checked="dj.length === k" :class="{ on: dj.length === k }" :title="about" @click="dj.length = k">{{ name }}</button>
+      <button v-for="([name, about], k) in LENGTHS" :key="k" role="radio" :aria-checked="dj.length === k" :class="{ on: dj.length === k }" :title="about" @click="setDj('length', k)">{{ name }}</button>
     </div>
     <h3>Transition</h3>
     <div role="radiogroup" aria-label="How songs are mixed">
       <template v-for="(list, group) in groups" :key="group">
         <h4 v-if="group">{{ group }}</h4>
         <div class="styles">
-          <button v-for="[k, name, about] in list" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="dj.style = k">{{ name }}</button>
+          <button v-for="[k, name, about] in list" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="setDj('style', k)">{{ name }}</button>
         </div>
       </template>
       <p class="about">{{ STYLES[dj.style][1] }}.</p>
     </div>
     <h3>Length of a transition</h3>
     <div class="seg" role="radiogroup" aria-label="Length of a transition">
-      <button v-for="(name, n) in BARS" :key="n" role="radio" :aria-checked="dj.bars === +n" :class="{ on: dj.bars === +n }" @click="dj.bars = +n">{{ name }}</button>
+      <button v-for="(name, n) in BARS" :key="n" role="radio" :aria-checked="dj.bars === +n" :class="{ on: dj.bars === +n }" @click="setDj('bars', +n)">{{ name }}</button>
     </div>
   </section>
 </template>
@@ -67,6 +68,18 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: #242428;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
+}
+/* (after the card's own rules) */
+.how.inline {
+  max-height: none;
+  overflow: visible;
+  position: static;
+  width: 100%;
+  max-height: none;
+  height: 100%;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
 }
 h3 {
   margin: 14px 0 8px;

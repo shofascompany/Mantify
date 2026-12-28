@@ -2,7 +2,7 @@
 // What the Auto DJ is doing, and going on to the next song right now.
 import { computed } from 'vue';
 import Icon from '../Icon.vue';
-import { dj, STYLES, mixNow } from '../../store/dj.js';
+import { dj, STYLES, mixNow } from '../../store/djBoard.js';
 import { formatTime } from '../../lib/format.js';
 import { COLORS } from './hands.js';
 

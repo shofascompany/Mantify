@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.SystemClock;
 import android.util.Base64;
+import android.view.WindowManager;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -93,7 +94,7 @@ public class MediaPlugin extends Plugin {
         call.resolve();
     }
 
-    /** { on }: the screen lies on its side with the system bars hidden (the DJ page), or is as it was. */
+    /** { on }: the screen lies on its side, stays on, and has no system bars (the DJ page), or is as it was. */
     @PluginMethod
     public void sideways(PluginCall call) {
         final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
@@ -106,8 +107,10 @@ public class MediaPlugin extends Plugin {
                 if (on) {
                     bars.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                     bars.hide(WindowInsetsCompat.Type.systemBars());
+                    activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } else {
                     bars.show(WindowInsetsCompat.Type.systemBars());
+                    activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 }
             });
         call.resolve();

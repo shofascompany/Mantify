@@ -1,6 +1,6 @@
 // Shared by the parts of the DJ page: drawing in step with the screen, scratching, and dragging songs.
 import { onMounted, onBeforeUnmount, ref } from 'vue';
-import { hand, letRollsGo } from '../../store/dj.js';
+import { hand, letRollsGo } from '../../store/djBoard.js';
 import { FX } from '../../lib/djEngine.js';
 
 /** The two decks' colours. */

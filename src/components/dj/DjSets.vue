@@ -4,7 +4,7 @@
 import { ref, computed } from 'vue';
 import Icon from '../Icon.vue';
 import CoverArt from '../CoverArt.vue';
-import { dj, startSet, startQueue, addToLine } from '../../store/dj.js';
+import { dj, startSet, startQueue, addToLine } from '../../store/djBoard.js';
 import { resolveTrack } from '../../store/library.js';
 import { pickPlaylist } from '../../store/ui.js';
 import { formatTime } from '../../lib/format.js';

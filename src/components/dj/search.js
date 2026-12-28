@@ -1,6 +1,8 @@
 // Searching the whole catalog while you type (the DJ page's song list and sets).
 import { ref, watch, onBeforeUnmount } from 'vue';
 import { searchCatalog } from '../../store/catalog.js';
+import { cutOff, songsHere, dj } from '../../store/djBoard.js';
+import { norm } from '../../store/songs.js';
 
 /** q: ref with the text. started: called when a search begins. -> { found, busy, problem } */
 export function useSongSearch(q, started = () => {}) {
@@ -19,6 +21,13 @@ export function useSongSearch(q, started = () => {}) {
       return;
     }
     started();
+    if (!dj.away && cutOff()) {
+      // Without a connection: the songs on this device.
+      const words = norm(text).split(' ').filter(Boolean);
+      found.value = songsHere().filter((t) => words.every((w) => norm(`${t.title} ${t.artist} ${t.album || ''}`).includes(w)));
+      busy.value = false;
+      return;
+    }
     busy.value = true;
     timer = setTimeout(async () => {
       try {

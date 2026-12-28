@@ -3,7 +3,7 @@
 // song, or on to another part. Drag them, tap one to change it, or add your own.
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
 import Icon from '../Icon.vue';
-import { dj, seekDeck, addPoint, setPoint, setStart, toStart, dropPoint, barOf, live, STYLES } from '../../store/dj.js';
+import { dj, seekDeck, addPoint, setPoint, setStart, toStart, dropPoint, barOf, live, STYLES } from '../../store/djBoard.js';
 import { formatTime } from '../../lib/format.js';
 import { sharp, COLORS } from './hands.js';
 

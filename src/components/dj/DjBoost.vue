@@ -2,7 +2,7 @@
 // The boosters: more or less bass, warmth, vocals, treble and loudness, for one deck or both. They stay for every song.
 import { ref, computed } from 'vue';
 import RangeSlider from '../RangeSlider.vue';
-import { dj, setBoost, setBoostBoth } from '../../store/dj.js';
+import { dj, setBoost, setBoostBoth, setDj, myDecks } from '../../store/djBoard.js';
 import { BOOSTS } from '../../lib/djEngine.js';
 import { COLORS, LETTERS } from './hands.js';
 
@@ -21,12 +21,12 @@ const READY = {
   'Small speaker': { bass: -0.35, warm: 0.45, voice: 0.4 },
   'Late night': { bass: -0.55, voice: 0.3, loud: -0.4 },
 };
-const deck = ref(dj.front);
+const deck = ref(myDecks.value.includes(dj.front) ? dj.front : myDecks.value[0]);
 const which = computed(() => (dj.boostBoth ? 2 : deck.value));
 const values = computed(() => dj.boost[deck.value]);
 function pick(i) {
   if (i === 2) return setBoostBoth(true, deck.value);
-  dj.boostBoth = false;
+  setDj('boostBoth', false);
   deck.value = i;
 }
 const same = (p) => Object.keys(BOOSTS).every((k) => Math.abs((p[k] || 0) - values.value[k]) < 0.01);
@@ -40,7 +40,7 @@ const near = (v) => (Math.abs(v) < 0.04 ? 0 : v); // the middle is easy to find
 <template>
   <section class="boost" aria-label="Boosters" :style="{ '--dk': which === 2 ? '#fff' : COLORS[deck] }">
     <div class="which" role="radiogroup" aria-label="Which deck">
-      <button v-for="i in [2, 0, 1]" :key="i" role="radio" :aria-checked="which === i" :class="{ on: which === i }" :style="{ '--dk': i === 2 ? '#fff' : COLORS[i] }" @click="pick(i)">{{ i === 2 ? 'Both decks' : `Deck ${LETTERS[i]}` }}</button>
+      <button v-for="i in [2, ...myDecks]" :key="i" role="radio" :aria-checked="which === i" :class="{ on: which === i }" :style="{ '--dk': i === 2 ? '#fff' : COLORS[i] }" @click="pick(i)">{{ i === 2 ? 'Both decks' : `Deck ${LETTERS[i]}` }}</button>
     </div>
     <div class="ready" aria-label="Ready-made">
       <button v-for="(p, name) in READY" :key="name" :class="{ on: same(p) }" @click="setBoost(deck, { ...NONE, ...p })">{{ name }}</button>

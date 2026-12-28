@@ -39,12 +39,26 @@ export const beats = reactive({
 });
 watch(
   () => [beats.name, beats.loud, beats.swing, beats.bpm, beats.grid],
-  () => localStorage.setItem(KEY, JSON.stringify({ name: beats.name, grid: beats.grid, loud: beats.loud, swing: beats.swing, bpm: beats.bpm })),
+  () => dj.away || localStorage.setItem(KEY, JSON.stringify({ name: beats.name, grid: beats.grid, loud: beats.loud, swing: beats.swing, bpm: beats.bpm })),
   { deep: true },
 );
 
+/** After showing another device's beats: this one's own again. */
+export function reload() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY)) || {};
+    Object.assign(beats, { on: false, step: -1, name: s.name || 'Amapiano', grid: s.grid || parse(PATTERNS.Amapiano), loud: s.loud ?? 0.8, swing: s.swing ?? 0, bpm: s.bpm ?? 112 });
+  } catch {
+    // unreadable: it stays as it is
+  }
+}
+
 watch(() => beats.on, (on) => (dj.drumming = on)); // the Auto DJ leaves the drums to you
 
+/** Its knobs: loud, swing, bpm. */
+export function setBeat(k, v) {
+  if (['loud', 'swing', 'bpm'].includes(k)) beats[k] = v;
+}
 export function choosePattern(name) {
   beats.name = name;
   beats.grid = parse(PATTERNS[name]);
@@ -73,7 +87,7 @@ let start = 0;
 let last = null; // the last step that was sent off
 const AHEAD = 0.3; // seconds: steps are sent to the audio thread this early, so they land exactly
 onTick(() => {
-  if (!beats.on) return;
+  if (!beats.on || dj.away) return;
   const now = engineNow();
   const song = beatNow();
   const len = song?.len || 60 / beats.bpm;

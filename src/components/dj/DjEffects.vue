@@ -1,16 +1,17 @@
 <script setup>
 // Every effect, for one deck at a time or both: three at once per deck, and a touch pad that works a filter
 // and an effect with one finger.
-import { ref, computed } from 'vue';
+import { ref, computed, watch } from 'vue';
 import Icon from '../Icon.vue';
 import DjKnob from './DjKnob.vue';
-import { dj, setEffect, setSlot, setAmount, setKnob, scratch } from '../../store/dj.js';
+import { dj, setEffect, setSlot, setAmount, setKnob, scratch, myDecks } from '../../store/djBoard.js';
 import { FX, FX_GROUPS, EFFECT_NAMES, SCRATCHES } from '../../lib/djEngine.js';
 import { COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
 const groups = Object.entries(FX_GROUPS).map(([key, name]) => ({ key, name, hue: HUES[key], list: Object.keys(FX).filter((k) => FX[k][1] === key) }));
 
-const deck = ref(dj.front);
+const deck = ref(myDecks.value.includes(dj.front) ? dj.front : myDecks.value[0]);
+watch(myDecks, (list) => list.length < 2 && (deck.value = list[0])); // (two boards: each its own deck)
 const targets = computed(() => (deck.value === 2 ? [0, 1] : [deck.value]));
 const has = (k) => targets.value.some((i) => dj.decks[i].fxs.some((f) => f.type === k));
 // Hold: only while the finger is down. Stay: until it's tapped again.
@@ -63,7 +64,7 @@ function lift() {
 <template>
   <section class="fx" aria-label="Effects">
     <div class="left">
-      <div class="which" role="radiogroup" aria-label="Which deck">
+      <div v-if="myDecks.length > 1" class="which" role="radiogroup" aria-label="Which deck">
         <button v-for="i in [0, 1]" :key="i" role="radio" :aria-checked="deck === i" :class="{ on: deck === i }" :style="{ '--dk': COLORS[i] }" @click="deck = i">Deck {{ LETTERS[i] }}</button>
         <button role="radio" :aria-checked="deck === 2" :class="{ on: deck === 2 }" style="--dk: #fff" @click="deck = 2">Both</button>
       </div>
@@ -295,7 +296,19 @@ select {
   color: #000;
   box-shadow: 0 0 16px color-mix(in srgb, var(--h) 40%, transparent);
 }
-@media (max-width: 899px) {
+@media (max-height: 500px) and (orientation: landscape) {
+  .slot {
+    padding: 6px 4px;
+    gap: 2px;
+  }
+  .pad {
+    min-height: 96px;
+  }
+  .how span {
+    display: none;
+  }
+}
+@media (max-width: 899px) and (min-height: 501px) {
   .fx {
     display: block;
     overflow-y: auto;

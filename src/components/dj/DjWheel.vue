@@ -2,7 +2,7 @@
 // The record: turns with the song, and you can grab it to scratch.
 import { ref, computed } from 'vue';
 import CoverArt from '../CoverArt.vue';
-import { dj, seen } from '../../store/dj.js';
+import { dj, seen } from '../../store/djBoard.js';
 import { useFrames, useScratch, COLORS } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true } });

@@ -7,7 +7,6 @@ import { useRouter, onBeforeRouteLeave } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import CoverArt from '../components/CoverArt.vue';
 import RangeSlider from '../components/RangeSlider.vue';
-import LyricsPanel from '../components/LyricsPanel.vue';
 import DjWave from '../components/dj/DjWave.vue';
 import DjDeck from '../components/dj/DjDeck.vue';
 import DjMixer from '../components/dj/DjMixer.vue';
@@ -20,13 +19,14 @@ import DjSets from '../components/dj/DjSets.vue';
 import DjEffects from '../components/dj/DjEffects.vue';
 import DjBeats from '../components/dj/DjBeats.vue';
 import DjBoost from '../components/dj/DjBoost.vue';
-import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setCurve, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, addPoint, dropPoint, barOf } from '../store/dj.js';
-import { stopBeats } from '../store/djBeats.js';
+import DjWords from '../components/dj/DjWords.vue';
+import DjBoards from '../components/dj/DjBoards.vue';
+import { dj, enterDj, leaveDj, keepDj, djEmpty, setCross, setCurve, setMaster, toggleRecording, toggleMix, toggleDeck, mixNow, hotCue, seekDeck, setAuto, letRollsGo, setDj, stopBeats } from '../store/djBoard.js';
+import { deskOpen } from '../store/boards.js';
 import { ui, toast } from '../store/ui.js';
 import { formatTime } from '../lib/format.js';
 import { COLORS, LETTERS } from '../components/dj/hands.js';
 import { flat, upright, canTurn, lieDown, standUp } from '../lib/sideways.js';
-import { lyricsOf } from '../store/lyrics.js';
 
 const router = useRouter();
 const phone = computed(() => ui.isMobile || flat.value);
@@ -68,34 +68,11 @@ const playing = computed(() => dj.decks.find((d, i) => d.playing && i === dj.fro
 // Mixing by the lyrics: the same as choosing Word match in the Auto DJ's settings.
 const byWords = computed(() => dj.style === 'words');
 function toggleWords() {
-  dj.style = byWords.value ? 'smart' : 'words';
+  setDj('style', byWords.value ? 'smart' : 'words');
   if (!byWords.value) toast('The DJ chooses the transitions again');
   else toast(dj.auto ? 'The next songs come in on matching lyrics, when they share a word' : 'Switch on the Auto DJ to mix by matching lyrics');
 }
 
-// The words: choose a line, and the next song comes in after it.
-const lines = computed(() => {
-  const l = lyricsOf(dj.decks[words.value].track);
-  return l.synced ? l.lines : [];
-});
-const endOf = (n) => Math.min(lines.value[n + 1]?.t ?? Infinity, lines.value[n].t + 7);
-const pointAt = (n) => dj.decks[words.value].points.find((p) => p.go === 'next' && Math.abs(p.t - endOf(n)) <= barOf(words.value) / 2 + 0.01);
-const marked = computed(() => {
-  // (short lines: a point belongs to the one that ends closest to it)
-  const out = [];
-  for (const p of dj.decks[words.value].points) {
-    if (p.go !== 'next') continue;
-    let best = -1;
-    lines.value.forEach((_, n) => (best < 0 || Math.abs(endOf(n) - p.t) < Math.abs(endOf(best) - p.t)) && (best = n));
-    if (best >= 0 && Math.abs(endOf(best) - p.t) <= barOf(words.value)) out.push(best);
-  }
-  return out;
-});
-function markLine(n) {
-  const p = marked.value.includes(n) && dj.decks[words.value].points.filter((x) => x.go === 'next').sort((a, b) => Math.abs(a.t - endOf(n)) - Math.abs(b.t - endOf(n)))[0];
-  if (p || pointAt(n)) dropPoint(words.value, (p || pointAt(n)).id);
-  else addPoint(words.value, endOf(n));
-}
 function showQueue() {
   open(phone.value ? 'songs' : 'decks');
   nextTick(seeQueue);
@@ -184,6 +161,7 @@ onMounted(() => {
   window.addEventListener('pagehide', keepDj);
   lieDown();
   enterDj();
+  deskOpen(true);
 });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', hush);
@@ -192,6 +170,7 @@ onBeforeUnmount(() => {
   clearInterval(timer);
   stopBeats();
   standUp();
+  deskOpen(false);
   leaveDj(remember);
 });
 </script>
@@ -220,6 +199,7 @@ onBeforeUnmount(() => {
           <button class="flag" role="switch" :aria-checked="dj.auto" title="Mixes, effects and knobs by itself" @click="setAuto(!dj.auto)"><Icon name="sparkle" :size="14" /> Auto DJ</button>
           <button class="flag pilot-set" aria-label="Auto DJ settings" title="Auto DJ settings" :aria-expanded="how" @click="how = !how"><Icon name="chevron-down" :size="14" /></button>
         </div>
+        <DjBoards />
         <button class="flag rec" :class="{ on: dj.recording }" :aria-label="dj.recording ? 'Stop recording and save it' : 'Record this mix'" :title="dj.recording ? 'Stop recording and save it' : 'Record this mix'" @click="toggleRecording"><i></i><span>{{ dj.recording ? recorded : 'Record' }}</span></button>
         <label class="vol desk" title="Volume of the mix"><Icon name="volume" :size="16" /><RangeSlider live :model-value="dj.master" label="Volume of the mix" @update:model-value="setMaster" /></label>
       </div>
@@ -303,18 +283,7 @@ onBeforeUnmount(() => {
           </section>
         </div>
 
-        <p v-else-if="shownMode === 'lyrics' && !dj.decks[words].track" class="error">The words show here once a song is on a deck.</p>
-        <div v-else-if="shownMode === 'lyrics'" class="words">
-          <div class="words-head">
-            <CoverArt v-if="dj.decks[words].track" :track="dj.decks[words].track" class="words-cover" />
-            <div class="words-names">
-              <b class="ellipsis">{{ dj.decks[words].track?.title }}</b>
-              <span class="ellipsis">{{ dj.decks[words].track?.artist }}</span>
-            </div>
-          </div>
-          <p v-if="lines.length" class="words-tip">Tap <Icon name="next" :size="12" /> next to a line, and the next song comes in after those words.</p>
-          <LyricsPanel big markable :marked="marked" :track="dj.decks[words].track" :time="dj.decks[words].pos" @seek="seekDeck(words, $event)" @mark="markLine" />
-        </div>
+        <DjWords v-else-if="shownMode === 'lyrics'" :deck="words" />
 
         <DjSongList v-else class="s-list" />
       </main>
@@ -327,7 +296,7 @@ onBeforeUnmount(() => {
         <button class="end" :style="{ '--dk': COLORS[1] }" title="All deck B" @click="setCross(1)">B</button>
         <div class="side-r desk">
           <button class="flag" :class="{ on: dj.curve === 'sharp' }" title="Both decks stay loud until the very end, for cuts and scratches" @click="setCurve(dj.curve === 'sharp' ? 'smooth' : 'sharp')">Sharp</button>
-          <button class="flag" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="dj.quantize = !dj.quantize">On beat</button>
+          <button class="flag" :class="{ on: dj.quantize }" title="Jumps, marks and loops land on the beat" @click="setDj('quantize', !dj.quantize)">On beat</button>
           <button class="flag" :class="{ on: byWords }" role="switch" :aria-checked="byWords" title="The Auto DJ goes over into the next song on a word both songs sing" @click="toggleWords"><Icon name="lyrics" :size="14" /> Match lyrics</button>
         </div>
         <button v-if="phone" class="flag by-words" :class="{ on: byWords }" role="switch" :aria-checked="byWords" aria-label="Match lyrics" title="Match lyrics" @click="toggleWords"><Icon name="lyrics" :size="16" /> Lyrics</button>
@@ -576,18 +545,17 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.08);
 }
+.words-names {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.words-names span {
+  color: var(--muted);
+}
 .stand-cover {
   width: 48px;
   flex: none;
-}
-.words-tip {
-  margin: 0;
-  font-size: 13px;
-  color: var(--muted);
-}
-.words-tip .icon {
-  display: inline;
-  vertical-align: -1px;
 }
 .back {
   width: 40px;
@@ -756,38 +724,6 @@ h1 {
   flex: 1;
   min-height: 0;
 }
-.words {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 820px;
-  margin: 0 auto;
-}
-.words-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.words-cover {
-  width: 56px;
-}
-.words-names {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.words-names b {
-  font-size: 18px;
-}
-.words-names span {
-  color: var(--muted);
-}
-.words .ly {
-  flex: 1;
-  height: auto;
-}
 .s-list {
   flex: 1;
 }
@@ -945,11 +881,6 @@ h1 {
   .side-play {
     height: 36px;
   }
-  .words {
-    max-width: none;
-    width: 100%;
-    padding: 0 12px;
-  }
   .cross {
     height: 48px;
   }
@@ -1026,23 +957,6 @@ h1 {
 }
 .flat .side :deep(.pad) {
   min-height: 30px;
-}
-.flat .words {
-  gap: 4px;
-  max-width: none;
-  width: 100%;
-  padding: 0 12px;
-}
-.flat .words-cover {
-  width: 32px;
-}
-.flat .words-names {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 8px;
-}
-.flat .words-names b {
-  font-size: 15px;
 }
 .flat .cross {
   height: 42px;

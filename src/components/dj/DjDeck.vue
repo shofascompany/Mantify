@@ -10,7 +10,7 @@ import DjWheel from './DjWheel.vue';
 import DjOverview from './DjOverview.vue';
 import DjPads from './DjPads.vue';
 import DjOutput from './DjOutput.vue';
-import { dj, bpmOf, toggleDeck, cueDeck, toggleSync, setKeylock, slideRate, setLoop, scaleLoop, loadDeck, ejectDeck, pauseDeck, setPitch, matchKey, keyOf } from '../../store/dj.js';
+import { dj, bpmOf, toggleDeck, cueDeck, toggleSync, setKeylock, slideRate, setLoop, scaleLoop, loadDeck, ejectDeck, pauseDeck, setPitch, matchKey, keyOf, setDj } from '../../store/djBoard.js';
 import { formatTime } from '../../lib/format.js';
 import { COLORS, LETTERS, dragged } from './hands.js';
 
@@ -26,10 +26,10 @@ const loopName = computed(() => {
 
 // A loop lets go by itself after so many rounds.
 const ROUNDS = [2, 4, 8, 0];
-const nextRounds = () => (dj.loopFor = ROUNDS[(ROUNDS.indexOf(dj.loopFor) + 1) % ROUNDS.length]);
+const nextRounds = () => setDj('loopFor', ROUNDS[(ROUNDS.indexOf(dj.loopFor) + 1) % ROUNDS.length]);
 
 const RANGES = [0.08, 0.16, 0.5];
-const nextRange = () => (dj.range = RANGES[(RANGES.indexOf(dj.range) + 1) % RANGES.length]);
+const nextRange = () => setDj('range', RANGES[(RANGES.indexOf(dj.range) + 1) % RANGES.length]);
 
 const over = ref(false);
 function drop() {
@@ -64,7 +64,7 @@ function drop() {
         <b>{{ keyOf(d) || '–' }}</b>
         <span>{{ d.pitch ? `${d.pitch > 0 ? '+' : ''}${d.pitch}` : d.info?.key || 'Key' }}</span>
       </div>
-      <DjOutput v-if="!dj.auto" :deck="deck" />
+      <DjOutput v-if="!dj.auto && !dj.away" :deck="deck" />
       <button v-if="d.track" class="icon-btn" title="Take the song off this deck" aria-label="Take the song off this deck" @click="ejectDeck(deck)"><Icon name="close" :size="14" /></button>
     </header>
 
@@ -370,7 +370,10 @@ function drop() {
     flex-direction: row-reverse;
   }
   .wheel {
-    width: min(24vh, 12vw);
+    width: auto;
+    height: 100%;
+    max-height: min(24vh, 12vw);
+    aspect-ratio: 1;
   }
   .tempo {
     width: 40px;
@@ -388,6 +391,11 @@ function drop() {
     flex: 1;
     justify-content: center;
     gap: 4px;
+  }
+  .loops {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .loops > * {
     flex: 1 0 auto;

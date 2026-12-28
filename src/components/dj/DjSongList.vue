@@ -76,12 +76,14 @@ const rows = computed(() => {
 const inLine = computed(() => from.value === 'line');
 const cannot = (row) => alone.value && !songHere(row.track);
 watch(alone, (off) => !off && from.value === 'here' && (from.value = dj.seed ? 'line' : 'recent'));
+// (whole numbers: the tempo glides after a mix, and the whole list would be drawn again on every step of it)
+const tempos = [0, 1].map((i) => computed(() => Math.round(bpmOf(dj.decks[i]))));
 /** How well it mixes with what plays now: 'good', 'ok' or ''. */
 function fit(t) {
-  const front = dj.decks[dj.front];
+  const bpm = tempos[dj.front].value;
   const info = djSongs[t.id];
-  if (!bpmOf(front) || !info) return '';
-  const cost = mixCost({ ...front.info, bpm: bpmOf(front) }, info);
+  if (!bpm || !info) return '';
+  const cost = mixCost({ ...dj.decks[dj.front].info, bpm }, info);
   return cost < 4.5 ? 'good' : cost < 9 ? 'ok' : '';
 }
 /** The songs on the decks, the one people hear first. */
@@ -171,7 +173,7 @@ function load(i, row) {
             <div class="ellipsis tt">{{ x.d.track.title }}</div>
             <div class="ellipsis ar"><b>{{ LETTERS[x.i] }} · {{ x.says }}</b> {{ x.d.track.artist }}</div>
           </div>
-          <span class="c">{{ bpmOf(x.d) ? Math.round(bpmOf(x.d)) : '–' }}</span>
+          <span class="c">{{ tempos[x.i].value || '–' }}</span>
           <span class="c">{{ x.d.info?.camelot || '–' }}</span>
           <span class="c len">{{ x.d.duration ? formatTime(x.d.duration) : '' }}</span>
           <span class="go">
@@ -308,6 +310,13 @@ function load(i, row) {
   padding: 4px 6px;
   border-radius: 6px;
   cursor: pointer;
+  /* (songs out of view aren't drawn) */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 38px;
+}
+.row.head,
+.row.lifted {
+  content-visibility: visible;
 }
 .row:not(.head):hover {
   background: rgba(255, 255, 255, 0.07);

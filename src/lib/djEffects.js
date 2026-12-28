@@ -29,22 +29,57 @@ const turnOf = (ctx, shape) =>
     for (let i = 0; i < 8000; i++) d[i] = SHAPES[shape](i / 8000);
     return b;
   });
-/** The sound of a room, made from fading noise. bright: how much treble survives (0..1). */
-const roomOf = (ctx, secs, fall, bright) =>
-  keep(ctx, `room:${secs}:${fall}:${bright}`, () => {
-    const n = Math.floor(ctx.sampleRate * secs);
-    const b = ctx.createBuffer(2, n, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const d = b.getChannelData(c);
-      let y = 0;
-      for (let i = 0; i < n; i++) {
-        y += (Math.random() * 2 - 1 - y) * (bright * (1 - (0.7 * i) / n));
-        d[i] = y * (1 - i / n) ** fall * Math.min(1, i / 60);
-      }
+/** The sound of a room, made from fading noise, a piece at a time. bright: how much treble survives (0..1). */
+function* making(ctx, secs, fall, bright) {
+  const n = Math.floor(ctx.sampleRate * secs);
+  const b = ctx.createBuffer(2, n, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = b.getChannelData(c);
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      if (i % 16384 === 16383) yield;
+      y += (Math.random() * 2 - 1 - y) * (bright * (1 - (0.7 * i) / n));
+      d[i] = y * (1 - i / n) ** fall * Math.min(1, i / 60);
     }
-    return b;
+  }
+  return b;
+}
+const roomName = (...room) => `room:${room.join(':')}`;
+const roomOf = (ctx, ...room) =>
+  keep(ctx, roomName(...room), () => {
+    const steps = making(ctx, ...room);
+    for (;;) {
+      const s = steps.next();
+      if (s.done) return s.value;
+    }
   });
+// Rooms that are free again. Giving a room to a new node is slow (the browser works through all of it), so one that
+// has rung out waits here for the next time.
+const free = new WeakMap(); // audio context -> { name: [node] }
+const freeRooms = (ctx, name) => {
+  if (!free.has(ctx)) free.set(ctx, {});
+  return (free.get(ctx)[name] ||= []);
+};
+function newRoom(ctx, room) {
+  const c = ctx.createConvolver();
+  c.buffer = roomOf(ctx, ...room);
+  return c;
+}
 const curveOf = (ctx, name, fn) => keep(ctx, `curve:${name}`, () => Float32Array.from({ length: 2049 }, (_, i) => fn((i - 1024) / 1024)));
+
+/** A filter that works its setting out a few hundred times a second. By itself it does so for every single sample, which
+ *  is most of the work the sound makes, and nobody hears the difference. */
+export function makeFilter(ctx) {
+  const f = ctx.createBiquadFilter();
+  for (const p of [f.frequency, f.detune, f.Q, f.gain]) {
+    try {
+      p.automationRate = 'k-rate';
+    } catch {
+      // an older browser: it stays as it is
+    }
+  }
+  return f;
+}
 
 /** The parts an effect is made of. */
 function kit(ctx, input, out, dry, when) {
@@ -64,7 +99,7 @@ function kit(ctx, input, out, dry, when) {
       return g;
     },
     filter(type, hz, q = 0.7, db = 0) {
-      const f = ctx.createBiquadFilter();
+      const f = makeFilter(ctx);
       f.type = type;
       f.frequency.value = hz;
       f.Q.value = q;
@@ -82,8 +117,10 @@ function kit(ctx, input, out, dry, when) {
       return s;
     },
     room(secs, fall = 2.6, bright = 0.6) {
-      const c = ctx.createConvolver();
-      c.buffer = roomOf(ctx, secs, fall, bright);
+      const room = [secs, fall, bright];
+      const waiting = freeRooms(ctx, roomName(...room));
+      const c = waiting.pop() || newRoom(ctx, room);
+      stops.push(() => (c.disconnect(), waiting.length < 2 && waiting.push(c)));
       return c;
     },
     pan(v = 0) {
@@ -114,7 +151,11 @@ function kit(ctx, input, out, dry, when) {
     },
     /** Connects in a row. */
     row(...nodes) {
-      for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+      for (let i = 1; i < nodes.length; i++) {
+        nodes[i - 1].connect(nodes[i]);
+        // (a room is used again: nothing old may stay plugged into it)
+        if (nodes[i] instanceof ConvolverNode) stops.push(() => nodes[i - 1].disconnect(nodes[i]));
+      }
       return nodes.at(-1);
     },
   };
@@ -493,13 +534,21 @@ export const EFFECT_NAMES = Object.fromEntries(Object.entries(FX).map(([k, [name
  */
 /** The big rooms take a moment to make: do it before anybody needs them, or the first one would hold everything up. */
 export async function warmUp(ctx) {
-  const slot = makeSlot(ctx);
-  for (const type of ['reverb', 'hall', 'wash', 'shimmer', 'dub']) {
-    if (!FX[type]) continue;
-    await new Promise((r) => setTimeout(r, 400));
-    slot.set(type, 0, 0.5);
+  const rest = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const room of [[2.6, 2.6, 0.6], [5, 2, 0.45], [5, 1.5, 0.7], [1.4, 3, 0.95], [5, 1.8, 0.8], [1.4, 3, 0.6]]) {
+    const name = roomName(...room);
+    const steps = making(ctx, ...room);
+    for (let s = steps.next(); ; s = steps.next()) {
+      if (s.done) {
+        keep(ctx, name, () => s.value);
+        break;
+      }
+      await rest(8);
+    }
+    await rest(150);
+    if (!freeRooms(ctx, name).length) freeRooms(ctx, name).push(newRoom(ctx, room));
+    await rest(150);
   }
-  slot.set('', 0);
 }
 export function makeSlot(ctx) {
   const node = () => ctx.createGain();

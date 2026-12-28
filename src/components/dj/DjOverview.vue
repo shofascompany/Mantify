@@ -13,7 +13,7 @@ const d = computed(() => dj.decks[props.deck]);
 const at = (t) => `${(t / (d.value.duration || 1)) * 100}%`;
 
 function draw() {
-  const s = sharp(canvas.value);
+  const s = sharp(canvas.value, true);
   if (!s || !d.value.info) return;
   const { g, w, h } = s;
   const { wave } = d.value.info;

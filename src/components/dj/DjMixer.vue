@@ -16,7 +16,9 @@ const held = [0, 0];
 useFrames(() => {
   for (const i of [0, 1]) {
     held[i] = Math.max(level(i), held[i] * 0.93);
-    if (bars[i]) bars[i].style.clipPath = `inset(${100 - Math.min(100, held[i] ** 0.6 * 100)}% 0 0 0)`;
+    if (held[i] < 0.0005) held[i] = 0;
+    const up = `translateY(-${Math.min(100, held[i] ** 0.6 * 100).toFixed(1)}%)`;
+    if (bars[i] && bars[i].style.transform !== up) bars[i].style.transform = up;
   }
 });
 </script>
@@ -32,7 +34,7 @@ useFrames(() => {
       </div>
       <div class="col">
         <div class="fade">
-          <span class="vu"><span :ref="(el) => (bars[i] = el)" class="lit"></span></span>
+          <span class="vu"><span class="lit"></span><span :ref="(el) => (bars[i] = el)" class="dark"></span></span>
           <RangeSlider vertical live :model-value="dj.decks[i].fader" :label="`Volume of deck ${LETTERS[i]}`" @update:model-value="setKnob(i, 'fader', $event)" />
         </div>
         <button class="voice" :class="{ on: dj.decks[i].vocal > 0 }" :style="{ '--dk': COLORS[i] }" title="Turns the singing down" @click="setKnob(i, 'vocal', dj.decks[i].vocal ? 0 : 1)">Less<br />vocals</button>
@@ -135,7 +137,12 @@ useFrames(() => {
   position: absolute;
   inset: 0;
   background: linear-gradient(0deg, #1ed760 0 62%, #ffd23e 62% 86%, #ff3b4e 86%);
-  clip-path: inset(100% 0 0 0);
+}
+.dark {
+  position: absolute;
+  inset: 0;
+  background: #2b2b2f;
+  will-change: transform;
 }
 .voice {
   width: 44px;

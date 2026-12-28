@@ -41,12 +41,25 @@ export function useFrames(fn) {
   onBeforeUnmount(() => drawers.delete(fn));
 }
 
-/** Makes a canvas as sharp as the screen. -> { g, w, h } in CSS pixels, or null while it has no size. */
-export function sharp(canvas) {
-  const w = canvas?.clientWidth;
-  const h = canvas?.clientHeight;
+// The size of each canvas, told when it changes: asking on every frame makes the browser lay out the page each time.
+const sizes = new WeakMap();
+const watcher = new ResizeObserver((list) => {
+  for (const { target } of list) sizes.set(target, [target.clientWidth, target.clientHeight]);
+});
+function sizeOf(canvas) {
+  if (!sizes.has(canvas)) {
+    sizes.set(canvas, [canvas.clientWidth, canvas.clientHeight]);
+    watcher.observe(canvas);
+  }
+  return sizes.get(canvas);
+}
+export const sharpness = () => Math.min(2, window.devicePixelRatio || 1);
+/** Makes a canvas as sharp as the screen. -> { g, w, h } in CSS pixels, or null while it has no size.
+ * measure: for something that is drawn only now and then. */
+export function sharp(canvas, measure = false) {
+  const [w, h] = !canvas ? [0, 0] : measure ? [canvas.clientWidth, canvas.clientHeight] : sizeOf(canvas);
   if (!w || !h) return null;
-  const k = Math.min(2, window.devicePixelRatio || 1);
+  const k = sharpness();
   if (canvas.width !== Math.round(w * k) || canvas.height !== Math.round(h * k)) {
     canvas.width = Math.round(w * k);
     canvas.height = Math.round(h * k);

@@ -240,9 +240,14 @@ async function work({ id, bytes, mono, rate, deck, study, most }) {
     if (bytes === null && !study) return self.postMessage({ id, info: null });
     const steps = analyzing(mono, own);
     for (;;) {
+      const began = performance.now();
       const s = steps.next();
-      if (s.done) return self.postMessage({ id, info: s.value }, [s.value.wave.buffer]);
-      await rest(3);
+      if (s.done) {
+        mono.buffer.transfer?.(0); // its memory is free again at once
+        return self.postMessage({ id, info: s.value }, [s.value.wave.buffer]);
+      }
+      // (a slow computer gets longer breaks: whatever plays always comes first)
+      await rest(Math.max(3, Math.min(60, (performance.now() - began) * 0.25)));
     }
   } catch (e) {
     self.postMessage({ id, error: String(e?.message || e), long: Boolean(e?.long) });

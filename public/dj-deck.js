@@ -63,11 +63,18 @@ class Deck extends AudioWorkletProcessor {
     this.sent = 0;
   }
 
+  /** Takes the song off and gives its memory back at once (tens of megabytes): a full computer stands still. */
+  clear() {
+    const old = new Set([this.l, this.r]);
+    this.reset();
+    for (const x of old) x?.buffer.transfer?.(0);
+  }
+
   on(m) {
     if (m.seq) this.seq = m.seq;
     switch (m.type) {
       case 'load':
-        this.reset();
+        this.clear();
         this.l = m.left;
         this.r = m.right || m.left;
         this.length = this.l.length;
@@ -77,7 +84,7 @@ class Deck extends AudioWorkletProcessor {
         this.pitch = m.pitch || 1;
         break;
       case 'unload':
-        this.reset();
+        this.clear();
         break;
       case 'play':
         this.brake = this.spin = 0;
@@ -340,7 +347,8 @@ class Deck extends AudioWorkletProcessor {
       R[i] = b;
     }
     if (--this.sent <= 0) {
-      this.sent = 8;
+      // (about eleven times a second; while a hand, a brake or a new tempo changes the speed, four times as often)
+      this.sent = this.scratch || this.hand != null || this.brake || this.spin || this.start || this.cues || Math.abs(this.rate - this.speed) > 1e-5 ? 8 : 32;
       this.port.postMessage({ type: 'pos', pos: this.pos, at: currentTime + n / sampleRate, rate: this.scratch ? this.speed : this.rate, playing: this.playing, waiting: Boolean(this.start || (this.cues && !this.cues.back)), slip: this.slip, seq: this.seq });
     }
     return true;

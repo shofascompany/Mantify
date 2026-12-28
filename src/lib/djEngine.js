@@ -1,7 +1,7 @@
 // The DJ's sound: two decks (public/dj-deck.js, on the audio thread), each through its own equalizer,
 // filter, three effects (lib/djEffects.js) and fader, then the crossfader, the master volume and a limiter.
 // Plus the sampler, the spoken shouts and recording. The logic (what plays when) is in store/dj.js.
-import { makeSlot, warmUp } from './djEffects.js';
+import { makeSlot, makeFilter, warmUp } from './djEffects.js';
 export { EFFECT_NAMES, FX, FX_GROUPS } from './djEffects.js';
 
 const EQ_KILL = -42;
@@ -101,7 +101,7 @@ export async function createEngine() {
   function makeDeck() {
     const node = new AudioWorkletNode(ctx, 'dj-deck', { numberOfInputs: 0, outputChannelCount: [2] });
     const trim = gain();
-    const [low, mid, high, lp, hp] = Array.from({ length: 5 }, () => ctx.createBiquadFilter());
+    const [low, mid, high, lp, hp] = Array.from({ length: 5 }, () => makeFilter(ctx));
     low.type = 'lowshelf';
     low.frequency.value = 220;
     mid.type = 'peaking';
@@ -115,7 +115,7 @@ export async function createEngine() {
     hp.frequency.value = 12;
     // the boosters
     const boosts = [['bass', 'lowshelf', 110, 0.7], ['warm', 'peaking', 320, 0.7], ['voice', 'peaking', 2300, 0.7], ['treble', 'highshelf', 7000, 0.7]].map(([key, type, hz, q]) => {
-      const f = ctx.createBiquadFilter();
+      const f = makeFilter(ctx);
       f.type = type;
       f.frequency.value = hz;
       f.Q.value = q;

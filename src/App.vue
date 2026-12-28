@@ -110,7 +110,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed }">
+  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed, covered: ['dj', 'dj-board'].includes(route.name) }">
     <div class="ambient" :style="ambient" aria-hidden="true"></div>
     <TopBar class="top desktop-only" />
     <AppSidebar class="sidebar desktop-only" />
@@ -159,6 +159,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   overflow: hidden;
   background: var(--bg);
   isolation: isolate; /* keeps the ambient colour (z-index -1) above the page background */
+}
+/* The DJ page covers everything: what lies behind it is not drawn (blurred glass is a lot of work, all the time). */
+.app.covered > :is(.ambient, .top, .sidebar, .panel, .player) {
+  visibility: hidden;
 }
 .app.with-panel {
   grid-template-columns: 300px minmax(0, 1fr) 360px;

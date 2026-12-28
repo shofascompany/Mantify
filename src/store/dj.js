@@ -2419,7 +2419,7 @@ function tick() {
     else if (Math.abs(d.rate - 1) < 0.0002) {
       setRate(settling, 1);
       settling = null;
-    } else if (d.playing) setRate(settling, d.rate + Math.max(-0.0002, Math.min(0.0002, 1 - d.rate)));
+    } else if (d.playing && !(beat % 4)) setRate(settling, d.rate + Math.max(-0.0008, Math.min(0.0008, 1 - d.rate)));
   }
   for (const fn of ticks) fn();
   watchPoints();

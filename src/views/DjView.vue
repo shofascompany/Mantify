@@ -90,7 +90,7 @@ function phoneShow(n) {
   phoneDeck.value = n;
 }
 
-const glow = computed(() => ({ '--ca': dj.decks[0].track?.color || COLORS[0], '--cb': dj.decks[1].track?.color || COLORS[1], '--x': dj.cross }));
+const glow = computed(() => ({ '--ca': dj.decks[0].track?.color || COLORS[0], '--cb': dj.decks[1].track?.color || COLORS[1] }));
 
 const clock = ref(Date.now());
 const timer = setInterval(() => (clock.value = Date.now()), 500);
@@ -176,8 +176,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="dj" :class="[`m-${shownMode}`, { flat, phone, held: upright }]" :style="glow">
-    <div class="glow" aria-hidden="true"></div>
+  <div class="dj" :class="[`m-${shownMode}`, { flat, phone, held: upright }]">
+    <div class="glow" :style="glow" aria-hidden="true"></div>
     <header class="bar">
       <button class="icon-btn back" aria-label="Leave the DJ page" title="Leave the DJ page" @click="leave"><Icon name="chevron-left" :size="22" /></button>
       <h1 v-if="!phone"><Icon name="dj" :size="22" /><span>DJ</span></h1>
@@ -381,6 +381,7 @@ onBeforeUnmount(() => {
   z-index: -1;
   background: radial-gradient(60% 70% at 0% 30%, var(--ca), transparent 70%), radial-gradient(60% 70% at 100% 30%, var(--cb), transparent 70%);
   opacity: 0.2;
+  will-change: transform; /* (painted once, on its own) */
 }
 .dj {
   isolation: isolate;

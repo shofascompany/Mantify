@@ -21,9 +21,12 @@ function turned(e, last) {
 }
 const { held, on } = useScratch(() => props.deck, turned);
 
+let was = -1;
 useFrames(() => {
   if (!disc.value) return;
   const t = seen(props.deck);
+  if (t === was && !d.value.playing && ring.value.style.opacity === '0.3') return; // it stands still
+  was = t;
   disc.value.style.transform = `rotate(${((t / TURN) * 360) % 360}deg)`;
   // The rim lights up on every beat.
   const { info, playing } = d.value;
@@ -33,7 +36,7 @@ useFrames(() => {
 </script>
 
 <template>
-  <div class="wheel" :class="{ held, empty: !d.track }" :style="{ '--dk': COLORS[deck], '--p': d.duration ? d.pos / d.duration : 0 }" title="Drag to scratch" v-on="on">
+  <div class="wheel" :class="{ held, empty: !d.track }" :style="{ '--dk': COLORS[deck], '--p': d.duration ? Math.round((d.pos / d.duration) * 300) / 300 : 0 }" title="Drag to scratch" v-on="on">
     <span ref="ring" class="rim"></span>
     <span class="prog"></span>
     <div ref="disc" class="disc">
@@ -69,6 +72,7 @@ useFrames(() => {
 .rim {
   box-shadow: 0 0 22px color-mix(in srgb, var(--dk) 60%, transparent);
   opacity: 0.3;
+  will-change: opacity;
 }
 .prog {
   background: conic-gradient(var(--dk) calc(var(--p) * 360deg), rgba(255, 255, 255, 0.12) 0);

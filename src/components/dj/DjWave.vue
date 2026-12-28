@@ -5,7 +5,7 @@ import { ref, computed, watch } from 'vue';
 import { dj, seen, STYLES, beats } from '../../store/djBoard.js';
 import { lyricsOf, wantLyrics } from '../../store/lyrics.js';
 import { EFFECT_NAMES, BOOSTS } from '../../lib/djEngine.js';
-import { useFrames, useScratch, sharp, COLORS, LETTERS, HUES, hueOf } from './hands.js';
+import { useFrames, useScratch, sharp, sharpness, COLORS, LETTERS, HUES, hueOf } from './hands.js';
 
 const props = defineProps({ deck: { type: Number, required: true }, still: { type: Boolean, default: false } }); // still: only to look at
 const canvas = ref(null);
@@ -83,7 +83,62 @@ const { held, on } = useScratch(
   (e, last) => ((last.x - e.clientX) / SECOND) * dj.decks[props.deck].rate,
 );
 
+// The wave itself is drawn once, in pieces of some seconds, and then only moved along: hundreds of little bars on
+// every frame are too much for a small computer.
+const PIECE = 6; // seconds of the song
+const pieces = new Map(); // number -> canvas, the last used at the end
+let drawnFor = [];
+function pieceOf(n, wave, waveRate, height, room) {
+  const k = sharpness();
+  const now = [wave, height, k];
+  if (now.some((v, i) => v !== drawnFor[i])) {
+    pieces.clear();
+    drawnFor = now;
+  }
+  let c = pieces.get(n);
+  if (c) {
+    pieces.delete(n);
+    pieces.set(n, c);
+    return c;
+  }
+  // (the one that is needed least gives its canvas away)
+  if (pieces.size >= room) {
+    const [old] = pieces.keys();
+    c = pieces.get(old);
+    pieces.delete(old);
+  } else c = document.createElement('canvas');
+  c.width = Math.round(PIECE * SECOND * k);
+  c.height = Math.max(1, Math.round(height * k));
+  const g = c.getContext('2d');
+  g.setTransform(c.width / (PIECE * SECOND), 0, 0, c.height / height, 0, 0);
+  const step = Math.max(1, Math.round((waveRate * 2) / SECOND));
+  const width = Math.max(1, (step / waveRate) * SECOND - 0.6);
+  const first = n * PIECE * waveRate;
+  const last = Math.min(wave.length / 3, first + PIECE * waveRate);
+  for (let band = 0; band < 3; band++) {
+    g.fillStyle = TINTS[props.deck][band];
+    g.beginPath();
+    const scale = [0.96, 0.7, 0.42][band] * (height / 2);
+    for (let at = first; at < last; at += step) {
+      let v = 0;
+      for (let j = 0; j < step; j++) v = Math.max(v, wave[(at + j) * 3 + band] || 0);
+      const y = (v / 255) * scale;
+      if (y > 0.4) g.rect(((at - first) / waveRate) * SECOND, height / 2 - y, width, y * 2);
+    }
+    g.fill();
+  }
+  pieces.set(n, c);
+  return c;
+}
+
+let drawnPos = -1;
+let drawnAt = 0;
 useFrames(() => {
+  // Standing still: a few times a second is enough, for marks and knobs that change.
+  const stands = seen(props.deck);
+  if (stands === drawnPos && performance.now() - drawnAt < 200) return;
+  drawnPos = stands;
+  drawnAt = performance.now();
   const s = sharp(canvas.value);
   if (!s) return;
   const { g, w, h } = s;
@@ -125,21 +180,10 @@ useFrames(() => {
     g.fillRect(x(t), 0, 1, h);
   }
   // the wave
-  const step = Math.max(1, Math.round((waveRate * 2) / pps));
-  const width = Math.max(1, (step / waveRate) * pps - 0.6);
-  const first = Math.max(0, Math.floor((from * waveRate) / step) * step);
-  const last = Math.min(wave.length / 3, until * waveRate);
-  for (let band = 0; band < 3; band++) {
-    g.fillStyle = TINTS[props.deck][band];
-    g.beginPath();
-    const scale = [0.96, 0.7, 0.42][band] * half;
-    for (let c = first; c < last; c += step) {
-      let v = 0;
-      for (let k = 0; k < step; k++) v = Math.max(v, wave[(c + k) * 3 + band] || 0);
-      const y = (v / 255) * scale;
-      if (y > 0.4) g.rect(x(c / waveRate), mid - y, width, y * 2);
-    }
-    g.fill();
+  if (wave.length) {
+    const end = Math.min(until, wave.length / 3 / waveRate);
+    const room = Math.max(6, Math.ceil((until - from) / PIECE) + 3); // more than fit on the screen at once
+    for (let n = Math.max(0, Math.floor(from / PIECE)); n * PIECE < end; n++) g.drawImage(pieceOf(n, wave, waveRate, h - top, room), x(n * PIECE), top, PIECE * pps, h - top);
   }
   // marks
   d.cues.forEach((t, n) => {

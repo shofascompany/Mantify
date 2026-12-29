@@ -21,6 +21,7 @@ import { lyricsOf, wantLyrics } from './lyrics.js';
 import { saveToDevice } from '../lib/media.js';
 import { similarVibe } from './vibe.js';
 import { artistNames, songKey } from './songs.js';
+import { PLAYS, ENDS, LEVELS, levelOf, writePads, choosePads, padName } from '../lib/djMoves.js';
 import { genreOf } from './genres.js';
 import { djSongs, loadDjSongs, rememberSong, tempoRatio, mixCost, keyDistance } from './djSongs.js';
 
@@ -33,6 +34,8 @@ const STUDY = SMALL ? 2 : 4; // songs listened to ahead, to pick the best next o
 const MOST = SMALL ? 600 : 900; // seconds: a longer "song" (an hour's mix) would fill the memory and stop the music
 
 /** How one song goes over into the next: name, what happens, the group it is listed in. */
+/** How a mix is called on the page. */
+export const mixName = (m) => (m?.style === 'pads' && m.pad ? padName(m.pad) : STYLES[m?.style]?.[0] || '');
 export const STYLES = {
   smart: ['DJ’s choice', 'Picks the best move for each pair of songs', ''],
   hook: ['Hook tease', 'The bass goes, the hook of the next song slips in bare, one beat of silence, and it lands', 'Showpieces'],
@@ -41,6 +44,7 @@ export const STYLES = {
   tempo: ['Tempo ride', 'The old song speeds up or slows down until the next one fits, however far apart they are', 'Showpieces'],
   fake: ['Fake drop', 'The next song drops, is taken away again, and then really drops', 'Showpieces'],
   cutup: ['Cut up', 'The hook of the next song is chopped up and drummed over the old one, then it runs', 'Showpieces'],
+  pads: ['Pad mix', 'A beat is drummed live from pieces of the songs, and the next song comes in out of it. Choose one below, or leave it to the DJ', 'Showpieces'],
   words: ['Word match', 'Leaves after a line, and comes in on a line with the same word in the next song', ''],
   blend: ['Long blend', 'Both songs play together and slowly trade places', 'Blends'],
   bass: ['Bass swap', 'The new song comes in without bass, then they switch', 'Blends'],
@@ -75,7 +79,7 @@ export const STYLES = {
 // both beats are heard at once
 const TOGETHER = ['blend', 'bass', 'turns', 'filter', 'drop', 'loop', 'eq', 'mashup', 'slide', 'chop', 'transform', 'juggle', 'tease', 'ride', 'steps', 'bumps', 'double', 'jet'];
 const MATCHED = [...TOGETHER, 'cue', 'hook', 'fake', 'cutup']; // needs two songs with about the same tempo
-const SHOW = ['hook', 'tone', 'climb', 'tempo', 'fake', 'cutup']; // tapped and timed on the audio clock from beginning to end
+const SHOW = ['hook', 'tone', 'climb', 'tempo', 'fake', 'cutup', 'pads']; // tapped and timed on the audio clock from beginning to end
 const AT_ONCE = [...SHOW, 'drop', 'loop', 'roll', 'cut', 'cue', 'scratch', 'words', 'slam', 'rise']; // the new song takes over in one moment
 // How far into the mix the new song has arrived (there its best part begins), and where the bass changes hands.
 const LANDS = { bass: 0.5, turns: 0.25, slide: 0.5, ride: 0.5, steps: 0.5, double: 0.5, mashup: 0.25, eq: 0.75, jet: 0.75, chop: 0.75, transform: 0.75, juggle: 0.75, tease: 0.75, bumps: 0.75 };
@@ -83,9 +87,14 @@ const SWAPS = { slide: 0.5, ride: 0.5, steps: 0.5, double: 0.75, mashup: 0.25, e
 
 /** How much the Auto DJ does between the mixes. */
 export const FEELS = {
+  chill: ['Chill', 'Songs stay long and melt into each other, hardly a sound besides'],
   smooth: ['Smooth', 'Clean mixes, and the songs are left alone in between'],
-  club: ['Club', 'A build or an echo where a song changes; cues and scratches in the mixes'],
+  groove: ['Groove', 'Warm and moving: soft pad beats, long blends, a little echo'],
+  club: ['Club', 'A build or an echo where a song changes; cues, scratches and pad beats in the mixes'],
+  party: ['Party', 'Big moments, drum breaks and singalong hooks, one after the other'],
   wild: ['Wild', 'More effects in every song, loops and rolls in the mixes, now and then a horn or a shout'],
+  extreme: ['Extreme', 'Quick songs, and nearly every mix is a performance on the pads'],
+  night: ['All night', 'Starts warm, climbs to the top, takes a breath and climbs again, by itself'],
 };
 /** How long a song stays. */
 export const LENGTHS = {
@@ -93,6 +102,11 @@ export const LENGTHS = {
   short: ['Quick', 'About a minute of each song'],
   whole: ['Whole song', 'Plays every song to its outro'],
 };
+
+/** What the chosen level means right now (a whole night changes it from song to song). */
+export const levelNow = () => levelOf(dj.feel, heard.length);
+const lv = () => LEVELS[levelNow()];
+const vibe = () => lv().as; // which of the three basic nights: smooth, club or wild
 
 const PREFS = 'mantify.dj.prefs';
 const prefs = (() => {
@@ -152,6 +166,8 @@ export const dj = reactive({
   style: 'smart',
   feel: pref('feel', Object.keys(FEELS), 'club'),
   move: null, // what the Auto DJ is doing right now: { kind, name, deck, end, beats }
+  pad: { play: '', groove: '', end: '' }, // the pad mix you want ('': the DJ chooses that part)
+  tapped: '', // the pad the Auto DJ hits right now: k, s, h, v
   bars: 0, // length of a transition (0: as long as suits the songs)
   length: pref('length', Object.keys(LENGTHS), 'best'),
   sounds: pref('sounds', [true, false], true), // sounds in the mixes
@@ -1203,8 +1219,9 @@ export async function startSet(set) {
     const songs = await songsFor(set);
     if (mine !== visit) return; // you have left the page meanwhile
     if (!songs.length) return toastError(`No songs found for “${set.name}”`);
-    if (set.calm) dj.feel = 'smooth';
-    else if (dj.feel === 'smooth') dj.feel = 'club';
+    const calm = ['chill', 'smooth'].includes(dj.feel);
+    if (set.calm && !calm) dj.feel = 'smooth';
+    else if (!set.calm && calm) dj.feel = 'club';
     startQueue(songs.shift(), { set, songs, auto: true });
     return true;
   } catch (e) {
@@ -1423,6 +1440,7 @@ async function prepareNext(asked = false) {
 
 // ---------- the Auto DJ plans the next mix ----------
 let lastStyles = [];
+let lastPads = []; // the last pad mixes: { play, groove, end }
 const pickOne = (weights) => {
   const list = Object.entries(weights).filter(([, w]) => w > 0);
   let r = Math.random() * list.reduce((s, [, w]) => s + w, 0);
@@ -1434,7 +1452,7 @@ function entryOf(info, alone = true) {
   if (dj.length === 'whole') return info.introEnd;
   const open = (t) => t != null && t <= info.duration * 0.5 && info.duration - t >= 75;
   const spots = { [info.introEnd]: 3 };
-  if (open(info.drop)) spots[info.drop] = dj.length === 'short' || dj.feel === 'wild' ? 6 : 4;
+  if (open(info.drop)) spots[info.drop] = dj.length === 'short' || vibe() === 'wild' ? 6 : 4;
   for (const x of info.exits || []) if (x.up > 0.12 && open(x.t)) spots[x.t] ??= 1.5 + x.up * 4;
   // (alone: it starts the night, so not from a quiet place)
   if (alone && Object.keys(spots).length > 1 && info.introEnd < 1) spots[info.introEnd] = 1;
@@ -1508,7 +1526,7 @@ function tuneFor(f, b) {
 let shows = 0; // mixes since the last showpiece
 // A good night comes in waves: how much more (or less) energy the next song should have.
 const WAVE = [0, 0.6, 1, 1, 0.6, -0.4, -1.6, -0.4];
-const wanted = () => ({ smooth: 0.4, club: 1, wild: 1.2 })[dj.feel] * WAVE[heard.length % WAVE.length];
+const wanted = () => lv().rise * WAVE[heard.length % WAVE.length];
 /** How well a song would follow the one that plays (less is better). */
 function costAfter(front, t) {
   const now = front.info;
@@ -1619,9 +1637,12 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
     w.hook = (known_ ? 3 : 1.2) * (keys <= 1.5 ? 1.5 : keys <= 3 ? 0.8 : 0.3);
     w.tone = tune ? 2.6 : 0;
     w.climb = hard >= 5 ? 1.6 : 0.8;
-    w.fake = hard >= 5 && dj.feel !== 'smooth' ? 1.5 : 0;
-    w.cutup = hard >= 5 && dj.feel !== 'smooth' ? (known_ ? 1.6 : 0.9) : 0;
+    w.fake = hard >= 5 && vibe() !== 'smooth' ? 1.5 : 0;
+    w.cutup = hard >= 5 && vibe() !== 'smooth' ? (known_ ? 1.6 : 0.9) : 0;
   } else if (firm && !canMatch && far <= 0.42) w.tempo = 3;
+  const drummable = [from, to].every((d) => d.info.kit?.k != null && d.info.kit.s != null);
+  // (as often as all the other showpieces together)
+  if (drummable && firm) w.pads = Math.max(3, SHOW.reduce((s, k) => s + (w[k] || 0), 0));
   // Two voices at once is what makes a mix sound wrong: then rather a move where one of them steps aside.
   const both = canMatch ? Math.min(sungIn(f, dj.mixAt ?? from.info.outroStart - 16, (dj.mixAt ?? from.info.outroStart - 16) + 16) ?? 0.4, sungIn(b, hookOf(b) - 12, hookOf(b)) ?? 0.4) : 0;
   for (const k of ['blend', 'slide', 'ride', 'steps', 'bass', 'eq', 'filter']) if (w[k]) w[k] *= 1.25 - both;
@@ -1629,16 +1650,16 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
     smooth: { climb: 0.5, tempo: 2, turns: 0.5, drop: 0.4, loop: 0, roll: 0, cut: 0, cue: 0.15, scratch: 0, chop: 0, transform: 0, juggle: 0, bumps: 0.2, tease: 0.4, slam: 0, double: 0.2, rise: 0.3, slide: 1.5 },
     club: { loop: 0, roll: 0, cut: 0.3, slam: 0.4, slide: 0.6 }, // (they chop the music up: only when it may be wild)
     wild: { blend: 0.4, slide: 0.1, steps: 0.6, turns: 1.4, drop: 1.8, loop: 1.6, roll: 2, cut: 1.5, wash: 0.7, cue: 1.5, scratch: 2, chop: 1.8, transform: 1.8, juggle: 1.8, bumps: 1.5, slam: 1.8, double: 1.5 },
-  }[dj.feel];
+  }[vibe()];
   const mine = startOf(b) != null; // it begins where you said, not at its big moment or at a word
   if (mine) w.drop = w.double = 0;
   const match = byWords && !mine ? wordMatch(f, b) : null;
   if (match) w.words = 1.5 + match.score;
   if (want === 'words' && !match) want = 'smart'; // these two share no words
-  for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (lastStyles.at(-1) === k ? 0.02 : lastStyles.includes(k) ? 0.25 : 1);
-  // Now and then in a smooth night, about every second mix in a club, most of them when it is wild: the longer ago
-  // the last one was, the sooner the next.
-  const share = { smooth: [0.04, 0.1, 0.2], club: [0.25, 0.55, 0.85], wild: [0.5, 0.75, 0.92] }[dj.feel][Math.min(2, shows)];
+  for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (k === 'pads' ? 1 : lastStyles.at(-1) === k ? 0.02 : lastStyles.includes(k) ? 0.25 : 1);
+  // Hardly ever in a chill night, about every second mix in a club, nearly all when it is extreme: the longer ago the
+  // last one was, the sooner the next.
+  const share = lv().share[Math.min(2, shows)];
   const sum = (own) => Object.keys(w).reduce((s, k) => s + (SHOW.includes(k) === own ? w[k] : 0), 0);
   const by = sum(true) && sum(false) ? ((share / (1 - share)) * sum(false)) / sum(true) : 1;
   for (const k of SHOW) if (w[k]) w[k] *= by;
@@ -1646,23 +1667,28 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
   if (want === 'tone' && !tune) want = canMatch ? 'hook' : 'tempo'; // no clear tune in it: the next best thing
   if (want === 'tempo' && (!firm || far > 0.42)) want = 'climb';
   let style = want === 'smart' ? pickOne(w) || 'echo' : want;
+  if (style === 'pads' && !drummable) style = canMatch ? 'cutup' : 'echo'; // (nothing in them to drum with)
+  const pad = style === 'pads' ? choosePads({ want: want === 'pads' ? dj.pad : {}, rank: lv().rank, bpm: bpmOf(from), together: clear, keys, note: (from.info.stab?.s ?? 0) >= 0.4 && (to.info.stab?.s ?? 0) >= 0.4, recent: lastPads }) : null;
   // Asked for by hand, but these two can't be heard together.
   if (want !== 'smart' && MATCHED.includes(style) && !canMatch) style = 'echo';
   if (style === 'double' && drop < 16) style = 'drop';
   if (style === 'drop' && drop < 8) style = canMatch ? 'filter' : 'echo';
   // How long: as long as the outro and the intro leave room for.
   const room = Math.min(outro > 8 ? outro : 64, Math.max(16, intro || 32));
-  const auto = { blend: room >= 56 && dj.feel !== 'wild' ? 64 : room >= 30 ? 32 : 16, bass: room >= 30 && dj.feel !== 'wild' ? 32 : 16, turns: 32, filter: room >= 30 && dj.feel === 'smooth' ? 32 : 16, drop: drop >= 32 && dj.feel !== 'wild' ? 32 : 16, loop: 16, jet: 16 }[style] ?? (room >= 30 && dj.feel !== 'wild' ? 32 : 16);
-  let beats = { hook: room >= 30 && dj.feel !== 'wild' ? 32 : 16, tone: 16, climb: 16, tempo: 16, fake: 24, cutup: 16, chop: 16, transform: 16, juggle: 16, tease: 16, bumps: 16, double: 32, slam: 8, rise: dj.feel === 'wild' ? 8 : 16, snap: 2, roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8, words: WORD_BEATS }[style] ?? (dj.bars ? dj.bars * 4 : auto);
+  const auto = { blend: room >= 56 && vibe() !== 'wild' ? 64 : room >= 30 ? 32 : 16, bass: room >= 30 && vibe() !== 'wild' ? 32 : 16, turns: 32, filter: room >= 30 && vibe() === 'smooth' ? 32 : 16, drop: drop >= 32 && vibe() !== 'wild' ? 32 : 16, loop: 16, jet: 16 }[style] ?? (room >= 30 && vibe() !== 'wild' ? 32 : 16);
+  let beats = { pads: room >= 30 && ['smooth', 'club'].includes(vibe()) && dj.bars !== 4 ? 32 : 16, hook: room >= 30 && vibe() !== 'wild' ? 32 : 16, tone: 16, climb: 16, tempo: 16, fake: 24, cutup: 16, chop: 16, transform: 16, juggle: 16, tease: 16, bumps: 16, double: 32, slam: 8, rise: vibe() === 'wild' ? 8 : 16, snap: 2, roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8, words: WORD_BEATS }[style] ?? (dj.bars ? dj.bars * 4 : auto);
   if (style === 'turns') beats = Math.max(16, Math.min(32, beats));
   if (style === 'drop') beats = Math.max(4, Math.min(beats, Math.floor(drop / 4) * 4));
   // A shout now and then, one that suits the night.
   const words = dj.voice ? wordsFor(dj.set).filter((k) => !saidLately.includes(k)) : [];
-  const word = style !== 'words' && words.length && Math.random() < { smooth: 0.05, club: 0.25, wild: 0.45 }[dj.feel] ? words[Math.floor(Math.random() * words.length)] : null;
+  const word = style !== 'words' && words.length && Math.random() < lv().word ? words[Math.floor(Math.random() * words.length)] : null;
   if (word) engine.readyWord(word);
-  return { style, beats, word, match: style === 'words' ? match : null };
+  return { style, beats, word, pad, match: style === 'words' ? match : null };
 }
 const saidLately = [];
+
+/** How long a song plays at least (seconds), before it may leave. */
+const staysFor = () => (dj.length === 'short' ? 50 : 85) * Math.max(dj.length === 'short' ? 0.7 : 0, lv().stay);
 
 /** The next big moment of this song that a double drop could land on. */
 function liftOf(i) {
@@ -1670,7 +1696,7 @@ function liftOf(i) {
   if (dj.length === 'whole' || !d.info?.exits) return null;
   const here = onward(i);
   const half = 16 * beatOf(i);
-  const first = Math.max((d.from ?? here) + (dj.length === 'short' ? 50 : 85) * d.rate, here + half / 4) + half;
+  const first = Math.max((d.from ?? here) + staysFor() * d.rate, here + half / 4) + half;
   const ups = d.info.exits.filter((x) => x.up > 0.12 && x.t >= first && x.t < d.duration - half - 2).map((x) => x.t);
   return ups.length ? Math.min(...ups) : null;
 }
@@ -1698,7 +1724,7 @@ function planMix() {
   if (dj.length !== 'whole' && d.info.exits) {
     // A new part of the song is a good door out; the best one is where the sound steps back. It must have
     // played for a while first, and the longer it plays the more ready we are to go.
-    const stay = (dj.length === 'short' ? 50 : 85) * d.rate;
+    const stay = staysFor() * d.rate;
     const first = Math.max((d.from ?? here) + stay, soon);
     let best = -Infinity;
     for (const x of d.info.exits) {
@@ -1711,7 +1737,7 @@ function planMix() {
   }
   dj.mixAt = Math.min(snapBar(i, Math.max(at, soon), Math.ceil), Math.max(0, d.duration - 2));
 }
-watch(() => [dj.bars, dj.length, dj.style, dj.feel, dj.voice], () => dj.auto && !dj.mixing && planMix());
+watch(() => [dj.bars, dj.length, dj.style, dj.feel, dj.voice, ...Object.values(dj.pad)], () => dj.auto && !dj.mixing && planMix());
 
 // ---------- the Auto DJ works the desk ----------
 // Nothing here ever breaks the song off: loops, cues and scratches are for the mixes (mixOn).
@@ -1740,7 +1766,7 @@ const MOVES = {
   gate: ['Gate', 4, (i, p) => useFx(i, 'gatefast', 0.45 * Math.sin(p * Math.PI)), '', ''],
 };
 // Around every mix: the old song says goodbye in the last beats before it, and the new one gets a little
-// something in its first bars. [how often, before, after]
+// something in its first bars. [how often (see LEVELS), before, after]
 const AROUND = {
   smooth: [0.35, ['echo', 'room'], ['room']],
   club: [0.9, ['echo', 'dub', 'room', 'swirl', 'phase', 'dive', 'air'], ['echo', 'swirl', 'phase', 'air', 'room']],
@@ -1749,7 +1775,8 @@ const AROUND = {
 let extra = null; // the one that is due: { deck, kind, end }
 let ledTo = ''; // the mix that had its goodbye
 function around(i, end, after) {
-  const [chance, before, later] = AROUND[dj.feel];
+  const [, before, later] = AROUND[vibe()];
+  const chance = lv().around;
   extra = null;
   if (Math.random() > chance) return;
   let list = (after ? later : before).filter((k) => !lastKinds.includes(k));
@@ -1840,8 +1867,8 @@ function perform(i, pos) {
     }
     return;
   }
-  if (dj.feel === 'smooth') return;
-  const wild = dj.feel === 'wild';
+  if (vibe() === 'smooth') return;
+  const wild = vibe() === 'wild';
   const { drop, exits = [], energy, steady = 1 } = d.info;
   // The next place where a new part begins.
   const parts = exits.filter((x) => drop == null || Math.abs(beatsAt(i, x.t) - beatsAt(i, drop)) > 16).concat(drop == null ? [] : { t: drop, up: 0.5 });
@@ -1897,7 +1924,8 @@ function begin(soon = false) {
   if (next.match && !(Math.abs(onward(f) - dj.mixAt) < 1.5)) next = chooseMix(f, b, dj.style, false);
   // (hardly anything of it is left: then a short one)
   if (SHOW.includes(next.style) && (from.duration - onward(f)) / beatOf(f) < next.beats + 5) next = { ...next, style: 'echo', beats: 8 };
-  const { style, beats, word, match } = next;
+  const { style, beats, word, match, pad } = next;
+  if (pad) lastPads = [...lastPads, pad].slice(-6);
   shows = SHOW.includes(style) ? 0 : shows + 1;
   lastStyles.push(style);
   if (lastStyles.length > 4) lastStyles.shift();
@@ -1914,7 +1942,7 @@ function begin(soon = false) {
   }
   to.sync = together;
   // Two keys that clash, but only just: the new song moves a half step.
-  if ((together || ['hook', 'tone', 'cutup'].includes(style)) && keyDistance(keyOf(from), keyOf(to)) > 2) {
+  if ((together || ['hook', 'tone', 'cutup'].includes(style) || (pad && ENDS[pad.end].runs)) && keyDistance(keyOf(from), keyOf(to)) > 2) {
     const p = shiftFor(b, 1);
     if (p) setPitch(b, p);
   }
@@ -1934,7 +1962,9 @@ function begin(soon = false) {
   const { drop } = to.info;
   const mine = startOf(b); // you have said where
   // (a showpiece lands on the part everybody knows)
-  const entry = mine ?? (SHOW.includes(style) ? hookOf(b) : entryOf(to.info, false));
+  let entry = mine ?? (SHOW.includes(style) ? hookOf(b) : entryOf(to.info, false));
+  // (a pad mix in which it already runs along: there must be something of it before that place)
+  if (pad && ENDS[pad.end].runs) while (entry < 8.2 * beatLen * to.rate) entry += 4 * beatOf(b);
   let tb = T;
   let start = entry;
   if (mine != null && together) start = Math.max(0, mine);
@@ -1959,15 +1989,17 @@ function begin(soon = false) {
   if (style === 'jet') setKnob(b, 'filter', -0.5);
   if (style === 'tease') setKnob(b, 'filter', 0.35);
   if (style === 'cue' || style === 'scratch') setKnob(b, 'low', -0.7);
-  if (['hook', 'tone', 'cutup'].includes(style)) {
+  if (['hook', 'tone', 'cutup', 'pads'].includes(style)) {
     setKnob(b, 'low', -1);
-    setKnob(b, 'filter', style === 'cutup' ? 0.2 : 0.3);
+    setKnob(b, 'filter', pad ? (pad.end === 'open' ? 0.3 : 0.12) : style === 'cutup' ? 0.2 : 0.3);
   }
   quietPlayer();
   const deck = engine.decks[b];
-  if (style === 'cue') {
+  let sheet = null; // what is drummed
+  if (pad) sheet = drumPads(pad, { f, b, T, tb, beatLen, start, now });
+  else if (style === 'cue') {
     // Its first beat, tapped in time with the old song; the last tap runs on.
-    const taps = dj.feel === 'wild' ? [4, 3, 2, 1.5, 1, 0.5, 0] : [4, 3, 2, 1, 0];
+    const taps = vibe() === 'wild' ? [4, 3, 2, 1.5, 1, 0.5, 0] : [4, 3, 2, 1, 0];
     deck.cues(taps.map((x) => tb - x * beatLen).filter((t) => t > now), start);
     show('Cue hits', { at: tb - taps[0] * beatLen, secs: taps[0] * beatLen, deck: b });
   } else if (SHOW.includes(style)) performance_(style, { f, b, T, tb, beatLen, start, goal });
@@ -1989,18 +2021,18 @@ function begin(soon = false) {
     deck.switchAt(hit, true);
   } else if (style === 'bass') {
     // The bass changes hands on the beat (wild: after one beat without any).
-    engine.decks[f].bassAt(T + len / 2 - (dj.feel === 'wild' ? beatLen : 0), false);
+    engine.decks[f].bassAt(T + len / 2 - (vibe() === 'wild' ? beatLen : 0), false);
     deck.bassAt(T + len / 2, true);
   }
   const n = len / beatLen;
   const at = (beats) => T + Math.round(beats) * beatLen;
   let swap = null;
-  if (SWAPS[style]) {
-    swap = at(n * SWAPS[style]);
+  if (SWAPS[style] || sheet?.swap) {
+    swap = at(sheet ? sheet.swap : n * SWAPS[style]);
     engine.decks[f].bassAt(swap, false);
     deck.bassAt(swap, true);
   }
-  const fades = fadesOf(style, n);
+  const fades = sheet ? { f: sheet.f, b: sheet.b } : fadesOf(style, n);
   if (fades) {
     const timed = (list) => list.filter(([x]) => x >= 0).map(([x, v, glide]) => [T + x * beatLen, v, glide]);
     fades.f = timed(fades.f);
@@ -2014,7 +2046,7 @@ function begin(soon = false) {
   // Taking turns: every change is on a beat, with a short soft crossfade; only one of them has the bass.
   let turns = null;
   if (style === 'turns' || style === 'juggle') {
-    const spots = style === 'juggle' ? { smooth: [4, 8, 12], club: [2, 4, 6, 8, 9, 10, 11], wild: [2, 4, 5, 6, 7, 8, 9, 10, 10.5, 11, 11.5] }[dj.feel].map((x) => x * 2) : { smooth: [8, 16, 24], club: [8, 16, 20, 24, 28], wild: [8, 12, 16, 20, 22, 24, 26, 27, 28] }[dj.feel];
+    const spots = style === 'juggle' ? { smooth: [4, 8, 12], club: [2, 4, 6, 8, 9, 10, 11], wild: [2, 4, 5, 6, 7, 8, 9, 10, 10.5, 11, 11.5] }[vibe()].map((x) => x * 2) : { smooth: [8, 16, 24], club: [8, 16, 20, 24, 28], wild: [8, 12, 16, 20, 22, 24, 26, 27, 28] }[vibe()];
     const fine = style === 'juggle' ? 2 : 1;
     turns = spots.map((x, k) => ({ at: T + (Math.round(((x * n) / 32) * fine) / fine) * beatLen, on: k % 2 === 0 }));
     turns = turns.filter((x, k) => k === turns.length - 1 || turns[k + 1].at - x.at > beatLen * 0.45);
@@ -2035,6 +2067,7 @@ function begin(soon = false) {
   const hard = Math.min(from.info.energy, to.info.energy);
   dj.mixing = {
     rate: from.rate, goal, // (a tempo ride: from here to there)
+    pad, hits: sheet?.hits || null,
     from: f, to: b, style, p: 0, at: T, tb, len, soon, beatLen, turns, fades, swap, land: T + len * (LANDS[style] ?? 1), done: {},
     // the colour of this mix: which effect the old song leaves in
     leave: hard >= 7 ? ['echo', 'pingpong'][Math.floor(Math.random() * 2)] : ['echo', 'dub', 'hall'][Math.floor(Math.random() * 3)],
@@ -2043,6 +2076,41 @@ function begin(soon = false) {
   dj.mixAt = null;
   extra = null;
   mixSounds(dj.mixing, word);
+}
+/**
+ * A pad mix (lib/djMoves.js): the notes are given their pieces of the songs, and all of it goes to the audio clock.
+ * -> the levels, where the bass changes hands, and the hits as they will be heard (for the pads on the page)
+ */
+function drumPads(pad, { f, b, T, tb, beatLen, start }) {
+  const n = Math.round((tb - T) / beatLen);
+  const [from, to] = [dj.decks[f], dj.decks[b]];
+  // The notes around the clearest one of a song that belong to its key (five of them, so nothing ever clashes).
+  const tuneOf = (d) => {
+    const { stab, camelot } = d.info;
+    if (!stab || !camelot) return [0];
+    const major = camelot.at(-1) === 'B';
+    const root = ((major ? 0 : 9) + (parseInt(camelot, 10) - 8) * 7 + 120) % 12;
+    const five = (major ? [0, 2, 4, 7, 9] : [0, 3, 5, 7, 10]).map((x) => (x + root) % 12);
+    const near = [0, 2, 3, 4, 5, 7, -2, -3, -5].filter((x) => five.includes((((stab.note + x) % 12) + 12) % 12));
+    return near.length > 2 ? near : [0];
+  };
+  const sheet = writePads(pad, n, tuneOf(to));
+  const pieces = (d, i) => {
+    const { kit, stab } = d.info;
+    const v = stab && stab.s >= 0.35 ? Math.max(0, stab.t - 0.004) : hookOf(i);
+    return { k: kit.k, s: kit.s, h: kit.h ?? kit.s, v };
+  };
+  const taps = (list, d, i, end) => {
+    const from_ = pieces(d, i);
+    return list.filter((q) => T + q.x * beatLen < end - 0.01).map((q) => ({ at: T + q.x * beatLen, pos: from_[q.s], pitch: q.pitch, len: q.long * beatLen }));
+  };
+  if (sheet.old) engine.decks[f].taps(taps(sheet.old, from, f, tb), from.pitch);
+  // The last tap is the song itself: from there on it plays.
+  const go = T + sheet.run * beatLen;
+  engine.decks[b].taps([...taps(sheet.fresh, to, b, go), { at: go, pos: Math.max(0, start - (tb - go) * to.rate) }], to.pitch);
+  const hits = [...(sheet.old || []), ...sheet.fresh].map((q) => [T + q.x * beatLen, q.s]).sort((x, y) => x[0] - y[0]);
+  show(PLAYS[pad.play].name, { at: T, secs: n * beatLen, deck: PLAYS[pad.play].which === 'old' ? f : b });
+  return { ...sheet, hits };
 }
 /**
  * The showpieces: which pieces of which song are tapped, when and how high. Everything is counted from the beginning
@@ -2097,7 +2165,7 @@ function performance_(style, { f, b, T, tb, beatLen, start, goal }) {
  * for the old song (f) and the new one (b). One of the two is always clearly heard.
  */
 function fadesOf(style, n) {
-  const wild = dj.feel === 'wild';
+  const wild = vibe() === 'wild';
   const f = [];
   const b = [];
   const land = n * (LANDS[style] ?? 1);
@@ -2185,8 +2253,8 @@ function mixSounds(m, word) {
   const land = m.turns ? m.turns.at(-1).at : m.style === 'words' ? m.at + m.len : TOGETHER.includes(m.style) ? m.land : m.tb;
   if (dj.sounds) {
     // One sound that leads up to it, one that lands: no more.
-    const g = { smooth: 0.18, club: 0.36, wild: 0.5 }[dj.feel];
-    const calm = dj.feel === 'smooth';
+    const g = lv().loud;
+    const calm = vibe() === 'smooth';
     const play = {
       drop: () => (hit('rise', { ends: land, gain: g }), hit('boom', { at: land, gain: g })),
       roll: () => (hit('roll', { ends: land, gain: g * 0.8 }), hit('crash', { at: land, gain: g * 0.6 })),
@@ -2209,9 +2277,11 @@ function mixSounds(m, word) {
       climb: () => hit('boom', { at: land, gain: g * 0.8 }),
       fake: () => !calm && hit('crash', { at: land, gain: g * 0.6 }),
       tempo: () => hit('rise', { ends: land, gain: g * 0.7 }),
+      // (its beat is the sound: only something to land on)
+      pads: () => (ENDS[m.pad.end].runs ? !calm && Math.random() < 0.5 && hit('swell', { ends: land, gain: g * 0.6 }) : hit('boom', { at: land, gain: g * 0.8 })),
     }[m.style];
     play?.();
-    if (dj.feel === 'wild' && Math.random() < 0.15) hit(Math.random() < 0.5 ? 'horn' : 'crowd', { at: land + 0.02, gain: 0.32 });
+    if (Math.random() < lv().joy) hit(Math.random() < 0.5 ? 'horn' : 'crowd', { at: land + 0.02, gain: 0.32 });
   }
   if (word) shout(word, ['roll', 'drop', 'cue', 'double', 'rise', 'slam', 'tempo'].includes(m.style) ? land - 3 * m.beatLen : land + 4 * m.beatLen > m.at + m.len && m.style !== 'bass' ? land - 2 * m.beatLen : land + 2 * m.beatLen);
 }
@@ -2227,7 +2297,7 @@ function mixOn() {
   const { from: f, to: b, done } = m;
   const cross = (x, quick) => setCross(b ? x : 1 - x, quick);
   const once = (name, fn) => p > 0 && !done[name] && ((done[name] = true), fn());
-  const fancy = dj.feel !== 'smooth';
+  const fancy = vibe() !== 'smooth';
   /** The old song's effect during the mix. */
   const colour = (type, amount) => {
     const s = dj.decks[f].fxs[MINE];
@@ -2264,9 +2334,24 @@ function mixOn() {
   if (SHOW.includes(m.style)) {
     // What the crowd hears of the old song: the bass goes, it gets thinner, and an echo hangs over the silent beat.
     const beatsLeft = left;
+    if (m.hits) {
+      while (m.hits.length > 1 && m.hits[1][0] <= now) m.hits.shift();
+      const [when, s] = m.hits[0];
+      dj.tapped = now >= when && now < when + 0.14 ? s : '';
+    }
     // In the silent beat before it lands everything is opened, so it comes in whole.
-    if (beatsLeft < 0.85) once('open', () => ['low', 'filter'].forEach((k) => setKnob(b, k, 0, 0.01)));
-    if (m.style === 'hook') {
+    const quiet = m.pad ? ENDS[m.pad.end].quiet : 1;
+    if (quiet && beatsLeft < quiet * 0.85) once('open', () => ['low', 'filter'].forEach((k) => setKnob(b, k, 0, 0.01)));
+    if (m.pad) {
+      const { which } = PLAYS[m.pad.play];
+      const gentle = m.pad.end === 'melt';
+      if (!m.swap) setKnob(f, 'low', -part(p, 0.5, 0.6)); // (one bass at a time)
+      if (gentle) setKnob(b, 'filter', 0.12 * (1 - part(p, 0.5, 0.75)));
+      else if (m.pad.end === 'open') setKnob(b, 'filter', 0.3 * (1 - part(-beatsLeft, -0.6, 0)));
+      setKnob(f, 'filter', (gentle ? 0.4 : 0.5) * part(p, which === 'old' ? 0.7 : 0.5, 1));
+      if (beatsLeft < 3) colour(gentle ? 'reverb' : 'echo', (gentle ? 0.4 : 0.5) * part(-beatsLeft, -3, -1));
+      else if (fancy && m.pad.play === 'caught') colour('dub', 0.25);
+    } else if (m.style === 'hook') {
       setKnob(f, 'low', -part(p, 0.4, 0.5));
       setKnob(f, 'filter', 0.55 * part(p, 0.5, 0.95));
       if (beatsLeft < 4) colour('echo', 0.6 * part(-beatsLeft, -4, -1.2));
@@ -2359,7 +2444,7 @@ function mixOn() {
     setKnob(f, 'filter', 0.62 * p * p);
     if (p > 0.1 && p < 0.55 && fancy) colour(m.swirl, 0.4 * part(p, 0.1, 0.5));
     else if (p >= 0.55) colour('reverb', 0.5 * part(p, 0.55, 0.9));
-    if (dj.feel === 'wild' && left < 2) rollFor(f, left > 1 ? 1 / 2 : 1 / 4);
+    if (vibe() === 'wild' && left < 2) rollFor(f, left > 1 ? 1 / 2 : 1 / 4);
   } else if (m.style === 'blend') {
     cross(ease(p));
     setKnob(b, 'low', -1 + part(p, 0.4, 0.6));
@@ -2370,8 +2455,8 @@ function mixOn() {
   } else if (m.style === 'bass') {
     cross(p < 0.5 ? p : 0.5 + ease((p - 0.5) * 2) / 2);
     setKnob(b, 'low', p < 0.5 ? -1 : 0);
-    setKnob(f, 'low', p < 0.5 - (dj.feel === 'wild' ? m.beatLen / m.len : 0) ? 0 : -1);
-    if (fancy && p > 0.2 && p < 0.5) colour(m.swirl, (dj.feel === 'wild' ? 0.55 : 0.4) * part(p, 0.2, 0.5));
+    setKnob(f, 'low', p < 0.5 - (vibe() === 'wild' ? m.beatLen / m.len : 0) ? 0 : -1);
+    if (fancy && p > 0.2 && p < 0.5) colour(m.swirl, (vibe() === 'wild' ? 0.55 : 0.4) * part(p, 0.2, 0.5));
     else if (p >= 0.5 && p < 0.8 && !done.off) once('off', () => setSlot(f, MINE, ''));
     else if (fancy && p >= 0.8) colour(m.leave, 0.55 * part(p, 0.75, 0.95));
   } else if (m.style === 'turns' || m.style === 'juggle') {
@@ -2403,7 +2488,7 @@ function mixOn() {
     setKnob(f, 'filter', 0.7 * part(p, 0.5, 1));
     setKnob(b, 'filter', 0.25 * part(p, 0.6, 0.95));
     if (p > 0.5) colour('reverb', 0.45 * part(p, 0.5, 0.9));
-    if (dj.feel === 'wild' && left < 4) rollFor(f, left > 2 ? 1 : left > 1 ? 1 / 2 : 1 / 4);
+    if (vibe() === 'wild' && left < 4) rollFor(f, left > 2 ? 1 : left > 1 ? 1 / 2 : 1 / 4);
   } else if (m.style === 'loop') {
     const beats = left > 8 ? 4 : left > 4 ? 2 : left > 2 ? 1 : 1 / 2;
     if (p > 0 && done.beats !== beats) {
@@ -2460,6 +2545,7 @@ const rings = [0, 0]; // until when a song that is over still echoes
 function finish(soft = false) {
   const { from: f, to: b, style, beatLen, fades, tb } = dj.mixing;
   dj.mixing = null;
+  dj.tapped = '';
   dj.coming = null;
   for (const e of engine.decks) e.calm();
   // Stopped halfway, before the new song was there for good: then it begins now, so the music never stops.
@@ -2634,7 +2720,7 @@ const G_LOUD = { hat: 0.2, shaker: 0.24, conga: 0.2, open: 0.16 };
 let grooved = 0; // the last step that was sent off
 function groove() {
   dj.grooving = engine.now() - grooved < 0.3;
-  if (!dj.sounds || dj.drumming || dj.feel === 'smooth' || dj.set?.calm) return;
+  if (!dj.sounds || dj.drumming || vibe() === 'smooth' || dj.set?.calm) return;
   const m = dj.mixing;
   const f = m ? m.from : dj.front;
   const style = m?.style || dj.coming?.style;
@@ -2656,7 +2742,7 @@ function groove() {
     loud = part(pos, -16, 0);
   }
   const [, rows] = GROOVES.find(([most]) => 60 / len < most);
-  const g = loud * (dj.feel === 'wild' ? 1 : 0.7);
+  const g = loud * (vibe() === 'wild' ? 1 : 0.7);
   for (let s = Math.ceil(pos * 4); ; s++) {
     const at = now + (s / 4 - pos) * len;
     if (at > now + 0.45 || (m && s / 4 >= m.len / len - 0.1)) break;

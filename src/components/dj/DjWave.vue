@@ -2,7 +2,7 @@
 // The song's sound running past the needle: bass, middle and treble in shades of the deck's colour, with
 // the beats, the marks and the loop. On top: every effect, sound and trick you hear right now. Both decks use the same time scale, so matched beats line up.
 import { ref, computed, watch } from 'vue';
-import { dj, seen, STYLES, beats } from '../../store/djBoard.js';
+import { dj, seen, mixName, beats } from '../../store/djBoard.js';
 import { lyricsOf, wantLyrics } from '../../store/lyrics.js';
 import { EFFECT_NAMES, BOOSTS } from '../../lib/djEngine.js';
 import { useFrames, useScratch, sharp, sharpness, COLORS, LETTERS, HUES, hueOf } from './hands.js';
@@ -58,7 +58,7 @@ const signs = computed(() => {
   const d = dj.decks[i];
   const out = [];
   const add = (key, name, hue) => out.push({ key, name, hue, short: letters(name) });
-  if (dj.mixing?.from === i) add('mix', STYLES[dj.mixing.style][0], '#ff4fa3');
+  if (dj.mixing?.from === i) add('mix', mixName(dj.mixing), '#ff4fa3');
   if (dj.move?.deck === i) add('move', dj.move.name, '#ffd23e');
   for (const x of dj.played) if (x.deck === i || (x.deck == null && i === dj.front)) add(`p${x.name}`, x.name, '#ffffff');
   d.fxs.forEach((f) => f.type && EFFECT_NAMES[f.type] !== dj.move?.name && add(`f${f.type}`, EFFECT_NAMES[f.type], hueOf(f.type)));

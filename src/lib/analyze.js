@@ -556,6 +556,59 @@ function* memory(x, sr, duration, bpm, downbeat, introEnd) {
   return { hook: hook && { t: hook.t, score: Math.round(hook.score * 100) / 100 }, tune, stab: stab && { ...stab, s: Math.round(stab.s * 100) / 100 } };
 }
 
+/**
+ * The song's own drum kit: where its kick, its snare and its hat stand out best (seconds), for drumming on the pads.
+ * x: the song at sr. Each is taken from the place in the bar where it belongs, once the song has got going.
+ */
+function* drumsOf(x, sr, duration, bpm, downbeat, introEnd) {
+  const half = 30 / bpm;
+  const n = 512;
+  const fft = makeFft(n);
+  const win = hann(n);
+  const re = new Float32Array(n);
+  const im = new Float32Array(n);
+  const best = { k: null, s: null, h: null };
+  const reach = Math.round(0.035 * sr);
+  const step = Math.round(0.004 * sr);
+  const last = Math.floor((Math.min(duration, introEnd + 150) - downbeat) / half) - 4;
+  for (let q = Math.max(4, Math.floor((introEnd - downbeat) / half)), c = 0; q < last; q++, c++) {
+    if (c % 80 === 79) yield;
+    const o = Math.round((downbeat + q * half) * sr);
+    if (o < reach + step * 3 || o + reach + n + step >= x.length) continue;
+    // The hit itself: where the sound jumps up most.
+    let at = o;
+    let jump = 0;
+    let before = 1e-9;
+    for (let i = o - reach - step * 2; i < o + reach; i += step) {
+      let e = 0;
+      for (let j = i; j < i + step; j++) e += x[j] * x[j];
+      if (e - before > jump) [jump, at] = [e - before, i];
+      before = before * 0.6 + e * 0.4;
+    }
+    for (let i = 0; i < n; i++) {
+      re[i] = x[at + i] * win[i];
+      im[i] = 0;
+    }
+    fft(re, im);
+    let low = 0;
+    let mid = 0;
+    let high = 0;
+    for (let b = 1; b < n / 2; b++) {
+      const e = re[b] * re[b] + im[b] * im[b];
+      const hz = (b * sr) / n;
+      if (hz < 160) low += e;
+      else if (hz < 1800) mid += e;
+      else high += e;
+    }
+    const all = low + mid + high + 1e-9;
+    const kind = q % 2 ? 'h' : q % 4 === 2 ? 's' : 'k'; // (between the beats, on two and four, on one and three)
+    const share = kind === 'k' ? low : kind === 's' ? high + mid * 0.4 : high;
+    const s = (share / all) * Math.sqrt(share) * Math.min(1, jump / (before * 2 + 1e-9));
+    if (!best[kind] || s > best[kind].s) best[kind] = { t: Math.max(0, at / sr - 0.003), s };
+  }
+  return Object.fromEntries(Object.entries(best).map(([k, v]) => [k, v && v.s > 0 ? Math.round(v.t * 10000) / 10000 : null]));
+}
+
 /** Where a song gets going, from its loudness alone (seconds; 0: right at the start). */
 export function hotSpot(mono, rate) {
   const w = Math.round(rate / 50);
@@ -631,6 +684,8 @@ export function* analyzing(mono, sr) {
   const parts = structure(low, rate, duration, bpm, downbeat);
   yield;
   const kept = yield* memory(low, rate, duration, bpm, downbeat, parts.introEnd);
+  yield;
+  const kit = yield* drumsOf(low, rate, duration, bpm, downbeat, parts.introEnd);
   return {
     v: 3,
     duration,
@@ -644,6 +699,7 @@ export function* analyzing(mono, sr) {
     energy: Math.max(1, Math.min(10, Math.round(Math.min(5, rms * 22) + Math.min(5, busy / 5)))),
     ...parts,
     ...kept,
+    kit,
     wave,
     waveRate: WAVE_RATE,
   };

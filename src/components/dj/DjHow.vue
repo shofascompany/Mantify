@@ -1,7 +1,8 @@
 <script setup>
 // How the Auto DJ works: how much it does, how it mixes and how long songs stay.
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import { dj, STYLES, FEELS, LENGTHS, setFeel, setDj } from '../../store/djBoard.js';
+import { dj, STYLES, FEELS, LENGTHS, setFeel, setDj, levelNow } from '../../store/djBoard.js';
+import { PLAYS, GROOVES, ENDS, HOW_MANY } from '../../lib/djMoves.js';
 
 defineProps({ inline: { type: Boolean, default: false } }); // part of a page, not a card over it
 const emit = defineEmits(['close']);
@@ -10,6 +11,22 @@ const groups = computed(() => {
   for (const [k, [name, about, group]] of Object.entries(STYLES)) (out[group] ||= []).push([k, name, about]);
   return out;
 });
+const PADS = [
+  ['play', 'What is played', PLAYS],
+  ['groove', 'The beat', GROOVES],
+  ['end', 'How the next song comes in', ENDS],
+];
+/** Choosing a part of a pad mix also chooses the pad mix itself. */
+function choosePad(part, k) {
+  setDj('pad', { ...dj.pad, [part]: k });
+  if (dj.style !== 'pads') setDj('style', 'pads');
+}
+const padsEl = ref(null);
+/** The pad mixes have their own choices, further down. */
+function chooseStyle(k) {
+  setDj('style', k);
+  if (k === 'pads') padsEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 const BARS = { 0: 'Auto', 4: '4 bars', 8: '8 bars', 16: '16 bars' };
 const el = ref(null);
 const away = (e) => !el.value?.contains(e.target) && !e.target.closest?.('.pilot-set') && emit('close');
@@ -27,9 +44,10 @@ onBeforeUnmount(() => {
 <template>
   <section ref="el" class="how" :class="{ inline }" aria-label="Auto DJ settings">
     <h3>How much it does</h3>
-    <div class="seg" role="radiogroup" aria-label="How much the Auto DJ does">
+    <div class="styles four" role="radiogroup" aria-label="How much the Auto DJ does">
       <button v-for="([name, about], k) in FEELS" :key="k" role="radio" :aria-checked="dj.feel === k" :class="{ on: dj.feel === k }" :title="about" @click="setFeel(k)">{{ name }}</button>
     </div>
+    <p class="about lead">{{ FEELS[dj.feel][1] }}.<template v-if="dj.feel === 'night' && !dj.away"> Now: {{ FEELS[levelNow()][0] }}.</template></p>
     <div class="seg">
       <button role="switch" :aria-checked="dj.sounds" :class="{ on: dj.sounds }" title="Risers, crashes, rolls and other sounds in the mixes" @click="setDj('sounds', !dj.sounds)">Sounds</button>
       <button role="switch" :aria-checked="dj.voice" :class="{ on: dj.voice }" title="A shout now and then" @click="setDj('voice', !dj.voice)">Shouts</button>
@@ -43,10 +61,19 @@ onBeforeUnmount(() => {
       <template v-for="(list, group) in groups" :key="group">
         <h4 v-if="group">{{ group }}</h4>
         <div class="styles">
-          <button v-for="[k, name, about] in list" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="setDj('style', k)">{{ name }}</button>
+          <button v-for="[k, name, about] in list" :key="k" role="radio" :aria-checked="dj.style === k" :class="{ on: dj.style === k, doing: dj.mixing?.style === k }" :title="about" @click="chooseStyle(k)">{{ name }}</button>
         </div>
       </template>
       <p class="about">{{ STYLES[dj.style][1] }}.</p>
+    </div>
+    <h3 ref="padsEl">Pad mixes: {{ HOW_MANY }} ways</h3>
+    <div v-for="[part, title, all] in PADS" :key="part" role="radiogroup" :aria-label="title">
+      <h4>{{ title }}</h4>
+      <div class="styles">
+        <button role="radio" :aria-checked="!dj.pad[part]" :class="{ on: dj.style === 'pads' && !dj.pad[part] }" @click="choosePad(part, '')">DJ’s choice</button>
+        <button v-for="(x, k) in all" :key="k" role="radio" :aria-checked="dj.pad[part] === k" :class="{ on: dj.style === 'pads' && dj.pad[part] === k, doing: dj.mixing?.pad?.[part] === k }" :title="x.about" @click="choosePad(part, k)">{{ x.name }}</button>
+      </div>
+      <p v-if="dj.style === 'pads' && all[dj.pad[part]]?.about" class="about">{{ all[dj.pad[part]].about }}.</p>
     </div>
     <h3>Length of a transition</h3>
     <div class="seg" role="radiogroup" aria-label="Length of a transition">
@@ -131,6 +158,17 @@ button.on {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
+}
+.styles.four {
+  grid-template-columns: repeat(4, 1fr);
+}
+.styles button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.about.lead {
+  margin: 8px 0;
 }
 @media (max-width: 899px) {
   .how {

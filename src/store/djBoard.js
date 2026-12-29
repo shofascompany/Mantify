@@ -13,7 +13,7 @@ import { packTrack, unpackTrack, showTrack } from './devices.js';
 import { resolveTrack } from './library.js';
 import { passToasts, toast } from './ui.js';
 
-export { STYLES, FEELS, LENGTHS, LINE, canSplit, findOutputs, setOutput, bpmOf, keyOf, barOf, nextIsUp, live, seen, level, dj, enterDj, leaveDj, keepDj, djEmpty, songHere, cutOff, songsHere } from './dj.js';
+export { STYLES, mixName, levelNow, FEELS, LENGTHS, LINE, canSplit, findOutputs, setOutput, bpmOf, keyOf, barOf, nextIsUp, live, seen, level, dj, enterDj, leaveDj, keepDj, djEmpty, songHere, cutOff, songsHere } from './dj.js';
 export { beats, ROWS, PATTERNS } from './djBeats.js';
 const { dj } = J;
 const { beats } = B;
@@ -97,7 +97,7 @@ export const myDecks = computed(() => (dj.away && you.value.deck != null ? [you.
 
 // ---------- the desk: do what the boards ask ----------
 const ALLOWED = new Set('setKnob setCross setMaster slideRate setAmount setBoost setBeat loadDeck ejectDeck setCurve setBoostBoth setSlot setEffect setPitch matchKey setKeylock sample say toggleSync pauseDeck seekDeck jumpBeats cueDeck hotCue clearCue setPoint dropPoint setStart toStart setLoop scaleLoop roll slice scratch addToLine playNextUp dropNext startQueue setAuto setFeel mixNow toggleMix toggleRecording toggleBeats stopBeats setDj toggleDeck choosePattern clearPattern toggleStep removeFromLine moveInLine addPoint startSet hand letRollsGo'.split(' '));
-const CHOICES = ['quantize', 'range', 'style', 'bars', 'length', 'sounds', 'voice', 'loopFor', 'boostBoth'];
+const CHOICES = ['quantize', 'range', 'style', 'pad', 'bars', 'length', 'sounds', 'voice', 'loopFor', 'boostBoth'];
 const newest = new Map(); // board -> { what it changes: the number of its newest message }
 const touching = new Map(); // board -> what its fingers hold: 'hand0', 'roll1'
 let lastFrom = '';
@@ -136,7 +136,7 @@ function release(id) {
   touching.delete(id);
 }
 
-const TOP = ['on', 'error', 'cross', 'curve', 'master', 'quantize', 'range', 'auto', 'front', 'style', 'feel', 'bars', 'length', 'sounds', 'voice', 'loopFor', 'waiting', 'finding', 'mixAt', 'filling', 'recording', 'boost', 'boostBoth', 'played', 'grooving'];
+const TOP = ['on', 'error', 'cross', 'curve', 'master', 'quantize', 'range', 'auto', 'front', 'style', 'pad', 'tapped', 'feel', 'bars', 'length', 'sounds', 'voice', 'loopFor', 'waiting', 'finding', 'mixAt', 'filling', 'recording', 'boost', 'boostBoth', 'played', 'grooving'];
 const DECK = ['status', 'step', 'pct', 'playing', 'duration', 'rate', 'keylock', 'sync', 'gain', 'low', 'mid', 'high', 'filter', 'fader', 'vocal', 'pitch', 'fxs', 'loop', 'roll', 'cues', 'points', 'used'];
 const BEATS = ['on', 'name', 'grid', 'loud', 'swing', 'bpm'];
 const INFO = ['guess', 'duration', 'bpm', 'steady', 'first', 'downbeat', 'key', 'camelot', 'gain', 'energy', 'introEnd', 'outroStart', 'drop', 'waveRate'];
@@ -147,8 +147,8 @@ const PLACES = {
   ...Object.fromEntries(BEATS.map((k) => [`beats.${k}`, () => beats[k]])),
   ...Object.fromEntries([0, 1].flatMap((i) => [[`${i}.track`, () => packTrack(dj.decks[i].track)], [`${i}.info`, () => info(i)]])),
   move: () => dj.move && { name: dj.move.name, deck: dj.move.deck, end: dj.move.end, beats: dj.move.beats },
-  coming: () => dj.coming && { style: dj.coming.style, beats: dj.coming.beats, match: dj.coming.match && { word: dj.coming.match.word } },
-  mixing: () => dj.mixing && { from: dj.mixing.from, to: dj.mixing.to, style: dj.mixing.style, p: Math.round(dj.mixing.p * 50) / 50 },
+  coming: () => dj.coming && { style: dj.coming.style, pad: dj.coming.pad, beats: dj.coming.beats, match: dj.coming.match && { word: dj.coming.match.word } },
+  mixing: () => dj.mixing && { from: dj.mixing.from, to: dj.mixing.to, style: dj.mixing.style, pad: dj.mixing.pad, p: Math.round(dj.mixing.p * 50) / 50 },
   set: () => dj.set && { name: dj.set.name },
   seed: () => packTrack(dj.seed),
   line: () => dj.line.map((x) => ({ key: x.key, pinned: x.pinned, track: packTrack(x.track) })),

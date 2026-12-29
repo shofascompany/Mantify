@@ -190,7 +190,11 @@ export async function createEngine() {
     let length = 0;
     let loop = null;
     let seq = 0;
-    const press = (m, move) => node.port.postMessage({ ...m, seq: ++seq }, move || []);
+    let taps = null; // [{ at, pos (samples) }]: tapped pieces that are still to come, or sound just now
+    const press = (m, move) => {
+      if (['load', 'unload', 'play', 'pause', 'seek', 'scratch'].includes(m.type)) taps = null;
+      node.port.postMessage({ ...m, seq: ++seq }, move || []);
+    };
     const deck = {
       onended: null,
       output,
@@ -276,6 +280,20 @@ export async function createEngine() {
         }
         press({ type: 'cues', times, pos: pos * sr, back });
       },
+      /**
+       * Finger drumming: at each moment another piece of the song, at its own pitch. The last one runs on.
+       * list: [{ at, pos (seconds), pitch (half steps), len (seconds; none: until the next) }], pitch: the deck's own.
+       */
+      taps(list, pitch = 0) {
+        const own = (p) => 2 ** (((p || 0) + pitch) / 12);
+        const end = list.at(-1);
+        began = end.at;
+        last = { ...last, pos: end.pos * sr, at: end.at, playing: true, slip: null };
+        press({ type: 'cues', times: list.map((x) => x.at), pos: end.pos * sr, back: false, all: list.map((x) => ({ pos: x.pos * sr, pitch: own(x.pitch), len: x.len ? Math.round(x.len * sr) : 0 })) });
+        taps = list.map((x) => ({ at: x.at, pos: x.pos * sr, len: x.len || Infinity }));
+      },
+      /** The tempo climbs (or falls) evenly between two moments. */
+      ramp: (at, until, value) => node.port.postMessage({ type: 'ramp', at, until, to: value }),
       /** From this exact moment: heard alone with everything open, or no more (what its effect still says rings on). */
       switchAt(when, on) {
         if (!on) return void trim.gain.setTargetAtTime(0, when, 0.006);
@@ -307,6 +325,10 @@ export async function createEngine() {
       calm: () => [gate.gain, trim.gain, mid.gain, cross.gain, low.gain, lp.frequency, hp.frequency].forEach((p) => p.cancelScheduledValues(ctx.currentTime)),
       /** Where the deck is (seconds), now or at a moment soon. */
       now(when = ctx.currentTime) {
+        if (taps && when < taps.at(-1).at) {
+          const x = taps.findLast((y) => y.at <= when);
+          return Math.max(0, x ? x.pos + Math.min(when - x.at, x.len) * sr * last.rate : taps[0].pos) / sr;
+        }
         let p = last.pos;
         if (last.playing && when > last.at) p += (when - last.at) * sr * last.rate;
         if (loop && last.pos < loop.to && p >= loop.to) p = loop.from + ((p - loop.from) % (loop.to - loop.from));
@@ -320,6 +342,7 @@ export async function createEngine() {
       /** Where the song is in what you hear right now (for drawing). */
       shown() {
         const when = clock();
+        if (taps && when < taps.at(-1).at) return deck.now(when);
         if (!last.playing || when >= last.at) return deck.now(when);
         let p = last.pos + (Math.max(when, began) - last.at) * sr * last.rate;
         if (loop && p < loop.from && last.pos >= loop.from) p += loop.to - loop.from;

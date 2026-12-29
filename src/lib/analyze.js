@@ -437,6 +437,125 @@ function structure(x, sr, duration, bpm, downbeat) {
   return { introEnd: time(from), outroStart: Math.min(duration, time(to)), drop: drop.s > full * 0.12 ? time(drop.b) : null, exits };
 }
 
+/**
+ * What people remember of a song: where its hook begins (the part that comes back most, and loudest), the tune of
+ * its first bars, and the clearest single hit in the song (to play another song's tune with).
+ */
+function* memory(x, sr, duration, bpm, downbeat, introEnd) {
+  const half = 30 / bpm; // seconds: half a beat
+  const n = 2048;
+  const fft = makeFft(n);
+  const win = hann(n);
+  const re = new Float32Array(n);
+  const im = new Float32Array(n);
+  const count = Math.max(0, Math.floor((duration - downbeat - n / sr) / half));
+  const notes = new Float32Array(count * 12);
+  const pitch = new Int8Array(count); // the note on top (MIDI), 0: none is clear
+  const clear = new Float32Array(count); // how clear it is, 0..1
+  const loud = new Float32Array(count);
+  for (let k = 0; k < count; k++) {
+    if (k % 60 === 59) yield;
+    // (just after the hit: there the tone stands, not the drum)
+    const o = Math.min(x.length - n, Math.floor((downbeat + k * half + Math.min(0.06, half * 0.2)) * sr));
+    let e = 0;
+    for (let i = 0; i < n; i++) {
+      const v = x[o + i];
+      e += v * v;
+      re[i] = v * win[i];
+      im[i] = 0;
+    }
+    loud[k] = Math.sqrt(e / n);
+    fft(re, im);
+    const at = new Float32Array(49); // MIDI 48..96, its overtones counted in
+    let all = 0;
+    const size = (b) => Math.hypot(re[b], im[b]);
+    let peak = 0;
+    for (let b = 24; b < 300; b++) peak = Math.max(peak, size(b));
+    for (let b = 18; b < 420; b++) {
+      const v = size(b);
+      if (v < peak * 0.22 || v < size(b - 1) || v < size(b + 1)) continue; // (only what stands out)
+      // The exact place of the top, between two steps.
+      const l = Math.log(size(b - 1) + 1e-9);
+      const c = Math.log(v + 1e-9);
+      const r = Math.log(size(b + 1) + 1e-9);
+      const hz = ((b + (0.5 * (l - r)) / (l - 2 * c + r || 1)) * sr) / n;
+      const m = Math.round(69 + 12 * Math.log2(hz / 440));
+      notes[k * 12 + (((m % 12) + 12) % 12)] += v;
+      all += v;
+      for (const [down, w] of [[0, 1], [12, 0.5], [19, 0.3]]) if (m - down >= 48 && m - down <= 96) at[m - down - 48] += v * w;
+    }
+    let top = 0;
+    for (let i = 1; i < 49; i++) if (at[i] > at[top]) top = i;
+    clear[k] = all ? Math.min(1, at[top] / all) : 0;
+    pitch[k] = clear[k] > 0.28 ? 48 + top : 0;
+    let sum = 1e-9;
+    for (let i = 0; i < 12; i++) sum += notes[k * 12 + i] ** 2;
+    for (let i = 0; i < 12; i++) notes[k * 12 + i] /= Math.sqrt(sum);
+  }
+  yield;
+  // The hook: eight bars... four of them are enough to know it by. How well does each group fit the others?
+  const bars = Math.floor(count / 8);
+  const size = 4;
+  const mean = new Float32Array(12);
+  for (let k = 0; k < count; k++) for (let i = 0; i < 12; i++) mean[i] += notes[k * 12 + i] / count;
+  const alike = (a, b) => {
+    let s = 0;
+    let p = 1e-9;
+    let q = 1e-9;
+    for (let k = 0; k < size * 8; k++) for (let i = 0; i < 12; i++) {
+      const u = notes[(a * 8 + k) * 12 + i] - mean[i];
+      const v = notes[(b * 8 + k) * 12 + i] - mean[i];
+      s += u * v;
+      p += u * u;
+      q += v * v;
+    }
+    return s / Math.sqrt(p * q);
+  };
+  const level = (a) => {
+    let s = 0;
+    for (let k = a * 8; k < (a + size) * 8; k++) s += loud[k];
+    return s / (size * 8);
+  };
+  const first = Math.max(0, Math.round((introEnd - downbeat) / (8 * half)));
+  let most = 1e-9;
+  for (let a = 0; a + size <= bars; a += size) most = Math.max(most, level(a));
+  let hook = null;
+  for (let a = first % size; a + size <= bars; a += size) {
+    const t = downbeat + a * 8 * half;
+    if (t < introEnd - 0.1 || t > duration * 0.6 || duration - t < 60) continue;
+    let again = 0;
+    for (let c = first % size; c + size <= bars; c += size) if (Math.abs(c - a) >= size) again += Math.max(0, alike(a, c) - 0.3);
+    if (!((a - first) % 16)) yield;
+    const score = (again / Math.max(4, bars / size)) * (level(a) / most) ** 2;
+    if (!hook || score > hook.score * 1.12) hook = { t, score, bar: a }; // (the first time it comes, unless a later one is clearly better)
+  }
+  // Its tune: eight beats, a note every half beat.
+  let tune = null;
+  if (hook) {
+    const list = [];
+    let sure = 0;
+    for (let k = 0; k < 16; k++) {
+      const j = hook.bar * 8 + k;
+      const last = list.at(-1);
+      sure += clear[j] / 16;
+      if (!pitch[j]) continue;
+      if (last && last.note === pitch[j] && last.at + last.long === k / 2 && loud[j] < loud[j - 1] * 1.15) last.long += 0.5;
+      else list.push({ at: k / 2, long: 0.5, note: pitch[j] });
+    }
+    const kinds = new Set(list.map((q) => q.note % 12)).size;
+    tune = { list, sure: Math.round(sure * 100) / 100, kinds };
+  }
+  // The clearest hit: one note that stands out, loud, right on a beat.
+  let stab = null;
+  for (let k = 8; k < count - 8; k += 2) {
+    if (!pitch[k]) continue;
+    const held = pitch[k + 1] === pitch[k] ? 1.2 : 1;
+    const s = clear[k] * held * Math.min(1, loud[k] / most) ** 0.7;
+    if (!stab || s > stab.s) stab = { t: downbeat + k * half, note: pitch[k], s };
+  }
+  return { hook: hook && { t: hook.t, score: Math.round(hook.score * 100) / 100 }, tune, stab: stab && { ...stab, s: Math.round(stab.s * 100) / 100 } };
+}
+
 /** Where a song gets going, from its loudness alone (seconds; 0: right at the start). */
 export function hotSpot(mono, rate) {
   const w = Math.round(rate / 50);
@@ -509,6 +628,9 @@ export function* analyzing(mono, sr) {
   let busy = 0;
   for (const v of flux) busy += v;
   busy /= Math.max(1, flux.length);
+  const parts = structure(low, rate, duration, bpm, downbeat);
+  yield;
+  const kept = yield* memory(low, rate, duration, bpm, downbeat, parts.introEnd);
   return {
     v: 3,
     duration,
@@ -520,7 +642,8 @@ export function* analyzing(mono, sr) {
     // Evens out quiet and loud songs.
     gain: Math.max(0.5, Math.min(2.2, 1.1 / Math.max(0.1, top), 0.17 / Math.max(0.02, rms))), // (never so loud that it has to be squashed)
     energy: Math.max(1, Math.min(10, Math.round(Math.min(5, rms * 22) + Math.min(5, busy / 5)))),
-    ...structure(low, rate, duration, bpm, downbeat),
+    ...parts,
+    ...kept,
     wave,
     waveRate: WAVE_RATE,
   };

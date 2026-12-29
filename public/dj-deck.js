@@ -59,7 +59,9 @@ class Deck extends AudioWorkletProcessor {
     this.long = 0; // ...and over a longer while
     this.scratch = null; // { at, len, n, kind... }
     this.fader = 1;
-    this.cues = null; // { times, pos, back }: the same place again and again, at exact moments
+    this.cues = null; // { times, pos, back, all }: places in the song, at exact moments (all: each its own { pos, pitch, len })
+    this.hush = Infinity; // samples until a tapped piece is over
+    this.ramp = null; // { at, until, from, to }: the tempo climbs or falls, at exact moments
     this.sent = 0;
   }
 
@@ -89,6 +91,7 @@ class Deck extends AudioWorkletProcessor {
       case 'play':
         this.brake = this.spin = 0;
         this.scratch = this.cues = null;
+        this.hush = Infinity;
         this.start = m.at ? { at: m.at, pos: m.pos } : null;
         if (!this.start) {
           if (m.pos != null) this.jump(m.pos);
@@ -97,16 +100,22 @@ class Deck extends AudioWorkletProcessor {
         }
         break;
       case 'pause':
-        this.start = this.scratch = this.cues = null;
+        this.start = this.scratch = this.cues = this.ramp = null;
+        this.hush = Infinity;
         if (m.brake) this.brake = 1 / (sampleRate * m.brake);
         else if (m.spin) this.spin = this.spun = Math.round(m.spin * sampleRate);
         else this.playing = false;
         break;
       case 'seek':
         this.scratch = this.cues = null;
+        this.hush = Infinity;
         this.jump(m.pos);
         break;
+      case 'ramp':
+        this.ramp = { at: m.at, until: m.until, from: null, to: m.to };
+        break;
       case 'speed':
+        this.ramp = null;
         this.speed = m.value;
         this.glide = m.glide || 0.004;
         break;
@@ -130,7 +139,7 @@ class Deck extends AudioWorkletProcessor {
         this.scratch = { ...m, n: -1 };
         break;
       case 'cues':
-        this.cues = { times: m.times, pos: m.pos, back: m.back };
+        this.cues = { times: m.times, pos: m.pos, back: m.back, all: m.all || null };
         break;
       case 'slip':
         if (m.on) this.slip ??= this.pos;
@@ -231,6 +240,14 @@ class Deck extends AudioWorkletProcessor {
     const n = L.length;
     const { l, r } = this;
     if (!l) return true;
+    if (this.ramp && currentTime >= this.ramp.at) {
+      const m = this.ramp;
+      m.from ??= this.speed;
+      const k = Math.min(1, (currentTime + n / 2 / sampleRate - m.at) / (m.until - m.at));
+      this.speed = m.from + (m.to - m.from) * k;
+      this.glide = 0.004;
+      if (k >= 1) this.ramp = null;
+    }
     for (let i = 0; i < n; i++) {
       if (this.start && currentTime + i / sampleRate >= this.start.at) {
         this.scratch = this.cues = null;
@@ -244,7 +261,12 @@ class Deck extends AudioWorkletProcessor {
         const c = this.cues;
         if (c.back) this.slip ??= this.pos;
         c.times.shift();
-        this.jump(c.pos);
+        const one = c.all?.shift();
+        this.jump(one ? one.pos : c.pos);
+        if (one) {
+          this.pitch = one.pitch || 1;
+          this.hush = one.len || Infinity;
+        }
         this.playing = true;
         this.rate = this.speed;
         if (!c.times.length) {
@@ -255,7 +277,8 @@ class Deck extends AudioWorkletProcessor {
       }
       const rubbing = this.scratch != null && currentTime + i / sampleRate >= this.scratch.at;
       const moving = this.playing || this.hand != null || rubbing;
-      this.level += ((moving ? 1 : 0) - this.level) * 0.012;
+      this.level += ((moving && this.hush > 0 ? 1 : 0) - this.level) * 0.012;
+      this.hush--;
       let a = 0;
       let b = 0;
       if (this.level > 0.0005) {

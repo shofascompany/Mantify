@@ -26,6 +26,7 @@ import { djSongs, loadDjSongs, rememberSong, tempoRatio, mixCost, keyDistance } 
 
 export const LINE = 99; // songs waiting
 const LOOK = 6; // how far down the line the next song may come from
+const FAR = 24; // ...and as far as this for one that has been listened to
 const MOBILE = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const SMALL = MOBILE || (navigator.deviceMemory || 8) <= 4;
 const STUDY = SMALL ? 2 : 4; // songs listened to ahead, to pick the best next one
@@ -34,6 +35,12 @@ const MOST = SMALL ? 600 : 900; // seconds: a longer "song" (an hour's mix) woul
 /** How one song goes over into the next: name, what happens, the group it is listed in. */
 export const STYLES = {
   smart: ['DJ’s choice', 'Picks the best move for each pair of songs', ''],
+  hook: ['Hook tease', 'The bass goes, the hook of the next song slips in bare, one beat of silence, and it lands', 'Showpieces'],
+  tone: ['Tone play', 'One note of the old song plays the tune of the next one, until the real one takes over', 'Showpieces'],
+  climb: ['Climb', 'The last beat is caught, shorter and higher and higher, a beat of silence, then it lands', 'Showpieces'],
+  tempo: ['Tempo ride', 'The old song speeds up or slows down until the next one fits, however far apart they are', 'Showpieces'],
+  fake: ['Fake drop', 'The next song drops, is taken away again, and then really drops', 'Showpieces'],
+  cutup: ['Cut up', 'The hook of the next song is chopped up and drummed over the old one, then it runs', 'Showpieces'],
   words: ['Word match', 'Leaves after a line, and comes in on a line with the same word in the next song', ''],
   blend: ['Long blend', 'Both songs play together and slowly trade places', 'Blends'],
   bass: ['Bass swap', 'The new song comes in without bass, then they switch', 'Blends'],
@@ -67,8 +74,9 @@ export const STYLES = {
 };
 // both beats are heard at once
 const TOGETHER = ['blend', 'bass', 'turns', 'filter', 'drop', 'loop', 'eq', 'mashup', 'slide', 'chop', 'transform', 'juggle', 'tease', 'ride', 'steps', 'bumps', 'double', 'jet'];
-const MATCHED = [...TOGETHER, 'cue']; // needs two songs with about the same tempo
-const AT_ONCE = ['drop', 'loop', 'roll', 'cut', 'cue', 'scratch', 'words', 'slam', 'rise']; // the new song takes over in one moment
+const MATCHED = [...TOGETHER, 'cue', 'hook', 'fake', 'cutup']; // needs two songs with about the same tempo
+const SHOW = ['hook', 'tone', 'climb', 'tempo', 'fake', 'cutup']; // tapped and timed on the audio clock from beginning to end
+const AT_ONCE = [...SHOW, 'drop', 'loop', 'roll', 'cut', 'cue', 'scratch', 'words', 'slam', 'rise']; // the new song takes over in one moment
 // How far into the mix the new song has arrived (there its best part begins), and where the bass changes hands.
 const LANDS = { bass: 0.5, turns: 0.25, slide: 0.5, ride: 0.5, steps: 0.5, double: 0.5, mashup: 0.25, eq: 0.75, jet: 0.75, chop: 0.75, transform: 0.75, juggle: 0.75, tease: 0.75, bumps: 0.75 };
 const SWAPS = { slide: 0.5, ride: 0.5, steps: 0.5, double: 0.75, mashup: 0.25, eq: 0.75, jet: 0.5, chop: 0.75, transform: 0.75, tease: 0.75, bumps: 0.75 };
@@ -1322,6 +1330,38 @@ async function studyAhead() {
     }
     if (!dj.auto) return;
   }
+  studyOn();
+}
+// With time to spare it listens on, down the whole queue: the more songs it knows, the better it chooses. One at a
+// time, never during a mix; songs on this device all of them, songs from outside only a few ahead.
+let studying = false;
+async function studyOn() {
+  if (studying) return;
+  studying = true;
+  const saving = navigator.connection?.saveData || navigator.connection?.type === 'cellular';
+  try {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, SMALL ? 9000 : 4000));
+      if (!dj.auto || !here || dj.away) return;
+      const i = 1 - dj.front;
+      if (dj.mixing || dj.decks[i].status === 'loading' || engine.now() < calmUntil) continue;
+      const ahead = saving ? 0 : SMALL ? 6 : 14;
+      const x = dj.line.find((y, n) => !djSongs[y.track.id] && !studied.has(y.track.id) && !y.bad && (songHere(y.track) || n < ahead) && !(cutOff() && !songHere(y.track)));
+      if (!x) return;
+      const t = x.track;
+      studied.add(t.id);
+      try {
+        if (t.duration > MOST) throw tooLong(t.duration);
+        const file = await songFile(t);
+        keepInfo(t.id, await inTurn(() => hearSong(file)));
+      } catch (e) {
+        if (offline(e)) return void studied.delete(t.id);
+        x.bad = true;
+      }
+    }
+  } finally {
+    studying = false;
+  }
 }
 
 let choosing = false;
@@ -1344,10 +1384,11 @@ async function prepareNext(asked = false) {
     const can = possible();
     let pick = can[0];
     if (!pick.pinned) {
-      const now = { ...front.info, bpm: front.info?.bpm };
       let best = Infinity;
-      can.slice(0, LOOK).forEach((x, n) => {
-        const cost = mixCost(now, djSongs[x.track.id]) + n * 0.5 + (x.slow ? 8 : 0);
+      // (the first few, and further down the ones it has listened to)
+      can.slice(0, FAR).forEach((x, n) => {
+        if (n >= LOOK && !djSongs[x.track.id]) return;
+        const cost = costAfter(front, x.track) + n * (n < LOOK ? 0.5 : 0.35) + (x.slow ? 8 : 0);
         if (cost < best) [best, pick] = [cost, x];
       });
     }
@@ -1399,6 +1440,85 @@ function entryOf(info, alone = true) {
   if (alone && Object.keys(spots).length > 1 && info.introEnd < 1) spots[info.introEnd] = 1;
   return Number(pickOne(spots));
 }
+// ---------- what the DJ knows about a song ----------
+const choruses = new WeakMap(); // the lines of a song -> where its chorus begins, or null
+/** The first line that is sung again later, together with the one after it: that is the chorus. */
+function chorusOf(t) {
+  const l = lyricsOf(t);
+  if (!l.synced || l.lines.length < 8) return null;
+  if (!choruses.has(l.lines)) {
+    const say = (x) => x.text.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '').replace(/ +/g, ' ').trim();
+    const lines = l.lines.map((x) => ({ t: x.t, s: say(x) }));
+    const pairs = new Map();
+    lines.forEach((x, n) => {
+      const s = `${x.s}|${lines[n + 1]?.s}`;
+      if (x.s.length > 5 && lines[n + 1]?.s) pairs.set(s, [...(pairs.get(s) || []), x.t]);
+    });
+    let best = null;
+    for (const at of pairs.values()) {
+      const times = at.filter((t, n) => !n || t - at[n - 1] > 20); // (a line sung twice in a row is not a chorus yet)
+      if (times.length > 1 && (!best || times.length > best.n || (times.length === best.n && times[0] < best.t))) best = { t: times[0], n: times.length };
+    }
+    choruses.set(l.lines, best?.t ?? null);
+  }
+  return choruses.get(l.lines);
+}
+/** Where the part begins that everybody knows (on a bar): from the words, or from what comes back in the sound. */
+function hookOf(i) {
+  const { track, info } = dj.decks[i];
+  const open = (t) => t != null && t <= info.duration * 0.62 && info.duration - t >= 50;
+  const words = chorusOf(track);
+  if (open(words)) return Math.max(0, snapBar(i, words - 0.15, Math.round));
+  if (open(info.hook?.t) && info.hook.score >= 0.05) return info.hook.t;
+  return open(info.drop) ? info.drop : info.introEnd;
+}
+/** How much is sung in a stretch of a song, 0..1 (null: its words aren't known). */
+function sungIn(i, from, until) {
+  const l = lyricsOf(dj.decks[i].track);
+  if (!l.synced || until <= from) return null;
+  let s = 0;
+  l.lines.forEach((x, n) => {
+    if (x.text) s += Math.max(0, Math.min(until, l.lines[n + 1]?.t ?? Infinity, x.t + 5) - Math.max(from, x.t));
+  });
+  return Math.min(1, s / (until - from));
+}
+const SCALES = { A: [0, 2, 3, 5, 7, 8, 10], B: [0, 2, 4, 5, 7, 9, 11] };
+/** The tune of a song's hook, as steps for the clearest note of the other song -> [{ at, long (beats), pitch }], or null. */
+function tuneFor(f, b) {
+  const { tune, camelot, hook } = dj.decks[b].info;
+  const { stab } = dj.decks[f].info;
+  if (!stab || stab.s < 0.45 || !tune || !hook || !camelot || tune.sure < 0.24 || tune.kinds < 2 || tune.list.length < 4) return null;
+  // Every note in the key it is in, so it always fits; close to the note it is played with, so it still sounds like it.
+  const n = parseInt(camelot, 10);
+  const root = ((camelot.at(-1) === 'B' ? 0 : 9) + (n - 8) * 7 + 120) % 12;
+  const scale = SCALES[camelot.at(-1)].map((x) => (x + root) % 12);
+  return tune.list.map(({ at, long, note }) => {
+    let to = note + dj.decks[b].pitch;
+    for (const d of [0, -1, 1, -2, 2]) {
+      if (!scale.includes((((note + d) % 12) + 12) % 12)) continue;
+      to = note + d + dj.decks[b].pitch;
+      break;
+    }
+    let pitch = to - stab.note;
+    while (pitch > 6) pitch -= 12;
+    while (pitch < -6) pitch += 12;
+    return { at, long, pitch };
+  });
+}
+let shows = 0; // mixes since the last showpiece
+// A good night comes in waves: how much more (or less) energy the next song should have.
+const WAVE = [0, 0.6, 1, 1, 0.6, -0.4, -1.6, -0.4];
+const wanted = () => ({ smooth: 0.4, club: 1, wild: 1.2 })[dj.feel] * WAVE[heard.length % WAVE.length];
+/** How well a song would follow the one that plays (less is better). */
+function costAfter(front, t) {
+  const now = front.info;
+  const it = djSongs[t.id];
+  const same = artistNames(t).some((a) => artistNames(front.track).includes(a)) ? 1.5 : 0;
+  if (!it || !now) return mixCost(now, it) + same;
+  const step = it.energy - now.energy;
+  return mixCost(now, it) - Math.abs(step) * 0.4 + Math.abs(step - wanted()) * 0.55 + same + ((it.steady ?? 1) < 0.5 ? 1 : 0);
+}
+
 // Words that are in every song say nothing.
 const PLAIN = new Set('that this with your youre what when have just like dont know from they them then will want cant come been were here there where yeah wont aint gonna wanna gotta cause because into make take some would could should about over more than only ever every never still these those their very much been being does done didnt doesnt every each tell said says look need'.split(' '));
 const wordsOf = (text) => [...new Set((text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').match(/\p{L}{4,}/gu) || []).filter((w) => !PLAIN.has(w)))];
@@ -1490,8 +1610,23 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
         snap: 0.2,
       } // (the brake and the spin back stop the music for a moment: only when you choose them)
     : { echo: 2.5, wash: more < 0 ? 2.5 : 1.3, rise: hard >= 5 ? 2 : 0.6, slam: hard >= 6 ? 1.6 : 0.2, scratch: hard >= 6 ? 1.5 : 0.2, snap: 0.8 };
+  // Showpieces: the ones these two songs have what it takes for (how often: see below).
+  const far = Math.abs(Math.log2(bpmOf(from) / to.info.bpm)); // 0.5: half as fast again
+  const firm = Math.min(from.info.steady ?? 1, to.info.steady ?? 1) >= 0.5;
+  const known_ = (to.info.hook?.score ?? 0) >= 0.05 || chorusOf(to.track) != null;
+  const tune = clear ? tuneFor(f, b) : null;
+  if (clear) {
+    w.hook = (known_ ? 3 : 1.2) * (keys <= 1.5 ? 1.5 : keys <= 3 ? 0.8 : 0.3);
+    w.tone = tune ? 2.6 : 0;
+    w.climb = hard >= 5 ? 1.6 : 0.8;
+    w.fake = hard >= 5 && dj.feel !== 'smooth' ? 1.5 : 0;
+    w.cutup = hard >= 5 && dj.feel !== 'smooth' ? (known_ ? 1.6 : 0.9) : 0;
+  } else if (firm && !canMatch && far <= 0.42) w.tempo = 3;
+  // Two voices at once is what makes a mix sound wrong: then rather a move where one of them steps aside.
+  const both = canMatch ? Math.min(sungIn(f, dj.mixAt ?? from.info.outroStart - 16, (dj.mixAt ?? from.info.outroStart - 16) + 16) ?? 0.4, sungIn(b, hookOf(b) - 12, hookOf(b)) ?? 0.4) : 0;
+  for (const k of ['blend', 'slide', 'ride', 'steps', 'bass', 'eq', 'filter']) if (w[k]) w[k] *= 1.25 - both;
   const feel = {
-    smooth: { turns: 0.5, drop: 0.4, loop: 0, roll: 0, cut: 0, cue: 0.15, scratch: 0, chop: 0, transform: 0, juggle: 0, bumps: 0.2, tease: 0.4, slam: 0, double: 0.2, rise: 0.3, slide: 1.5 },
+    smooth: { climb: 0.5, tempo: 2, turns: 0.5, drop: 0.4, loop: 0, roll: 0, cut: 0, cue: 0.15, scratch: 0, chop: 0, transform: 0, juggle: 0, bumps: 0.2, tease: 0.4, slam: 0, double: 0.2, rise: 0.3, slide: 1.5 },
     club: { loop: 0, roll: 0, cut: 0.3, slam: 0.4, slide: 0.6 }, // (they chop the music up: only when it may be wild)
     wild: { blend: 0.4, slide: 0.1, steps: 0.6, turns: 1.4, drop: 1.8, loop: 1.6, roll: 2, cut: 1.5, wash: 0.7, cue: 1.5, scratch: 2, chop: 1.8, transform: 1.8, juggle: 1.8, bumps: 1.5, slam: 1.8, double: 1.5 },
   }[dj.feel];
@@ -1501,7 +1636,15 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
   if (match) w.words = 1.5 + match.score;
   if (want === 'words' && !match) want = 'smart'; // these two share no words
   for (const k of Object.keys(w)) w[k] *= (feel[k] ?? 1) * (lastStyles.at(-1) === k ? 0.02 : lastStyles.includes(k) ? 0.25 : 1);
+  // Now and then in a smooth night, about every second mix in a club, most of them when it is wild: the longer ago
+  // the last one was, the sooner the next.
+  const share = { smooth: [0.04, 0.1, 0.2], club: [0.25, 0.55, 0.85], wild: [0.5, 0.75, 0.92] }[dj.feel][Math.min(2, shows)];
+  const sum = (own) => Object.keys(w).reduce((s, k) => s + (SHOW.includes(k) === own ? w[k] : 0), 0);
+  const by = sum(true) && sum(false) ? ((share / (1 - share)) * sum(false)) / sum(true) : 1;
+  for (const k of SHOW) if (w[k]) w[k] *= by;
   if (!STYLES[want]) want = 'smart';
+  if (want === 'tone' && !tune) want = canMatch ? 'hook' : 'tempo'; // no clear tune in it: the next best thing
+  if (want === 'tempo' && (!firm || far > 0.42)) want = 'climb';
   let style = want === 'smart' ? pickOne(w) || 'echo' : want;
   // Asked for by hand, but these two can't be heard together.
   if (want !== 'smart' && MATCHED.includes(style) && !canMatch) style = 'echo';
@@ -1510,7 +1653,7 @@ function chooseMix(f, b, want = dj.style, byWords = true) {
   // How long: as long as the outro and the intro leave room for.
   const room = Math.min(outro > 8 ? outro : 64, Math.max(16, intro || 32));
   const auto = { blend: room >= 56 && dj.feel !== 'wild' ? 64 : room >= 30 ? 32 : 16, bass: room >= 30 && dj.feel !== 'wild' ? 32 : 16, turns: 32, filter: room >= 30 && dj.feel === 'smooth' ? 32 : 16, drop: drop >= 32 && dj.feel !== 'wild' ? 32 : 16, loop: 16, jet: 16 }[style] ?? (room >= 30 && dj.feel !== 'wild' ? 32 : 16);
-  let beats = { chop: 16, transform: 16, juggle: 16, tease: 16, bumps: 16, double: 32, slam: 8, rise: dj.feel === 'wild' ? 8 : 16, snap: 2, roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8, words: WORD_BEATS }[style] ?? (dj.bars ? dj.bars * 4 : auto);
+  let beats = { hook: room >= 30 && dj.feel !== 'wild' ? 32 : 16, tone: 16, climb: 16, tempo: 16, fake: 24, cutup: 16, chop: 16, transform: 16, juggle: 16, tease: 16, bumps: 16, double: 32, slam: 8, rise: dj.feel === 'wild' ? 8 : 16, snap: 2, roll: 8, echo: 8, wash: 8, brake: 4, spin: 4, cut: 1, cue: 8, scratch: 8, words: WORD_BEATS }[style] ?? (dj.bars ? dj.bars * 4 : auto);
   if (style === 'turns') beats = Math.max(16, Math.min(32, beats));
   if (style === 'drop') beats = Math.max(4, Math.min(beats, Math.floor(drop / 4) * 4));
   // A shout now and then, one that suits the night.
@@ -1560,7 +1703,9 @@ function planMix() {
     let best = -Infinity;
     for (const x of d.info.exits) {
       if (x.t < first || x.t > last) continue;
-      const v = x.score - (x.t - first) / (dj.length === 'short' ? 60 : 200);
+      // (and it lets the singer finish)
+      const sung = sungIn(i, x.t - 0.6, x.t + 1.2);
+      const v = x.score - (x.t - first) / (dj.length === 'short' ? 60 : 200) + (sung == null ? 0 : 0.12 * (0.5 - sung));
       if (v > best) [best, at] = [v, x.t];
     }
   }
@@ -1750,7 +1895,10 @@ function begin(soon = false) {
   let next = dj.coming || chooseMix(f, b, dj.style, false);
   // Somewhere else than planned (you couldn't wait): then the words don't fit.
   if (next.match && !(Math.abs(onward(f) - dj.mixAt) < 1.5)) next = chooseMix(f, b, dj.style, false);
+  // (hardly anything of it is left: then a short one)
+  if (SHOW.includes(next.style) && (from.duration - onward(f)) / beatOf(f) < next.beats + 5) next = { ...next, style: 'echo', beats: 8 };
   const { style, beats, word, match } = next;
+  shows = SHOW.includes(style) ? 0 : shows + 1;
   lastStyles.push(style);
   if (lastStyles.length > 4) lastStyles.shift();
   letGo();
@@ -1759,14 +1907,14 @@ function begin(soon = false) {
   lock(b);
   resetSound(b);
   const together = TOGETHER.includes(style) || (style === 'words' && Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH && Math.min(from.info.steady ?? 1, to.info.steady ?? 1) >= 0.5);
-  if (Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH) setRate(b, matchRate(b));
+  if (style !== 'tempo' && Math.abs(tempoRatio(bpmOf(from), to.info.bpm) - 1) <= CAN_MATCH) setRate(b, matchRate(b));
   else {
     folds[0] = folds[1] = 1;
     setRate(b, 1);
   }
   to.sync = together;
   // Two keys that clash, but only just: the new song moves a half step.
-  if (together && keyDistance(keyOf(from), keyOf(to)) > 2) {
+  if ((together || ['hook', 'tone', 'cutup'].includes(style)) && keyDistance(keyOf(from), keyOf(to)) > 2) {
     const p = shiftFor(b, 1);
     if (p) setPitch(b, p);
   }
@@ -1779,11 +1927,14 @@ function begin(soon = false) {
   if ((bar - pos) / from.rate < 0.08) bar += 4 * beatOf(f);
   const T = now + (bar - pos) / from.rate;
   const beatLen = realBeat(f);
-  const len = Math.max(0.3, Math.min(beats * beatLen, (from.duration - bar) / from.rate - 0.1));
+  // (a tempo ride: how long these beats take while they get faster or slower)
+  const goal = style === 'tempo' ? to.info.bpm / from.info.bpm : from.rate;
+  const len = Math.max(0.3, Math.min((beats * beatLen * 2 * from.rate) / (from.rate + goal), (from.duration - bar) / from.rate - 0.1));
   // When the new song starts, and from where: its full sound (or its big moment) arrives as the old one leaves.
   const { drop } = to.info;
   const mine = startOf(b); // you have said where
-  const entry = mine ?? entryOf(to.info, false);
+  // (a showpiece lands on the part everybody knows)
+  const entry = mine ?? (SHOW.includes(style) ? hookOf(b) : entryOf(to.info, false));
   let tb = T;
   let start = entry;
   if (mine != null && together) start = Math.max(0, mine);
@@ -1796,7 +1947,7 @@ function begin(soon = false) {
   } else if (together) {
     start = snapBar(b, entry - len * (LANDS[style] ?? 1) * to.rate);
     while (start < 0) start += 4 * beatOf(b);
-  } else if (['roll', 'cue', 'scratch', 'slam', 'rise'].includes(style)) tb = T + len;
+  } else if (['roll', 'cue', 'scratch', 'slam', 'rise', ...SHOW].includes(style)) tb = T + len;
   else if (style === 'wash') tb = T + len / 2;
   else if (style === 'brake') tb = T + 2 * beatLen;
   else if (style === 'spin') tb = T + 1.5 * beatLen;
@@ -1808,6 +1959,10 @@ function begin(soon = false) {
   if (style === 'jet') setKnob(b, 'filter', -0.5);
   if (style === 'tease') setKnob(b, 'filter', 0.35);
   if (style === 'cue' || style === 'scratch') setKnob(b, 'low', -0.7);
+  if (['hook', 'tone', 'cutup'].includes(style)) {
+    setKnob(b, 'low', -1);
+    setKnob(b, 'filter', style === 'cutup' ? 0.2 : 0.3);
+  }
   quietPlayer();
   const deck = engine.decks[b];
   if (style === 'cue') {
@@ -1815,7 +1970,8 @@ function begin(soon = false) {
     const taps = dj.feel === 'wild' ? [4, 3, 2, 1.5, 1, 0.5, 0] : [4, 3, 2, 1, 0];
     deck.cues(taps.map((x) => tb - x * beatLen).filter((t) => t > now), start);
     show('Cue hits', { at: tb - taps[0] * beatLen, secs: taps[0] * beatLen, deck: b });
-  } else {
+  } else if (SHOW.includes(style)) performance_(style, { f, b, T, tb, beatLen, start, goal });
+  else {
     if (style === 'scratch') deck.seek(start);
     deck.play({ at: tb, pos: start });
     if (style === 'scratch') {
@@ -1878,6 +2034,7 @@ function begin(soon = false) {
   to.from = start;
   const hard = Math.min(from.info.energy, to.info.energy);
   dj.mixing = {
+    rate: from.rate, goal, // (a tempo ride: from here to there)
     from: f, to: b, style, p: 0, at: T, tb, len, soon, beatLen, turns, fades, swap, land: T + len * (LANDS[style] ?? 1), done: {},
     // the colour of this mix: which effect the old song leaves in
     leave: hard >= 7 ? ['echo', 'pingpong'][Math.floor(Math.random() * 2)] : ['echo', 'dub', 'hall'][Math.floor(Math.random() * 3)],
@@ -1886,6 +2043,54 @@ function begin(soon = false) {
   dj.mixAt = null;
   extra = null;
   mixSounds(dj.mixing, word);
+}
+/**
+ * The showpieces: which pieces of which song are tapped, when and how high. Everything is counted from the beginning
+ * of the mix (T) to the moment the new song lands (tb), and handed to the audio clock at once.
+ */
+function performance_(style, { f, b, T, tb, beatLen, start, goal }) {
+  const old = engine.decks[f];
+  const deck = engine.decks[b];
+  const n = Math.round((tb - T) / beatLen);
+  const own = dj.decks[b].pitch;
+  const bb = beatOf(b);
+  const at = (x) => T + x * beatLen;
+  if (style === 'tempo') {
+    old.ramp(T, tb, goal);
+    deck.play({ at: tb, pos: start });
+  } else if (style === 'hook') {
+    // The first bars of the hook, twice (so it is recognised), and then for real.
+    deck.taps([{ at: T, pos: start }, { at: at(n / 2), pos: start, len: (n / 2 - 1) * beatLen }, { at: tb, pos: start }], own);
+  } else if (style === 'fake') {
+    deck.taps([{ at: at(n - 8), pos: start, len: 2 * beatLen }, { at: tb, pos: start }], own);
+  } else if (style === 'climb') {
+    // The beat that sounds at that moment, caught: whole beats, halves, quarters, each group higher.
+    const from = engine.decks[f].under(engine.now()) + (at(n - 8) - engine.now()) * dj.decks[f].rate;
+    const list = [];
+    let x = n - 8;
+    for (const [step, times, pitch] of [[1, 2, 0], [0.5, 2, 1], [0.5, 2, 2], [0.25, 4, 4], [0.25, 4, 6], [0.125, 7, 8], [0.125, 1, 9]]) for (let k = 0; k < times; k++, x += step) list.push({ at: at(x), pos: from, pitch, len: step * beatLen * 0.94 });
+    old.taps(list, dj.decks[f].pitch);
+    deck.play({ at: tb, pos: start });
+  } else if (style === 'tone') {
+    const { stab } = dj.decks[f].info;
+    const notes = tuneFor(f, b) || [];
+    const list = [];
+    for (const round of [0, 8]) for (const x of notes) if (round + x.at < n - 1) list.push({ at: at(round + x.at), pos: Math.max(0, stab.t - 0.004), pitch: x.pitch, len: Math.min(x.long, n - 1 - round - x.at) * beatLen * 0.92 });
+    if (list.length) old.taps(list, dj.decks[f].pitch);
+    // The second time the real one is there too, thin, so everybody hears what is coming.
+    deck.taps([{ at: at(8), pos: start, len: 7 * beatLen }, { at: tb, pos: start }], own);
+  } else if (style === 'cutup') {
+    // Half beats of its first bar, in another order (what is on the beat stays on the beat), then faster and faster.
+    const ways = [[0, null, 0, 1, 2, null, 0, 3], [0, 1, 0, 1, 2, 3, null, 3], [0, null, 2, 3, 0, null, 2, 1], [0, 0, null, 1, 4, 5, 4, null]];
+    const way = ways[Math.floor(Math.random() * ways.length)];
+    const list = [];
+    way.forEach((p, k) => p != null && k < 6 && list.push({ at: at(n - 16 + k), pos: start + p * bb * 0.5 * 2, len: beatLen * 0.45 }));
+    way.forEach((p, k) => p != null && list.push({ at: at(n - 8 + k / 2), pos: start + p * bb * 0.5, len: beatLen * 0.47 }));
+    way.slice(0, 4).forEach((p, k) => list.push({ at: at(n - 4 + k / 2), pos: start + (p ?? 0) * bb * 0.5, len: beatLen * 0.47 }));
+    for (let k = 0; k < 4; k++) list.push({ at: at(n - 2 + k / 4), pos: start, pitch: k, len: beatLen * 0.22 });
+    list.push({ at: tb, pos: start });
+    deck.taps(list.filter((x) => x.at >= T), own);
+  }
 }
 /**
  * What the faders do in a mix, in beats from its beginning (it is n beats long): [[beat, level, glide in seconds]]
@@ -1949,6 +2154,22 @@ function fadesOf(style, n) {
     b.push([land, 0.95]);
     f.push([land, 0.85, 0.01]);
     ramp(f, n - q, n - 0.5, 0.85, 0);
+  } else if (style === 'hook') {
+    b.push([0, 0.34, 0.4], [n / 4, 0.55, 0.3], [n / 2, 0.9, 0.05], [n - 1, 0, 0.012], [n - 0.02, 1, 0.003]);
+    ramp(f, n / 2, n - 2, 0.95, 0.3);
+    f.push([n - 1, 0, 0.012]);
+  } else if (style === 'fake') {
+    b.push([n - 8, 1, 0.003], [n - 6, 0, 0.012], [n - 0.02, 1, 0.003]);
+    f.push([n - 9, 0, 0.012], [n - 6, 1, 0.008], [n - 1, 0, 0.012]);
+  } else if (style === 'climb') {
+    b.push([n - 0.02, 1, 0.003]);
+    f.push([n - 1, 0, 0.012]);
+  } else if (style === 'tone') {
+    b.push([8, 0.5, 0.15], [n - 4, 0.8, 0.1], [n - 1, 0, 0.012], [n - 0.02, 1, 0.003]);
+    f.push([0, 1], [n - 4, 0.8, 0.1], [n - 1, 0, 0.012]);
+  } else if (style === 'cutup') {
+    b.push([0, 0.8, 0.005], [n - 8, 0.95, 0.02], [n - 1, 0, 0.012], [n - 0.02, 1, 0.003]);
+    f.push([n - 8, 0.72, 0.05], [n - 4, 0.5, 0.05], [n - 1, 0, 0.012]);
   } else if (style === 'slam') {
     for (let x = 0; x < n; ) {
       const step = x < n / 2 ? 1 : wild && x >= n - 2 ? 0.25 : 0.5;
@@ -1984,11 +2205,15 @@ function mixSounds(m, word) {
       transform: () => hit('swell', { ends: land, gain: g * 0.6 }),
       jet: () => Math.random() < 0.5 && hit('swell', { ends: land, gain: g * 0.6 }),
       scratch: () => !calm && Math.random() < 0.5 && hit('boom', { at: land, gain: g * 0.6 }),
+      hook: () => hit('boom', { at: land, gain: g * 0.8 }),
+      climb: () => hit('boom', { at: land, gain: g * 0.8 }),
+      fake: () => !calm && hit('crash', { at: land, gain: g * 0.6 }),
+      tempo: () => hit('rise', { ends: land, gain: g * 0.7 }),
     }[m.style];
     play?.();
     if (dj.feel === 'wild' && Math.random() < 0.15) hit(Math.random() < 0.5 ? 'horn' : 'crowd', { at: land + 0.02, gain: 0.32 });
   }
-  if (word) shout(word, ['roll', 'drop', 'cue', 'double', 'rise', 'slam'].includes(m.style) ? land - 3 * m.beatLen : land + 4 * m.beatLen > m.at + m.len && m.style !== 'bass' ? land - 2 * m.beatLen : land + 2 * m.beatLen);
+  if (word) shout(word, ['roll', 'drop', 'cue', 'double', 'rise', 'slam', 'tempo'].includes(m.style) ? land - 3 * m.beatLen : land + 4 * m.beatLen > m.at + m.len && m.style !== 'bass' ? land - 2 * m.beatLen : land + 2 * m.beatLen);
 }
 
 const ease = (p) => p * p * (3 - 2 * p);
@@ -2031,12 +2256,46 @@ function mixOn() {
       }
     } else {
       const x = vb / (vb + vf || 1);
-      dj.cross = near(dj.cross, b ? x : 1 - x);
+      if (vb + vf) dj.cross = near(dj.cross, b ? x : 1 - x);
     }
   }
   if (m.swap) [dj.decks[f].low, dj.decks[b].low] = now >= m.swap ? [-1, 0] : [0, -1];
 
-  if (m.style === 'eq') {
+  if (SHOW.includes(m.style)) {
+    // What the crowd hears of the old song: the bass goes, it gets thinner, and an echo hangs over the silent beat.
+    const beatsLeft = left;
+    // In the silent beat before it lands everything is opened, so it comes in whole.
+    if (beatsLeft < 0.85) once('open', () => ['low', 'filter'].forEach((k) => setKnob(b, k, 0, 0.01)));
+    if (m.style === 'hook') {
+      setKnob(f, 'low', -part(p, 0.4, 0.5));
+      setKnob(f, 'filter', 0.55 * part(p, 0.5, 0.95));
+      if (beatsLeft < 4) colour('echo', 0.6 * part(-beatsLeft, -4, -1.2));
+      else if (fancy && p > 0.1 && p < 0.5) colour(m.swirl, 0.3 * Math.sin((Math.PI * (p - 0.1)) / 0.4));
+      else if (p >= 0.5) once('off', () => setSlot(f, MINE, ''));
+    } else if (m.style === 'tone') {
+      setKnob(f, 'low', -0.8 * part(p, 0.3, 0.5));
+      colour(beatsLeft < 3 ? 'echo' : 'reverb', beatsLeft < 3 ? 0.55 : 0.32);
+    } else if (m.style === 'climb') {
+      setKnob(f, 'low', -part(p, 0.44, 0.52));
+      setKnob(f, 'filter', 0.5 * part(p, 0.5, 0.95));
+      if (beatsLeft < 6) colour('echo', 0.5 * part(-beatsLeft, -6, -1));
+    } else if (m.style === 'tempo') {
+      dj.decks[f].rate = m.rate + (m.goal - m.rate) * p;
+      setKnob(f, 'low', -part(p, 0.45, 0.6));
+      setKnob(f, 'filter', 0.45 * part(p, 0.4, 0.95));
+      if (beatsLeft < 5) colour('echo', 0.55 * part(-beatsLeft, -5, -0.5));
+      else if (fancy && p > 0.12) colour(m.swirl, 0.35 * part(p, 0.12, 0.5));
+    } else if (m.style === 'fake') {
+      // It climbs, falls open for a moment, and climbs again.
+      const up = beatsLeft > 8 ? 0.6 * part(p, 0.1, 0.62) : beatsLeft > 6 ? 0 : 0.6 * part(-beatsLeft, -5.5, -1);
+      setKnob(f, 'filter', up);
+      setKnob(f, 'low', beatsLeft > 8 ? -part(p, 0.35, 0.5) : beatsLeft > 6 ? 0 : -0.9 * part(-beatsLeft, -5, -3));
+      if (beatsLeft < 3 || (beatsLeft < 10 && beatsLeft > 7)) colour('echo', 0.5);
+    } else {
+      setKnob(f, 'low', -0.85 * part(p, 0.5, 0.62));
+      if (beatsLeft < 3) colour('echo', 0.5 * part(-beatsLeft, -3, -1));
+    }
+  } else if (m.style === 'eq') {
     // Band by band: treble, middle, bass.
     const hi = part(p, 0.2, 0.3);
     const mi = part(p, 0.44, 0.56);
@@ -2199,10 +2458,15 @@ let calmUntil = 0; // right after a mix nothing heavy starts yet
 const rings = [0, 0]; // until when a song that is over still echoes
 /** soft: what the old song's effect still has to say rings on over the new one. */
 function finish(soft = false) {
-  const { from: f, to: b, style, beatLen, fades } = dj.mixing;
+  const { from: f, to: b, style, beatLen, fades, tb } = dj.mixing;
   dj.mixing = null;
   dj.coming = null;
   for (const e of engine.decks) e.calm();
+  // Stopped halfway, before the new song was there for good: then it begins now, so the music never stops.
+  if (!soft && dj.decks[b].playing && SHOW.includes(style) && engine.now() < tb - 0.02) {
+    engine.decks[b].play({ pos: dj.decks[b].from });
+    setPitch(b, dj.decks[b].pitch);
+  }
   engine.decks[b].open();
   dj.decks[b].fader = 1;
   if (dj.decks[b].fxs[MINE].type) setSlot(b, MINE, '');

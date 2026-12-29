@@ -609,6 +609,28 @@ function* drumsOf(x, sr, duration, bpm, downbeat, introEnd) {
   return Object.fromEntries(Object.entries(best).map(([k, v]) => [k, v && v.s > 0 ? Math.round(v.t * 10000) / 10000 : null]));
 }
 
+/**
+ * What a song feels like, for finding others like it. groove: how strong the kick and all hits are on each sixteenth of
+ * a bar (0..9, the kicks first). tone: how much of it is bass, middle and treble (percent).
+ */
+function feelOf(hits, bpm, downbeat, wave) {
+  const step = (15 / bpm) * hits.rate;
+  const start = (downbeat - hits.lead) * hits.rate;
+  const row = (x) => {
+    const sum = new Float32Array(16);
+    for (let n = 0, p = start; p < x.length - 2; n++, p += step) {
+      const i = Math.round(p);
+      if (i > 0) sum[n % 16] += Math.max(x[i - 1], x[i], x[i + 1]);
+    }
+    const top = Math.max(...sum) || 1;
+    return [...sum].map((v) => Math.round((v / top) * 9));
+  };
+  const band = [0, 0, 0];
+  for (let i = 0; i < wave.length; i += 3) for (let k = 0; k < 3; k++) band[k] += wave[i + k];
+  const all = band[0] + band[1] + band[2] || 1;
+  return { groove: [...row(hits.kicks), ...row(hits.flux)], tone: band.map((v) => Math.round((v / all) * 100)) };
+}
+
 /** Where a song gets going, from its loudness alone (seconds; 0: right at the start). */
 export function hotSpot(mono, rate) {
   const w = Math.round(rate / 50);
@@ -699,6 +721,7 @@ export function* analyzing(mono, sr) {
     energy: Math.max(1, Math.min(10, Math.round(Math.min(5, rms * 22) + Math.min(5, busy / 5)))),
     ...parts,
     ...kept,
+    ...feelOf({ flux, kicks, rate: hits.rate, lead: hits.lead }, bpm, downbeat, wave),
     kit,
     wave,
     waveRate: WAVE_RATE,

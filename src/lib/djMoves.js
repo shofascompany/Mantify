@@ -38,8 +38,8 @@ export const GROOVES = {
 export const ENDS = {
   melt: { name: 'Slow melt', about: 'the next song slowly rises under the beat, until only it is left', runs: true, quiet: 0, level: 0 },
   open: { name: 'Open up', about: 'the next song runs along thin, then opens with all its bass', runs: true, quiet: 0, level: 1 },
-  gap: { name: 'Stop and land', about: 'one beat of silence, and it lands', quiet: 1, level: 2 },
-  climb: { name: 'Roll and land', about: 'a last roll that climbs, half a beat of silence, and it lands', quiet: 0.5, level: 3 },
+  gap: { name: 'Stop and land', about: 'one beat of silence, and it lands (only when you choose it)', quiet: 1, level: 2 },
+  climb: { name: 'Roll and land', about: 'a last roll that climbs, half a beat of silence, and it lands (only when you choose it)', quiet: 0.5, level: 3 },
 };
 export const HOW_MANY = Object.keys(PLAYS).length * Object.keys(GROOVES).length * Object.keys(ENDS).length;
 export const padName = ({ play, groove, end }) => `${PLAYS[play].name}: ${GROOVES[groove].name}, ${ENDS[end].name.toLowerCase()}`;
@@ -49,16 +49,16 @@ export const padName = ({ play, groove, end }) => `${PLAYS[play].name}: ${GROOVE
  * How far the Auto DJ goes. as: the way of the three basic nights it works like. share: how often a mix is a
  * showpiece or a pad mix, right after one, one mix later, and after that. rank: which pad mixes it may play.
  * stay: how long songs stay (1: a minute and a half). around: how often something happens around a mix.
- * loud: the sounds. word: shouts. joy: a horn or a crowd. rise: how strongly the energy goes up and down.
+ * mix: about how many seconds a mix takes. loud: the sounds. word: shouts. joy: a horn or a crowd. rise: how strongly the energy goes up and down.
  */
 export const LEVELS = {
-  chill: { as: 'smooth', rank: 0, share: [0, 0.05, 0.1], stay: 1.6, around: 0.15, loud: 0.1, word: 0, joy: 0, rise: 0.2 },
-  smooth: { as: 'smooth', rank: 1, share: [0.05, 0.15, 0.3], stay: 1.25, around: 0.35, loud: 0.18, word: 0.05, joy: 0, rise: 0.4 },
-  groove: { as: 'club', rank: 2, share: [0.15, 0.35, 0.6], stay: 1.1, around: 0.65, loud: 0.27, word: 0.12, joy: 0, rise: 0.7 },
-  club: { as: 'club', rank: 3, share: [0.3, 0.55, 0.85], stay: 1, around: 0.9, loud: 0.36, word: 0.25, joy: 0, rise: 1 },
-  party: { as: 'club', rank: 4, share: [0.45, 0.7, 0.9], stay: 0.9, around: 1, loud: 0.43, word: 0.35, joy: 0.08, rise: 1.1 },
-  wild: { as: 'wild', rank: 5, share: [0.55, 0.8, 0.93], stay: 0.8, around: 1, loud: 0.5, word: 0.45, joy: 0.15, rise: 1.2 },
-  extreme: { as: 'wild', rank: 6, share: [0.8, 0.92, 0.97], stay: 0.6, around: 1, loud: 0.55, word: 0.45, joy: 0.25, rise: 1.5 },
+  chill: { as: 'smooth', rank: 0, share: [0, 0, 0], mix: 48, stay: 1.6, around: 0.15, loud: 0.1, word: 0, joy: 0, rise: 0.2 },
+  smooth: { as: 'smooth', rank: 1, share: [0, 0, 0.06], mix: 42, stay: 1.25, around: 0.35, loud: 0.18, word: 0.05, joy: 0, rise: 0.4 },
+  groove: { as: 'club', rank: 2, share: [0.03, 0.12, 0.25], mix: 38, stay: 1.1, around: 0.65, loud: 0.27, word: 0.12, joy: 0, rise: 0.7 },
+  club: { as: 'club', rank: 3, share: [0.08, 0.22, 0.4], mix: 34, stay: 1, around: 0.9, loud: 0.36, word: 0.25, joy: 0, rise: 1 },
+  party: { as: 'club', rank: 4, share: [0.2, 0.4, 0.6], mix: 28, stay: 0.9, around: 1, loud: 0.43, word: 0.35, joy: 0.08, rise: 1.1 },
+  wild: { as: 'wild', rank: 5, share: [0.35, 0.55, 0.75], mix: 24, stay: 0.8, around: 1, loud: 0.5, word: 0.45, joy: 0.15, rise: 1.2 },
+  extreme: { as: 'wild', rank: 6, share: [0.6, 0.75, 0.88], mix: 18, stay: 0.6, around: 1, loud: 0.55, word: 0.45, joy: 0.25, rise: 1.5 },
 };
 /** A whole night: warm, up, over the top, a breath, and up again. */
 const NIGHT = ['smooth', 'groove', 'groove', 'club', 'club', 'party', 'wild', 'extreme', 'party', 'groove', 'club', 'party', 'wild', 'extreme', 'wild', 'club'];
@@ -81,9 +81,10 @@ export function writePads({ play, groove, end }, n, tune = [0, 3, 5, 7]) {
   const { runs, quiet } = ENDS[end];
   const bar = read(GROOVES[groove].bar);
   const bars = n / 4;
-  const run = runs ? n - 8 : n;
+  const over = n >= 32 ? 16 : 8; // so many beats the next song already runs underneath
+  const run = runs ? n - over : n;
   // Who drums until when. (What comes in can't be drummed on any more; the old one goes on until the end.)
-  const until = { old: runs ? n - 1 : n - quiet, fresh: runs ? n - 8 : n - quiet };
+  const until = { old: end === 'open' ? n : runs ? n - 1 : n - quiet, fresh: runs ? n - over : n - quiet };
   const old = [];
   const fresh = [];
   let notes = 0;
@@ -91,7 +92,7 @@ export function writePads({ play, groove, end }, n, tune = [0, 3, 5, 7]) {
   const put = (list, x, s, pitch = 0) => list.push({ x, s, pitch });
   for (let b = 0; b < bars; b++) {
     // Sparse, whole, with a twist, and out: the ear never gets the same bar too often.
-    const own = which === 'fresh' && runs ? bars - 2 : bars; // the bars there are for it
+    const own = which === 'fresh' && runs ? bars - over / 4 : bars; // the bars there are for it
     const part = Math.min(3, Math.floor((b / own) * 4));
     if (b >= own) break;
     const last = b === bars - 1;
@@ -153,25 +154,26 @@ export function writePads({ play, groove, end }, n, tune = [0, 3, 5, 7]) {
   const drumsNew = which !== 'old';
   if (drumsNew) b.push([0, play === 'stack' || play === 'tune' ? 0.6 : 0.8, 0.02], [n / 4, 0.92, 0.1]);
   if (play === 'answer') {
-    for (let x = 0; x < (runs ? n - 8 : n - 4); ) {
+    for (let x = 0; x < (runs ? n - over : n - 4); ) {
       const step = x < n / 2 ? 2 : 1;
       f.push([x, 1, 0.012], [x + step, 0.3, 0.012]);
       x += step * 2;
     }
-    if (runs) f.push([n - 8, 0.9, 0.05]);
+    if (runs) f.push([n - over, 0.95, 0.05]);
   } else if (which === 'fresh') f.push([n / 2, 0.85, 0.2]);
   if (end === 'melt') {
-    for (let k = 0; k <= 7; k++) b.push([n - 8 + k, 0.3 + 0.1 * k, 0.12]);
-    for (let k = 0; k <= 5; k++) f.push([n - 6 + k, 0.85 - 0.15 * k, 0.12]);
+    const s = over / 8;
+    for (let k = 0; k < over; k++) b.push([n - over + k, 0.35 + Math.min(0.65, (0.8 * k) / over), 0.2]);
+    for (let k = 0; k <= 10; k++) f.push([n - (5 - k / 2) * s, 0.97 * Math.cos((k / 10) * 1.45), 0.2]);
   } else if (end === 'open') {
-    b.push([n - 8, 0.55, 0.1], [n - 4, 0.75, 0.15], [n - 0.02, 1, 0.003]);
-    f.push([n - 4, 0.8, 0.15], [n - 1, 0.55, 0.05]);
+    b.push([n - over, 0.5, 0.2], [n - over / 2, 0.75, 0.3], [n - 1, 1, 0.25]);
+    f.push([n - over / 2, 0.92, 0.3]);
   } else {
     f.push([n - 4, 0.75, 0.05], [n - quiet, 0, 0.012]);
     b.push([n - quiet, 0, 0.012], [n - 0.02, 1, 0.003]);
   }
   const order = (list) => list.map((q, i) => [q, i]).sort(([p, i], [q, j]) => p[0] - q[0] || i - j).map(([q]) => q);
-  return { old: which === 'fresh' ? null : tidy(old, until.old), fresh: tidy(fresh, until.fresh), run, f: order(f), b: order(b), swap: end === 'melt' ? n - 4 : end === 'open' ? n : null };
+  return { old: which === 'fresh' ? null : tidy(old, until.old), fresh: tidy(fresh, until.fresh), run, f: order(f), b: order(b), swap: end === 'melt' ? n - over / 2 : end === 'open' ? n : null };
 }
 
 const pick = (list) => {
@@ -184,7 +186,7 @@ const pick = (list) => {
  * share one beat. keys: how far their keys are apart. can: { old, fresh } what there is to play with: { note }.
  * recent: the last ones, newest last.
  */
-export function choosePads({ want = {}, rank = 3, bpm = 110, together = true, keys = 0, note = true, recent = [] }) {
+export function choosePads({ want = {}, rank = 3, bpm = 110, together = true, keys = 0, note = true, soft = false, recent = [] }) {
   const stale = (kind, k) => recent.reduce((w, x, i) => (x[kind] === k ? w * (i === recent.length - 1 ? 0.04 : 0.3) : w), 1);
   const choose = (all, kind, fits) => {
     if (all[want[kind]] && (kind !== 'end' || together || !all[want[kind]].runs)) return want[kind];
@@ -197,6 +199,6 @@ export function choosePads({ want = {}, rank = 3, bpm = 110, together = true, ke
     const off = Math.max(0, x.for[0] - bpm, bpm - x.for[1]);
     return (1 / (1 + off / 6)) * (120 / (60 + x.for[1] - x.for[0])) * (x.level >= rank - 2 ? 1.5 : 1);
   });
-  const end = choose(ENDS, 'end', (k, x) => (x.runs && !together ? 0 : x.level > rank && (together || x.quiet !== 1) ? 0 : x.runs && keys > 3 ? 0.4 : { melt: rank < 3 ? 3 : rank > 4 ? 0.6 : 1.2, open: 1.6, gap: 1.4, climb: rank > 4 ? 2.2 : 1.2 }[k]));
+  const end = choose(ENDS, 'end', (k, x) => ((x.runs && !together) || (soft && !x.runs) ? 0 : x.level > rank && (together || x.quiet !== 1) ? 0 : x.runs && keys > 3 ? 0.4 : { melt: rank < 3 ? 3 : rank > 4 ? 0.6 : 1.2, open: 1.6, gap: 1.4, climb: rank > 4 ? 2.2 : 1.2 }[k]));
   return { play, groove, end };
 }

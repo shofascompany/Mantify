@@ -10,6 +10,7 @@ const front = computed(() => dj.decks[dj.front]);
 const next = computed(() => dj.decks[1 - dj.front]);
 const mixIn = computed(() => (dj.mixAt == null ? null : Math.max(0, (dj.mixAt - front.value.pos) / front.value.rate)));
 const pct = (d) => (d.pct ? ` ${Math.round(d.pct * 100)}%` : '…');
+const fit = computed(() => (!dj.mixing && dj.coming?.fit ? Math.round(dj.coming.fit * 100) : 0));
 const status = computed(() => {
   if (dj.mixing) return `${mixName(dj.mixing)}${dj.mixing.pad ? '' : ' into the next song'}`;
   if (dj.waiting) return 'The next song is almost here…';
@@ -26,6 +27,7 @@ const status = computed(() => {
   <div class="pilot">
     <span class="what" role="status"><Icon name="sparkle" :size="14" class="star" /><span class="ellipsis">{{ status }}</span></span>
     <span v-if="dj.mixing?.pad" class="hits" aria-hidden="true"><i v-for="k in 'kshv'" :key="k" :class="[k, { on: dj.tapped === k }]"></i></span>
+    <span v-if="fit" class="fit" title="How well the next song fits this one: tempo, key, beat, sound and energy">{{ fit }}% match</span>
     <button class="mix" :disabled="!!dj.mixing || next.status !== 'ready'" title="Mix into the next song on the next bar" @click="mixNow"><Icon name="next" :size="14" /> Mix now</button>
     <span class="bar"><span :style="{ width: `${(dj.mixing?.p || 0) * 100}%`, background: `linear-gradient(90deg, ${COLORS[dj.mixing?.from ?? 0]}, ${COLORS[dj.mixing?.to ?? 1]})` }"></span></span>
   </div>
@@ -56,6 +58,12 @@ const status = computed(() => {
 }
 .star {
   flex: none;
+  color: var(--accent);
+}
+.fit {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--accent);
 }
 /* the pads the DJ drums on: kick, snare, hat, voice */

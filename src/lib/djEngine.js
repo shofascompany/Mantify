@@ -186,6 +186,7 @@ export async function createEngine() {
 
     const still = (o = {}) => ({ pos: 0, at: ctx.currentTime, rate: 1, playing: false, slip: null, ...o });
     let last = still();
+    let pacing = 1; // as set (while pieces are tapped, nothing reports how fast the song runs)
     let began = 0; // when a timed start is due
     let length = 0;
     let loop = null;
@@ -225,6 +226,7 @@ export async function createEngine() {
       load({ left, right }, { speed, keylock, vocal, pitch = 1 }) {
         length = left.length;
         loop = null;
+        pacing = speed;
         last = still({ rate: speed });
         press({ type: 'load', left, right, speed, keylock, vocal, pitch }, [left.buffer, ...(right ? [right.buffer] : [])]);
       },
@@ -249,7 +251,10 @@ export async function createEngine() {
         last = { ...last, pos: pos * sr, at: ctx.currentTime };
         press({ type: 'seek', pos: pos * sr });
       },
-      speed: (value, glide) => node.port.postMessage({ type: 'speed', value, glide }),
+      speed(value, glide) {
+        pacing = value;
+        node.port.postMessage({ type: 'speed', value, glide });
+      },
       keylock: (value) => node.port.postMessage({ type: 'keylock', value }),
       hand: (value) => node.port.postMessage({ type: 'hand', value }),
       pitch: (steps) => node.port.postMessage({ type: 'pitch', value: steps ? 2 ** (steps / 12) : 1 }),
@@ -288,7 +293,7 @@ export async function createEngine() {
         const own = (p) => 2 ** (((p || 0) + pitch) / 12);
         const end = list.at(-1);
         began = end.at;
-        last = { ...last, pos: end.pos * sr, at: end.at, playing: true, slip: null };
+        last = { ...last, rate: pacing, pos: end.pos * sr, at: end.at, playing: true, slip: null };
         press({ type: 'cues', times: list.map((x) => x.at), pos: end.pos * sr, back: false, all: list.map((x) => ({ pos: x.pos * sr, pitch: own(x.pitch), len: x.len ? Math.round(x.len * sr) : 0 })) });
         taps = list.map((x) => ({ at: x.at, pos: x.pos * sr, len: x.len || Infinity }));
       },
@@ -301,6 +306,15 @@ export async function createEngine() {
         low.gain.setTargetAtTime(0, when, 0.004);
         lp.frequency.setTargetAtTime(Math.min(20000, sr / 2.1), when, 0.006);
         hp.frequency.setTargetAtTime(12, when, 0.006);
+      },
+      /** The same, but gently: it is all there on this beat, after so many seconds. */
+      softAt(when, on, secs) {
+        const from = Math.max(ctx.currentTime, when - secs);
+        low.gain.setTargetAtTime(on ? 0 : EQ_KILL, Math.max(ctx.currentTime, on ? when - secs / 2 : when - secs / 6), secs / (on ? 6 : 3));
+        if (!on) return;
+        cross.gain.setTargetAtTime(1, from, secs / 4);
+        lp.frequency.setTargetAtTime(Math.min(20000, sr / 2.1), from, secs / 5);
+        hp.frequency.setTargetAtTime(12, from, secs / 5);
       },
       /** Fader moves, timed: [[when, level, glide in seconds]] */
       gates(list) {
@@ -327,7 +341,7 @@ export async function createEngine() {
       now(when = ctx.currentTime) {
         if (taps && when < taps.at(-1).at) {
           const x = taps.findLast((y) => y.at <= when);
-          return Math.max(0, x ? x.pos + Math.min(when - x.at, x.len) * sr * last.rate : taps[0].pos) / sr;
+          return Math.max(0, x ? x.pos + Math.min(when - x.at, x.len) * sr * pacing : taps[0].pos) / sr;
         }
         let p = last.pos;
         if (last.playing && when > last.at) p += (when - last.at) * sr * last.rate;

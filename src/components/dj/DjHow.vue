@@ -27,7 +27,7 @@ function chooseStyle(k) {
   setDj('style', k);
   if (k === 'pads') padsEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
-const BARS = { 0: 'Auto', 4: '4 bars', 8: '8 bars', 16: '16 bars' };
+const BARS = { 0: 'Auto', 4: '4 bars', 8: '8 bars', 16: '16 bars', 32: '32 bars' };
 const el = ref(null);
 const away = (e) => !el.value?.contains(e.target) && !e.target.closest?.('.pilot-set') && emit('close');
 const esc = (e) => e.key === 'Escape' && emit('close');

@@ -6,7 +6,7 @@ import { ref, computed, watch } from 'vue';
 import Icon from '../Icon.vue';
 import CoverArt from '../CoverArt.vue';
 import { dj, LINE, loadDeck, addToLine, removeFromLine, moveInLine, playNextUp, dropNext, nextIsUp, startQueue, bpmOf, myDecks, songHere, cutOff, songsHere } from '../../store/djBoard.js';
-import { djSongs, mixCost } from '../../store/djSongs.js';
+import { djSongs, matchOf } from '../../store/djSongs.js';
 import { library, likedTracks, downloadedTracks, phoneTracks, recentlyPlayed, tracksFor, resolveTrack } from '../../store/library.js';
 import { player, getPlayable } from '../../store/player.js';
 import { ui, openMenu, pickPlaylist, toast } from '../../store/ui.js';
@@ -83,8 +83,8 @@ function fit(t) {
   const bpm = tempos[dj.front].value;
   const info = djSongs[t.id];
   if (!bpm || !info) return '';
-  const cost = mixCost({ ...dj.decks[dj.front].info, bpm }, info);
-  return cost < 4.5 ? 'good' : cost < 9 ? 'ok' : '';
+  const match = matchOf({ ...dj.decks[dj.front].info, bpm }, info);
+  return match >= 0.8 ? 'good' : match >= 0.62 ? 'ok' : '';
 }
 /** The songs on the decks, the one people hear first. */
 const onDecks = computed(() =>

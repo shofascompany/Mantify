@@ -139,7 +139,7 @@ function release(id) {
 const TOP = ['on', 'error', 'cross', 'curve', 'master', 'quantize', 'range', 'auto', 'front', 'style', 'pad', 'tapped', 'feel', 'bars', 'length', 'sounds', 'voice', 'loopFor', 'waiting', 'finding', 'mixAt', 'filling', 'recording', 'boost', 'boostBoth', 'played', 'grooving'];
 const DECK = ['status', 'step', 'pct', 'playing', 'duration', 'rate', 'keylock', 'sync', 'gain', 'low', 'mid', 'high', 'filter', 'fader', 'vocal', 'pitch', 'fxs', 'loop', 'roll', 'cues', 'points', 'used'];
 const BEATS = ['on', 'name', 'grid', 'loud', 'swing', 'bpm'];
-const INFO = ['guess', 'duration', 'bpm', 'steady', 'first', 'downbeat', 'key', 'camelot', 'gain', 'energy', 'introEnd', 'outroStart', 'drop', 'waveRate'];
+const INFO = ['guess', 'duration', 'bpm', 'steady', 'first', 'downbeat', 'key', 'camelot', 'gain', 'energy', 'introEnd', 'outroStart', 'drop', 'groove', 'tone', 'waveRate'];
 /** Everything a board shows: name -> how to read it. */
 const PLACES = {
   ...Object.fromEntries(TOP.map((k) => [k, () => dj[k]])),
@@ -147,7 +147,7 @@ const PLACES = {
   ...Object.fromEntries(BEATS.map((k) => [`beats.${k}`, () => beats[k]])),
   ...Object.fromEntries([0, 1].flatMap((i) => [[`${i}.track`, () => packTrack(dj.decks[i].track)], [`${i}.info`, () => info(i)]])),
   move: () => dj.move && { name: dj.move.name, deck: dj.move.deck, end: dj.move.end, beats: dj.move.beats },
-  coming: () => dj.coming && { style: dj.coming.style, pad: dj.coming.pad, beats: dj.coming.beats, match: dj.coming.match && { word: dj.coming.match.word } },
+  coming: () => dj.coming && { style: dj.coming.style, pad: dj.coming.pad, beats: dj.coming.beats, fit: dj.coming.fit, match: dj.coming.match && { word: dj.coming.match.word } },
   mixing: () => dj.mixing && { from: dj.mixing.from, to: dj.mixing.to, style: dj.mixing.style, pad: dj.mixing.pad, p: Math.round(dj.mixing.p * 50) / 50 },
   set: () => dj.set && { name: dj.set.name },
   seed: () => packTrack(dj.seed),

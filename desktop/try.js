@@ -52,7 +52,6 @@ try {
   check('the server answers, with ffmpeg', health.ok && health.ffmpeg);
   check('the app knows it is the Windows app', (await run(`return window.mantifyDesktop?.version`)) !== '', await run(`return window.mantifyDesktop?.version`));
   check('the database works', await run(`return new Promise((r) => { const q = indexedDB.open('try'); q.onsuccess = () => r(true); q.onerror = () => r(false); })`));
-  check('the DJ sound engine loads', await run(`const c = new AudioContext(); await c.audioWorklet.addModule('/dj-deck.js'); await c.close(); return true`));
   if (song) {
     const found = await run(`return (await (await fetch('/api/search?type=songs&q=amapiano')).json()).results?.slice(0, 3).map((s) => ({ id: s.id, title: s.title }))`);
     check('search', found?.length, found?.[0]?.title);

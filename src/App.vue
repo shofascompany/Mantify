@@ -14,9 +14,7 @@ import ToastHost from './components/ToastHost.vue';
 import PageTop from './components/PageTop.vue';
 import ProfileDrawer from './components/ProfileDrawer.vue';
 import DeviceCard from './components/DeviceCard.vue';
-import BoardAsk from './components/BoardAsk.vue';
 import UpdateCard from './components/UpdateCard.vue';
-import { boards, answer } from './store/boards.js';
 import { ui, closeModal, closeMenu } from './store/ui.js';
 import { toggle, next, prev, seekBy, toggleMute, toggleShuffle, cycleRepeat, setVolume, player, currentTrack } from './store/player.js';
 import { settings } from './store/settings.js';
@@ -29,7 +27,6 @@ const router = useRouter();
 // Android back button: closes what is open first, then goes back, then leaves the app running.
 if (isNative) {
   NativeApp.addListener('backButton', () => {
-    if (boards.asked) return answer(false);
     if (ui.modal) return closeModal(null);
     if (ui.menu) return closeMenu();
     if (ui.devices) return (ui.devices = false);
@@ -110,13 +107,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed, covered: ['dj', 'dj-board'].includes(route.name) }">
+  <div class="app" :class="{ 'with-panel': ui.panel && !ui.isMobile && currentTrack, 'has-track': !!currentTrack, 'full-bleed': route.meta.fullBleed }">
     <div class="ambient" :style="ambient" aria-hidden="true"></div>
     <TopBar class="top desktop-only" />
     <AppSidebar class="sidebar desktop-only" />
 
     <main ref="mainEl" class="main" @scroll.passive="onScroll">
-      <PageTop v-if="!['video', 'dj', 'dj-board'].includes(route.name)" />
+      <PageTop v-if="route.name !== 'video'" />
       <router-view v-slot="{ Component }">
         <keep-alive :max="3" :include="['SearchView', 'VideoView']">
           <component :is="Component" :key="viewKey()" />
@@ -127,14 +124,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     <SidePanel v-if="ui.panel && currentTrack && !ui.isMobile" class="panel" />
 
     <PlayerBar class="player desktop-only" />
-    <MiniPlayer v-if="currentTrack && !['dj', 'dj-board'].includes(route.name) && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
-    <MobileNav v-if="!['dj', 'dj-board'].includes(route.name)" class="mobile-only" />
+    <MiniPlayer v-if="currentTrack && !(ui.isMobile && route.name === 'video')" class="mobile-only" />
+    <MobileNav class="mobile-only" />
 
     <Transition name="slide-up">
       <NowPlaying v-if="ui.nowPlaying && currentTrack" />
     </Transition>
     <DeviceCard />
-    <BoardAsk />
     <UpdateCard />
     <ContextMenu />
     <ModalHost />
@@ -159,10 +155,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   overflow: hidden;
   background: var(--bg);
   isolation: isolate; /* keeps the ambient colour (z-index -1) above the page background */
-}
-/* The DJ page covers everything: what lies behind it is not drawn (blurred glass is a lot of work, all the time). */
-.app.covered > :is(.ambient, .top, .sidebar, .panel, .player) {
-  visibility: hidden;
 }
 .app.with-panel {
   grid-template-columns: 300px minmax(0, 1fr) 360px;

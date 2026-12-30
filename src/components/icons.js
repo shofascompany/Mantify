@@ -1,6 +1,5 @@
 // 24x24 icons. `fill: true` icons are solid (with `evenodd` cut-outs), the rest are strokes.
 export const ICONS = {
-  dj: { d: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 1 0 0-5zM12 6a6 6 0 0 1 6 6M6 12a6 6 0 0 0 6 6' },
   lyrics: { d: 'M15.5 3.5a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM11 10.5 3.5 18a1.8 1.8 0 0 0 2.5 2.5L13.5 13' },
   home: { d: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z' },
   'home-fill': { d: 'M12 2.6 2.4 10.6a1 1 0 0 0 .6 1.8h1V20a1 1 0 0 0 1 1h4.5v-6.5h5V21H19a1 1 0 0 0 1-1v-7.6h1a1 1 0 0 0 .6-1.8z', fill: true },

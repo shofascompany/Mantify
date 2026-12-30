@@ -1,5 +1,5 @@
 // Songs with the same vibe as one song: other songs and other words, but the same feel. Used by song
-// radio, Autoplay, Smart Shuffle and the DJ's endless mix.
+// radio, Autoplay and Smart Shuffle.
 //
 // One list of similar songs always has a few odd ones in it. So several are asked for: the song's own,
 // and those of the songs closest to it. What they agree on belongs together. Genre, tempo and key (when
@@ -7,7 +7,6 @@
 // long queue doesn't wander off.
 import { getSimilar } from './catalog.js';
 import { genreOf, wantGenre } from './genres.js';
-import { djSongs, tempoRatio, keyDistance } from './djSongs.js';
 import { artistNames, songKey } from './songs.js';
 
 const NEIGHBOURS = 5;
@@ -93,7 +92,6 @@ export async function similarVibe(seed, { also = [], avoidIds = [], avoidSongs =
   const family = familyOf(seed);
   const oddSeed = ODD.test(seed.title || '');
   const long = (seed.duration || 200) > 600;
-  const mine = djSongs[seed.id] || djSongs[`yt:${seedId}`];
   const pool = [];
   for (const f of found.values()) {
     const { x } = f;
@@ -106,13 +104,6 @@ export async function similarVibe(seed, { also = [], avoidIds = [], avoidSongs =
     let score = f.score * (1 + 0.25 * (f.votes - 1)) * (odd.get(f.key) ?? 1);
     const theirs = familyOf(x);
     if (family && theirs) score *= theirs === family ? 1.35 : CLOSE[family]?.includes(theirs) ? 0.7 : 0.15;
-    const info = djSongs[`yt:${idOf(x)}`];
-    if (mine && info) {
-      const off = Math.abs(tempoRatio(mine.bpm, info.bpm) - 1);
-      score *= off < 0.05 ? 1.25 : off < 0.12 ? 1 : 0.6;
-      if (keyDistance(mine.camelot, info.camelot) <= 1) score *= 1.1;
-      if (Math.abs((mine.energy || 5) - (info.energy || 5)) > 4) score *= 0.7;
-    }
     pool.push({ x, score, artists: artistNames(x) });
   }
   pool.sort((a, b) => b.score - a.score);

@@ -1,18 +1,14 @@
 <script setup>
 // The words of a song, following the music. Tap a line to jump there.
-// markable: each line also has a button (the DJ page: the next song comes in after it).
 import { ref, computed, watch, nextTick } from 'vue';
-import Icon from './Icon.vue';
 import { lyricsOf, wantLyrics } from '../store/lyrics.js';
 
 const props = defineProps({
   track: { type: Object, default: null },
   time: { type: Number, default: 0 },
   big: { type: Boolean, default: false },
-  markable: { type: Boolean, default: false },
-  marked: { type: Array, default: () => [] }, // the lines that are chosen
 });
-const emit = defineEmits(['seek', 'mark']);
+const emit = defineEmits(['seek']);
 
 const box = ref(null);
 const words = computed(() => lyricsOf(props.track));
@@ -47,11 +43,7 @@ watch([now, () => words.value.state], async () => {
   <div class="ly" :class="{ big }">
     <div v-if="words.state === 'ready'" ref="box" class="ly-lines" @wheel.passive="hold" @touchmove.passive="hold">
       <template v-for="(l, i) in words.lines" :key="i">
-        <div v-if="words.synced && markable" class="ly-row" :class="{ marked: marked.includes(i) }">
-          <button class="ly-line" :class="{ now: i === now, past: i < now }" @click="(touched = 0), emit('seek', l.t)">{{ l.text || '♪' }}</button>
-          <button class="ly-mark" :aria-pressed="marked.includes(i)" :title="marked.includes(i) ? 'The next song comes in after this line. Tap to undo' : 'Bring in the next song after this line'" :aria-label="`Next song after: ${l.text || 'the music'}`" @click="hold(), emit('mark', i)"><Icon name="next" :size="15" /></button>
-        </div>
-        <button v-else-if="words.synced" class="ly-line" :class="{ now: i === now, past: i < now }" @click="(touched = 0), emit('seek', l.t)">{{ l.text || '♪' }}</button>
+        <button v-if="words.synced" class="ly-line" :class="{ now: i === now, past: i < now }" @click="(touched = 0), emit('seek', l.t)">{{ l.text || '♪' }}</button>
         <p v-else class="ly-line plain">{{ l.text || ' ' }}</p>
       </template>
     </div>
@@ -106,36 +98,6 @@ button.ly-line:hover {
   font-weight: 600;
   padding: 3px 0;
   color: rgba(255, 255, 255, 0.85);
-}
-.ly-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border-radius: 10px;
-}
-.ly-row .ly-line {
-  flex: 1;
-  min-width: 0;
-}
-.ly-mark {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  color: rgba(255, 255, 255, 0.45);
-}
-.ly-mark:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.1);
-}
-.marked .ly-mark {
-  color: #000;
-  background: #ff4fa3;
-}
-.marked {
-  box-shadow: inset 0 -2px #ff4fa3;
 }
 .big .ly-line {
   font-size: 26px;

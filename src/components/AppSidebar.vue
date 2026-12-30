@@ -47,10 +47,6 @@ function menuFor(e, x) {
 
 <template>
   <aside class="side">
-    <router-link to="/dj" class="dj-link" title="DJ">
-      <Icon name="dj" :size="24" />
-      <span class="wide">DJ</span>
-    </router-link>
     <div class="head">
       <router-link to="/library" class="title" title="Your Library">
         <Icon name="library" :size="24" class="t-icon" />
@@ -116,24 +112,6 @@ function menuFor(e, x) {
   background: var(--panel);
   border-radius: var(--radius);
   overflow: hidden;
-}
-.dj-link {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 52px;
-  flex: none;
-  padding: 0 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  font-weight: 700;
-  font-size: 16px;
-  color: #fff;
-}
-.dj-link .icon {
-  color: var(--accent);
-}
-.dj-link:hover {
-  background: #1a1a1a;
 }
 .head {
   display: flex;
@@ -304,10 +282,6 @@ function menuFor(e, x) {
   .t-icon {
     display: block;
     color: var(--muted);
-  }
-  .dj-link {
-    justify-content: center;
-    padding: 0;
   }
   .head {
     flex-direction: column;

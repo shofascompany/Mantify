@@ -11,9 +11,9 @@
 //   do     a control for the playing device: play, next, volume...
 //   give   "you play now": the music moves to that device
 //   bye    the playing device is closing
-//   board  another device as a DJ controller (store/boards.js)
+//   quiet  Mantify DJ (an app of its own) starts to play on one of your devices
 // `term` settles who plays: it goes up by one each time a device takes over, and the highest wins.
-import { reactive, computed, ref, watch } from 'vue';
+import { reactive, computed, watch } from 'vue';
 import { supabase, accountsReady } from '../lib/supabase.js';
 import { account } from './account.js';
 import * as P from './player.js';
@@ -107,7 +107,7 @@ const sharedId = (t) => t?.youtubeId || t?.videoId || null;
 const keyOf = (t) => (sharedId(t) ? `yt:${sharedId(t)}` : isThere(t.id) ? t.id : `there:${t.id}`);
 
 const pack = (id) => packTrack(getTrack(id));
-export function packTrack(t) {
+function packTrack(t) {
   if (!t) return null;
   const x = { title: t.title, artist: t.artist, album: t.album || '', duration: t.duration || null, color: t.color || null };
   const shared = sharedId(t);
@@ -123,13 +123,6 @@ export function packTrack(t) {
     cover: (own && t.artUrl) || null,
   };
 }
-/** The song as this device knows it, or null: a file that only the other device has. */
-export function unpackTrack(x) {
-  if (!x) return null;
-  if (x.there) return getTrack(String(x.there).replace(/^there:/, '')) || null;
-  return getTrack(unpack(x));
-}
-export const showTrack = (x) => (x ? getTrack(unpack(x)) : null);
 function unpack(x) {
   if (!x) return null;
   if (x.there) {
@@ -224,7 +217,7 @@ function open(secret, run) {
   on('do', onDo);
   on('give', onGive);
   on('bye', (m) => m.from === connect.activeId && letGo());
-  on('board', (m) => m.to === me && boardHeard(m.from, m.type, m));
+  on('quiet', () => connect.activeId === me && (player.playing || player.loading) && P.pause());
   ch.on('presence', { event: 'sync' }, () => channel === ch && onPresence(ch.presenceState()));
   ch.subscribe((status) => {
     if (run !== joinRun || channel !== ch) return;
@@ -262,40 +255,11 @@ export function leaveDevices() {
   joinRun++;
   clearTimeout(retryTimer);
   localStorage.removeItem(SECRET_KEY);
-  localStorage.removeItem(DEVICES_KEY);
-  knownDevices.value = [];
   drop();
   userId = null;
   P.endRemote();
   term = 0;
   Object.assign(connect, { activeId: '', active: null, moving: '' });
-}
-
-// ---------- the DJ's controllers (store/boards.js) ----------
-let boardHeard = () => {};
-export const onBoard = (fn) => (boardHeard = fn);
-export const sendBoard = (to, type, more) => say('board', { to, type, ...more });
-const seenFns = new Set();
-export const onDevicesSeen = (fn) => seenFns.add(fn);
-/** The devices that have been open with this account, newest first: [{ device, name, kind, at }] */
-const DEVICES_KEY = 'mantify.devices';
-export const knownDevices = ref(readDevices());
-function readDevices() {
-  try {
-    const list = JSON.parse(localStorage.getItem(DEVICES_KEY));
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
-}
-function noteDevices() {
-  const now = connect.others.filter((d) => d.device && d.device !== myDevice).map(({ device, name, kind }) => ({ device, name, kind, at: Date.now() }));
-  if (now.length) {
-    const ids = new Set(now.map((d) => d.device));
-    knownDevices.value = [...now, ...knownDevices.value.filter((d) => !ids.has(d.device) && Date.now() - d.at < 60 * 864e5)].slice(0, 12);
-    localStorage.setItem(DEVICES_KEY, JSON.stringify(knownDevices.value));
-  }
-  for (const fn of seenFns) fn();
 }
 
 let lostTimer = null; // our own connection is down
@@ -305,7 +269,6 @@ function onPresence(state) {
     .filter(([id, metas]) => id !== me && metas.length && !(isNative && metas[0].device === myDevice)) // (this phone, before it was reopened)
     .map(([id, metas]) => ({ id, name: String(metas.at(-1).name || 'Device').slice(0, 40), kind: metas.at(-1).kind || 'computer', device: metas.at(-1).device || '' }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  noteDevices();
   clearTimeout(goneTimer);
   if (isRemote() && !connect.others.some((d) => d.id === connect.activeId)) goneTimer = setTimeout(letGo, GONE_MS);
 }

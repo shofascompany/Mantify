@@ -22,10 +22,16 @@ export const SYNC_ARTIST_FIELDS = ['id', 'name', 'picture', 'followedAt', 'updat
 // Changing one of these counts as an edit your other devices should get.
 const EDIT_FIELDS = ['title', 'artist', 'album', 'liked', 'likedAt', 'inDownloads', 'thumb'];
 
+// Mantify and Mantify DJ use the same account, but each has its own playlists. A playlist made in
+// Mantify DJ has an id that starts with "dj-"; that is how each app knows its own.
+const DJ_MARK = 'dj-';
+const isOurs = (p) => !p.id.startsWith(DJ_MARK);
+
 export const library = reactive({
   ready: false,
   tracks: [], // saved songs, newest first
-  playlists: [],
+  playlists: [], // this app's own
+  otherPlaylists: [], // made in Mantify DJ: never shown, only kept, so their songs are not cleaned up
   artists: [], // artists you follow, newest first: { id, name, picture, followedAt, updatedAt }
   tombstones: {}, // id -> time it was deleted, so deletions reach your other devices
 });
@@ -150,7 +156,13 @@ export async function updateTrack(id, patch) {
   if (edit) changed();
 }
 
-const inAnyPlaylist = (id) => library.playlists.some((p) => p.trackIds.includes(id));
+const allPlaylists = () => [...library.playlists, ...library.otherPlaylists];
+function setPlaylists(list) {
+  list.sort((a, b) => b.createdAt - a.createdAt);
+  library.playlists = list.filter(isOurs);
+  library.otherPlaylists = list.filter((p) => !isOurs(p));
+}
+const inAnyPlaylist = (id) => allPlaylists().some((p) => p.trackIds.includes(id));
 
 /** Removes a song from the library once nothing uses it any more. */
 async function collect(id) {
@@ -526,7 +538,7 @@ export function snapshot() {
   const tracks = {};
   for (const t of library.tracks) if (t.source !== 'phone') tracks[t.id] = pick(t, SYNC_TRACK_FIELDS);
   const playlists = {};
-  for (const p of library.playlists) playlists[p.id] = pick(p, SYNC_PLAYLIST_FIELDS);
+  for (const p of allPlaylists()) playlists[p.id] = pick(p, SYNC_PLAYLIST_FIELDS);
   const artists = {};
   for (const a of library.artists) artists[a.id] = pick(a, SYNC_ARTIST_FIELDS);
   return { tracks, playlists, artists, tombstones: { ...toRaw(library.tombstones) } };
@@ -558,7 +570,7 @@ export async function mergeRemote(remote) {
   const keepPlaylists = [];
   const putPlaylists = [];
   const delPlaylists = [];
-  const localPl = new Map(library.playlists.map((p) => [p.id, p]));
+  const localPl = new Map(allPlaylists().map((p) => [p.id, p]));
   const plIds = new Set([...localPl.keys(), ...Object.keys(remote.playlists || {})]);
   for (const id of plIds) {
     const l = localPl.get(id);
@@ -622,7 +634,7 @@ export async function mergeRemote(remote) {
     delete tomb[id];
   }
 
-  library.playlists = keepPlaylists.sort((a, b) => b.createdAt - a.createdAt);
+  setPlaylists(keepPlaylists);
   library.tracks = keepTracks.sort((a, b) => b.addedAt - a.addedAt);
   library.artists = keepArtists.sort((a, b) => (b.followedAt || 0) - (a.followedAt || 0));
   library.tombstones = tomb;
@@ -730,7 +742,7 @@ export async function initLibrary() {
   }
   if (fix.length) await db.putMany('tracks', fix);
   library.tracks = tracks.sort((a, b) => b.addedAt - a.addedAt);
-  library.playlists = playlists.sort((a, b) => b.createdAt - a.createdAt);
+  setPlaylists(playlists);
   library.artists = Array.isArray(artists) ? artists : [];
   library.tombstones = tombstones || {};
   library.ready = true;
@@ -745,6 +757,7 @@ export async function clearLibrary() {
   for (const id of [...coverUrls.keys()]) forgetCover(id);
   library.tracks = [];
   library.playlists = [];
+  library.otherPlaylists = [];
   library.artists = [];
   library.tombstones = {};
   history.items = [];

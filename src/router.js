@@ -38,8 +38,6 @@ export const router = createRouter({
     { path: '/recents', name: 'recents', component: RecentsView, meta: { title: 'Listening history' } },
     { path: '/genre/:id', name: 'genre', component: GenreView, props: true },
     { path: '/video/:id', name: 'video', component: VideoView, props: true, meta: { keepAlive: true, fullBleed: true } },
-    { path: '/dj', name: 'dj', component: () => import('./views/DjView.vue'), meta: { fullBleed: true } },
-    { path: '/dj-board', name: 'dj-board', component: () => import('./views/DjBoardView.vue'), meta: { fullBleed: true } },
     { path: '/ready-made', name: 'ready-made', component: ReadyMadeView, meta: { title: 'Ready-made playlists' } },
     { path: '/my-playlists', name: 'my-playlists', component: SpotifyView, meta: { title: 'Bring your playlists' } },
     { path: '/settings', name: 'settings', component: SettingsView, meta: { title: 'Settings' } },

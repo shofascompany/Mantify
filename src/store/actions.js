@@ -116,12 +116,6 @@ export function openVideo(x, list = null, context = null) {
   if (t.youtubeId) router.push(`/video/${t.youtubeId}`);
 }
 
-/** Opens the DJ page with an endless mix that starts from this song. */
-export async function djMix(track) {
-  router.push('/dj');
-  (await import('./dj.js')).startMix(track);
-}
-
 export function openTrackMenu(event, x, { playlistId = null, index = -1, list = null, context = null } = {}) {
   const track = resolveTrack(x);
   const pl = playlistId ? getPlaylist(playlistId) : null;
@@ -143,7 +137,6 @@ export function openTrackMenu(event, x, { playlistId = null, index = -1, list = 
           : track.youtubeId && { label: 'Download', icon: 'download-circle', run: () => downloadTrack(track) },
       hasVideo(track) && { label: 'Watch video', icon: 'video', run: () => openVideo(track, list, context) },
       track.youtubeId && { label: 'Go to song radio', icon: 'radio', run: () => startRadio(track) },
-      (track.youtubeId || track.source === 'phone' || track.downloaded) && { label: 'Start a DJ mix', icon: 'dj', run: () => djMix(track) },
       (track.artists?.length || (track.artist && track.youtubeId)) && { label: 'Go to artist', icon: 'user', run: () => goToArtist(track) },
       track.albumId && { label: 'Go to album', icon: 'album', run: () => router.push(`/album/${track.albumId}`) },
       dl.state === 'done' && { label: 'Save MP3 to this device', icon: 'download', run: () => saveTrackToDevice(track) },

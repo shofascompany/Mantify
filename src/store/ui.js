@@ -26,13 +26,9 @@ watch(
 );
 
 let toastId = 0;
-/** Messages also go to the DJ board that caused them (store/djBoard.js). */
-let passOn = null;
-export const passToasts = (fn) => (passOn = fn);
 /** A short message at the bottom. type 'error' shows it the way Spotify shows errors (red). */
 export function toast(message, { action = null, timeout = 3500, type = 'info' } = {}) {
   const t = { id: ++toastId, message, action, type };
-  passOn?.(message, type);
   ui.toasts.push(t);
   if (ui.toasts.length > 3) ui.toasts.shift();
   setTimeout(() => dismissToast(t.id), timeout);

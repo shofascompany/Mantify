@@ -1,16 +1,14 @@
 <script setup>
-// The notification that a new version of the app is here. It waits while you are DJing.
+// The notification that a new version of the app is here.
 import { computed } from 'vue';
-import { useRoute } from 'vue-router';
 import Icon from './Icon.vue';
 import { update, installUpdate, updateLater } from '../store/update.js';
 import { currentTrack } from '../store/player.js';
 import { isNative } from '../lib/native.js';
 
-const route = useRoute();
 const waiting = computed(() => ['available', 'ready'].includes(update.status) && update.later !== update.version);
 const working = computed(() => update.status === 'installing' || (update.asked && update.status === 'downloading'));
-const show = computed(() => working.value || (waiting.value && !['dj', 'dj-board'].includes(route.name)));
+const show = computed(() => working.value || waiting.value);
 const percent = computed(() => Math.round(update.progress * 100));
 </script>
 

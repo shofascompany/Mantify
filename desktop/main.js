@@ -12,8 +12,6 @@ const PORT = Number(process.env.MANTIFY_PORT) || 47620; // always the same: the 
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const LINKS = ['com.mantify.app', 'mantify-playlists']; // a browser sends a login back with these
 if (process.env.MANTIFY_USER_DATA) app.setPath('userData', process.env.MANTIFY_USER_DATA); // (for tests)
-// A phone that is a DJ controller connects straight to this computer: it has to be told the real address on the Wi-Fi.
-app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns');
 const HOME = path.join(app.getPath('userData'), 'server');
 const LOG = path.join(HOME, 'server.log');
 const PROGRAMS = app.isPackaged ? path.join(process.resourcesPath, 'programs') : path.join(HERE, 'programs');
@@ -120,7 +118,7 @@ function openWindow() {
     webPreferences: {
       preload: path.join(HERE, 'preload.cjs'),
       additionalArguments: [`--mantify-version=${app.getVersion()}`],
-      backgroundThrottling: false, // the music and the DJ go on behind other windows
+      backgroundThrottling: false, // the music goes on behind other windows
       autoplayPolicy: 'no-user-gesture-required',
       spellcheck: false,
     },
@@ -183,8 +181,8 @@ function comeBack(argv) {
 }
 
 function rules() {
-  // Only Mantify's own page may use these (choosing a speaker for a DJ deck asks for the microphone's names).
-  const may = new Set(['media', 'speaker-selection', 'fullscreen', 'clipboard-sanitized-write', 'persistent-storage', 'screen-wake-lock', 'notifications']);
+  // Only Mantify's own page may use these.
+  const may = new Set(['fullscreen', 'clipboard-sanitized-write', 'persistent-storage', 'screen-wake-lock', 'notifications']);
   session.defaultSession.setPermissionRequestHandler((_, what, done, d) => done(may.has(what) && ours(d.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_, what, from) => may.has(what) && ours(from));
   // Songs you save go straight to the Downloads folder, without a question for each.

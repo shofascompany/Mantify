@@ -40,10 +40,6 @@ function touchEnd(e) {
           </span>
         </button>
         <div class="line"></div>
-        <button class="item" @click="go('/dj')">
-          <Icon name="dj" :size="24" />
-          <span>DJ</span>
-        </button>
         <button class="item" @click="go('/whats-new')">
           <Icon name="bell" :size="24" />
           <span>What's new</span>
